@@ -1,0 +1,6 @@
+{
+  "name": "Pioneer WeDJ MixSound Spatial Master",
+  "description": "Zero-latency WebXR & iOS touch-ready dual-deck DJ controller, 3-band EQ isolator, and 16-pad drum synthesizer inspired by Pioneer WeDJ and edjing Mix.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
