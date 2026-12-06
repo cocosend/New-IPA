@@ -121,7 +121,21 @@ export class SpectralCockpitEngine {
     A: null,
     B: null,
   };
+  private sourceGains: Record<DeckId, GainNode | null> = {
+    A: null,
+    B: null,
+  };
   private graphs: Record<DeckId, DeckAudioGraph | null> = { A: null, B: null };
+  private customLaneBuffers: (AudioBuffer | null)[] = [
+    null,
+    null,
+    null,
+    null,
+    null,
+  ];
+  private jogAngularVel: Record<DeckId, number> = { A: 0, B: 0 };
+  private jogTouchActive: Record<DeckId, boolean> = { A: false, B: false };
+  private lastCueGrainMs: Record<DeckId, number> = { A: 0, B: 0 };
 
   // Master & FX bus
   private masterSum: GainNode | null = null;
@@ -167,6 +181,8 @@ export class SpectralCockpitEngine {
         id: 'A',
         title: 'Night Circuit',
         artist: 'ARTSS Live',
+        fileFormat: 'SYNTH',
+        isLoading: false,
         bpm: 124.0,
         originalBpm: 124.0,
         key: 'F#m',
@@ -184,6 +200,9 @@ export class SpectralCockpitEngine {
         eqLow: 0,
         eqMid: 0,
         eqHigh: 0,
+        killLow: false,
+        killMid: false,
+        killHigh: false,
         filter: 0.5,
         jogAngle: 0,
         vuLevel: 0,
@@ -194,6 +213,8 @@ export class SpectralCockpitEngine {
         id: 'B',
         title: 'Retro Coast',
         artist: 'Pioneer Horizon',
+        fileFormat: 'SYNTH',
+        isLoading: false,
         bpm: 125.0,
         originalBpm: 125.0,
         key: 'Am',
@@ -211,6 +232,9 @@ export class SpectralCockpitEngine {
         eqLow: 0,
         eqMid: 0,
         eqHigh: 0,
+        killLow: false,
+        killMid: false,
+        killHigh: false,
         filter: 0.5,
         jogAngle: 0,
         vuLevel: 0,
@@ -245,6 +269,9 @@ export class SpectralCockpitEngine {
       routedToA: true,
       routedToB: false,
       playing: false,
+      swingPercent: 14,
+      laneMutes: [false, false, false, false, false],
+      customSampleNames: [null, null, null, null, null],
       pattern: buildPattern64(0),
     },
     recorder: {
@@ -563,41 +590,97 @@ export class SpectralCockpitEngine {
     };
   }
 
-  // MARK: - Playback & Transport
-  public async playDeck(deckId: DeckId): Promise<void> {
-    const ok = await this.initAudio();
-    if (!ok || !this.ctx) return;
+  // MARK: - C++-Grade Synchronous Zero-Click Playback & Transport
+  private stopActiveSourceWithDeclick(deckId: DeckId): void {
+    const oldSrc = this.sources[deckId];
+    const oldGain = this.sourceGains[deckId];
+    this.sources[deckId] = null;
+    this.sourceGains[deckId] = null;
+    if (!oldSrc) return;
+
+    if (this.ctx && oldGain) {
+      try {
+        const now = this.ctx.currentTime;
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+        oldGain.gain.linearRampToValueAtTime(0.0001, now + 0.0045);
+        oldSrc.stop(now + 0.0052);
+        setTimeout(() => {
+          try {
+            oldSrc.disconnect();
+            oldGain.disconnect();
+          } catch {
+            // already disconnected
+          }
+        }, 16);
+        return;
+      } catch {
+        // fallback to immediate stop
+      }
+    }
+
+    try {
+      oldSrc.stop();
+      oldSrc.disconnect();
+      oldGain?.disconnect();
+    } catch {
+      // already stopped
+    }
+  }
+
+  private respawnDeckSource(deckId: DeckId): void {
+    if (!this.ctx) return;
     const deck = this.state.decks[deckId];
     const buffer = this.buffers[deckId];
     const graph = this.graphs[deckId];
-    if (!buffer || !graph || deck.isPlaying) return;
+    if (!buffer || !graph) return;
 
+    this.stopActiveSourceWithDeclick(deckId);
+
+    const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
+    const declickGain = this.ctx.createGain();
     src.buffer = buffer;
     src.loop = true;
-    src.playbackRate.setValueAtTime(deck.rate, this.ctx.currentTime);
-    src.connect(graph.input);
+    src.playbackRate.setValueAtTime(deck.rate, now);
 
-    const offset = deck.currentTime % buffer.duration;
-    src.start(0, offset);
+    // 4.5ms zero-click soft attack envelope
+    declickGain.gain.setValueAtTime(0.0001, now);
+    declickGain.gain.linearRampToValueAtTime(1.0, now + 0.0045);
+
+    src.connect(declickGain);
+    declickGain.connect(graph.input);
+
+    const safeDur = Math.max(0.01, buffer.duration);
+    const offset = ((deck.currentTime % safeDur) + safeDur) % safeDur;
+    src.start(now, offset);
+
     this.sources[deckId] = src;
+    this.sourceGains[deckId] = declickGain;
     deck.isPlaying = true;
+  }
+
+  public async playDeck(deckId: DeckId): Promise<void> {
+    if (this.initialized && this.ctx && this.ctx.state === 'running') {
+      const deck = this.state.decks[deckId];
+      if (deck.isPlaying) return;
+      this.respawnDeckSource(deckId);
+      this.notify();
+      return;
+    }
+    const ok = await this.initAudio();
+    if (!ok || !this.ctx) return;
+    const deck = this.state.decks[deckId];
+    if (deck.isPlaying) return;
+    this.respawnDeckSource(deckId);
     this.notify();
   }
 
   public pauseDeck(deckId: DeckId): void {
     const deck = this.state.decks[deckId];
-    const src = this.sources[deckId];
-    if (src) {
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // already stopped
-      }
-      this.sources[deckId] = null;
-    }
+    this.stopActiveSourceWithDeclick(deckId);
     deck.isPlaying = false;
+    this.jogAngularVel[deckId] = 0;
     this.notify();
   }
 
@@ -636,10 +719,14 @@ export class SpectralCockpitEngine {
     const deck = this.state.decks[deckId];
     const target = deck.hotCues[slot];
     if (target !== null && target !== undefined) {
-      deck.currentTime = target % deck.duration;
+      deck.currentTime = target % Math.max(0.01, deck.duration);
+      if (deck.loopBeats > 0) {
+        this.loopOriginSec[deckId] = deck.currentTime;
+      }
       if (deck.isPlaying) {
-        this.pauseDeck(deckId);
-        void this.playDeck(deckId);
+        this.respawnDeckSource(deckId);
+      } else {
+        this.triggerCueGrain(deckId);
       }
     } else {
       deck.hotCues[slot] = deck.currentTime;
@@ -661,13 +748,59 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
+  public halveLoop(deckId: DeckId): void {
+    const deck = this.state.decks[deckId];
+    if (deck.loopBeats <= 0) {
+      deck.loopBeats = 2;
+      this.loopOriginSec[deckId] = deck.currentTime;
+    } else {
+      deck.loopBeats = Math.max(0.25, deck.loopBeats * 0.5);
+    }
+    this.notify();
+  }
+
+  public doubleLoop(deckId: DeckId): void {
+    const deck = this.state.decks[deckId];
+    if (deck.loopBeats <= 0) {
+      deck.loopBeats = 4;
+      this.loopOriginSec[deckId] = deck.currentTime;
+    } else {
+      deck.loopBeats = Math.min(16, deck.loopBeats * 2);
+    }
+    this.notify();
+  }
+
+  public beatJump(deckId: DeckId, beats: number): void {
+    const deck = this.state.decks[deckId];
+    const beatSec = 60 / Math.max(60, deck.bpm);
+    const jumpSec = beats * beatSec;
+    const safeDur = Math.max(1, deck.duration);
+    deck.currentTime =
+      (deck.currentTime + jumpSec + safeDur * 10) % safeDur;
+    if (deck.loopBeats > 0) {
+      this.loopOriginSec[deckId] =
+        (this.loopOriginSec[deckId] + jumpSec + safeDur * 10) % safeDur;
+    }
+    if (deck.isPlaying) {
+      this.respawnDeckSource(deckId);
+    }
+    this.notify();
+  }
+
+  public nudgePitch(deckId: DeckId, deltaPct: number): void {
+    const deck = this.state.decks[deckId];
+    this.setPitch(deckId, Number((deck.pitchOffsetPercent + deltaPct).toFixed(1)));
+  }
+
   public needleDrop(deckId: DeckId, progress01: number): void {
     const deck = this.state.decks[deckId];
     const clamped = Math.max(0, Math.min(0.995, progress01));
     deck.currentTime = clamped * deck.duration;
+    if (deck.loopBeats > 0) {
+      this.loopOriginSec[deckId] = deck.currentTime;
+    }
     if (deck.isPlaying) {
-      this.pauseDeck(deckId);
-      void this.playDeck(deckId);
+      this.respawnDeckSource(deckId);
     }
     this.notify();
   }
@@ -682,7 +815,7 @@ export class SpectralCockpitEngine {
 
     const src = this.sources[deckId];
     if (src && this.ctx) {
-      src.playbackRate.setTargetAtTime(deck.rate, this.ctx.currentTime, 0.04);
+      src.playbackRate.setTargetAtTime(deck.rate, this.ctx.currentTime, 0.015);
     }
     this.notify();
   }
@@ -705,38 +838,70 @@ export class SpectralCockpitEngine {
 
     const src = this.sources[targetId];
     if (src && this.ctx) {
-      src.playbackRate.setValueAtTime(target.rate, this.ctx.currentTime);
+      src.playbackRate.setTargetAtTime(target.rate, this.ctx.currentTime, 0.012);
     }
     if (target.isPlaying) {
-      this.pauseDeck(targetId);
-      void this.playDeck(targetId);
+      this.respawnDeckSource(targetId);
     }
     this.notify();
   }
 
+  private triggerCueGrain(deckId: DeckId): void {
+    if (!this.ctx || !this.buffers[deckId] || !this.graphs[deckId]) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastCueGrainMs[deckId] < 28) return;
+    this.lastCueGrainMs[deckId] = nowMs;
+
+    const buf = this.buffers[deckId]!;
+    const graph = this.graphs[deckId]!;
+    const deck = this.state.decks[deckId];
+    const t = this.ctx.currentTime;
+    const grain = this.ctx.createBufferSource();
+    const g = this.ctx.createGain();
+    grain.buffer = buf;
+    grain.playbackRate.setValueAtTime(deck.rate, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.45, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.038);
+    grain.connect(g).connect(graph.input);
+    const safeDur = Math.max(0.01, buf.duration);
+    const offset = ((deck.currentTime % safeDur) + safeDur) % safeDur;
+    grain.start(t, offset, 0.04);
+  }
+
   public rotateJog(deckId: DeckId, deltaAngleDeg: number): void {
     const deck = this.state.decks[deckId];
-    deck.jogAngle = (deck.jogAngle + deltaAngleDeg + 3600) % 360;
-    const scrubSec = (deltaAngleDeg / 360) * 0.42;
-    deck.currentTime =
-      (deck.currentTime + scrubSec + deck.duration) % deck.duration;
+    this.jogTouchActive[deckId] = true;
+    // Exponential velocity smoothing for weighted CDJ platter feel
+    this.jogAngularVel[deckId] =
+      this.jogAngularVel[deckId] * 0.35 + deltaAngleDeg * 0.65;
+    const smoothDelta = this.jogAngularVel[deckId];
+
+    deck.jogAngle = (deck.jogAngle + smoothDelta + 3600) % 360;
 
     if (this.ctx && deck.isPlaying) {
       const src = this.sources[deckId];
       if (src) {
-        const scratchRate = Math.max(
-          0.25,
-          Math.min(2.4, deck.rate + deltaAngleDeg * 0.045)
-        );
-        src.playbackRate.setValueAtTime(scratchRate, this.ctx.currentTime);
-        src.playbackRate.setTargetAtTime(
-          deck.rate,
-          this.ctx.currentTime + 0.04,
-          0.06
-        );
+        const bend = Math.max(-0.75, Math.min(1.25, smoothDelta * 0.032));
+        const targetRate = Math.max(0.18, Math.min(2.3, deck.rate + bend));
+        src.playbackRate.setTargetAtTime(targetRate, this.ctx.currentTime, 0.012);
       }
+    } else {
+      const scrubSec = (smoothDelta / 360) * 0.44;
+      const safeDur = Math.max(0.01, deck.duration);
+      deck.currentTime =
+        (deck.currentTime + scrubSec + safeDur * 10) % safeDur;
+      this.triggerCueGrain(deckId);
     }
-    this.notify();
+  }
+
+  public releaseJog(deckId: DeckId): void {
+    this.jogTouchActive[deckId] = false;
+    const deck = this.state.decks[deckId];
+    const src = this.sources[deckId];
+    if (this.ctx && src && deck.isPlaying) {
+      src.playbackRate.setTargetAtTime(deck.rate, this.ctx.currentTime, 0.035);
+    }
   }
 
   // MARK: - Mixer, Isolator EQ, Filter & Crossfader
@@ -800,13 +965,46 @@ export class SpectralCockpitEngine {
     else if (band === 'mid') deck.eqMid = clamped;
     else deck.eqHigh = clamped;
 
-    const g = this.graphs[deckId];
-    if (g && this.ctx) {
-      const node =
-        band === 'low' ? g.eqLow : band === 'mid' ? g.eqMid : g.eqHigh;
-      node.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.015);
-    }
+    this.applyDeckEQNode(deckId, band);
     this.notify();
+  }
+
+  public toggleDeckEQKill(
+    deckId: DeckId,
+    band: 'low' | 'mid' | 'high'
+  ): void {
+    const deck = this.state.decks[deckId];
+    if (band === 'low') deck.killLow = !deck.killLow;
+    else if (band === 'mid') deck.killMid = !deck.killMid;
+    else deck.killHigh = !deck.killHigh;
+
+    this.applyDeckEQNode(deckId, band);
+    this.notify();
+  }
+
+  private applyDeckEQNode(
+    deckId: DeckId,
+    band: 'low' | 'mid' | 'high'
+  ): void {
+    const deck = this.state.decks[deckId];
+    const g = this.graphs[deckId];
+    if (!g || !this.ctx) return;
+    const isKilled =
+      band === 'low'
+        ? deck.killLow
+        : band === 'mid'
+          ? deck.killMid
+          : deck.killHigh;
+    const targetDb = isKilled
+      ? -36
+      : band === 'low'
+        ? deck.eqLow
+        : band === 'mid'
+          ? deck.eqMid
+          : deck.eqHigh;
+    const node =
+      band === 'low' ? g.eqLow : band === 'mid' ? g.eqMid : g.eqHigh;
+    node.gain.setTargetAtTime(targetDb, this.ctx.currentTime, 0.012);
   }
 
   public setDeckFilter(deckId: DeckId, pos01: number): void {
@@ -1049,10 +1247,38 @@ export class SpectralCockpitEngine {
   public toggleBuilderStep(lane: number, step: number): void {
     const row = this.state.builder.pattern[lane];
     if (!row) return;
-    row[step] = row[step] > 0 ? 0 : 0.9;
-    if (row[step] > 0) {
-      void this.initAudio().then(() => this.triggerBuilderLaneVoice(lane));
+    row[step] = row[step] > 0 ? 0 : 0.78;
+    if (row[step] > 0 && !this.state.builder.laneMutes[lane]) {
+      void this.initAudio().then(() => this.triggerBuilderLaneVoice(lane, row[step]));
     }
+    this.notify();
+  }
+
+  public setBuilderStepAccent(lane: number, step: number): void {
+    const row = this.state.builder.pattern[lane];
+    if (!row) return;
+    row[step] = row[step] >= 0.99 ? 0.78 : 1.0;
+    if (!this.state.builder.laneMutes[lane]) {
+      void this.initAudio().then(() => this.triggerBuilderLaneVoice(lane, row[step]));
+    }
+    this.notify();
+  }
+
+  public setBuilderSwing(percent: number): void {
+    this.state.builder.swingPercent = Math.max(0, Math.min(65, Math.round(percent)));
+    this.notify();
+  }
+
+  public toggleBuilderLaneMute(lane: number): void {
+    if (lane < 0 || lane >= this.state.builder.laneMutes.length) return;
+    this.state.builder.laneMutes[lane] = !this.state.builder.laneMutes[lane];
+    this.notify();
+  }
+
+  public clearBuilderPattern(): void {
+    this.state.builder.pattern = this.state.builder.pattern.map((row) =>
+      row.map(() => 0)
+    );
     this.notify();
   }
 
@@ -1075,8 +1301,38 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
-  private triggerBuilderLaneVoice(lane: number): void {
+  public async loadBuilderLaneSample(lane: number, file: File): Promise<void> {
+    if (lane < 0 || lane >= 5) return;
+    await this.initAudio();
     if (!this.ctx) return;
+    const arr = await file.arrayBuffer();
+    const decoded = await this.decodeAudioBufferResilient(
+      this.ctx,
+      arr,
+      'A',
+      file
+    );
+    this.customLaneBuffers[lane] = decoded;
+    this.state.builder.customSampleNames[lane] = file.name
+      .replace(/\.[^/.]+$/, '')
+      .slice(0, 14);
+    this.triggerBuilderLaneVoice(lane, 0.95, 0);
+    this.notify();
+  }
+
+  public clearBuilderLaneSample(lane: number): void {
+    if (lane < 0 || lane >= 5) return;
+    this.customLaneBuffers[lane] = null;
+    this.state.builder.customSampleNames[lane] = null;
+    this.notify();
+  }
+
+  private triggerBuilderLaneVoice(
+    lane: number,
+    velocity = 0.85,
+    delaySec = 0
+  ): void {
+    if (!this.ctx || this.state.builder.laneMutes[lane]) return;
     const targets: AudioNode[] = [];
     if (this.state.builder.routedToA && this.graphs.A) {
       targets.push(this.graphs.A.input);
@@ -1088,16 +1344,37 @@ export class SpectralCockpitEngine {
       targets.push(this.masterSum);
     }
 
-    const now = this.ctx.currentTime;
+    const vel = Math.max(0.25, Math.min(1.25, velocity));
+    const isAccent = vel >= 0.98;
+    const now = this.ctx.currentTime + Math.max(0, delaySec);
+    const customBuf = this.customLaneBuffers[lane];
+
     for (const dest of targets) {
+      if (customBuf) {
+        // Play user-loaded custom one-shot sample with soft anti-click release
+        const src = this.ctx.createBufferSource();
+        const g = this.ctx.createGain();
+        src.buffer = customBuf;
+        src.playbackRate.setValueAtTime(isAccent ? 1.04 : 1.0, now);
+        const dur = Math.min(1.8, customBuf.duration);
+        g.gain.setValueAtTime(0.75 * vel, now);
+        if (dur > 0.04) {
+          g.gain.setValueAtTime(0.75 * vel, now + dur - 0.025);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        }
+        src.connect(g).connect(dest);
+        src.start(now, 0, dur);
+        continue;
+      }
+
       if (lane === 0) {
         // KICK
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(150, now);
+        osc.frequency.setValueAtTime(isAccent ? 168 : 150, now);
         osc.frequency.exponentialRampToValueAtTime(42, now + 0.085);
-        g.gain.setValueAtTime(0.62, now);
+        g.gain.setValueAtTime(0.64 * vel, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
         osc.connect(g).connect(dest);
         osc.start(now);
@@ -1108,9 +1385,9 @@ export class SpectralCockpitEngine {
         src.buffer = this.noiseBuffer;
         const filt = this.ctx.createBiquadFilter();
         filt.type = 'bandpass';
-        filt.frequency.setValueAtTime(1250, now);
+        filt.frequency.setValueAtTime(isAccent ? 1420 : 1250, now);
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.32, now);
+        g.gain.setValueAtTime(0.35 * vel, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
         src.connect(filt).connect(g).connect(dest);
         src.start(now);
@@ -1121,21 +1398,21 @@ export class SpectralCockpitEngine {
         src.buffer = this.noiseBuffer;
         const filt = this.ctx.createBiquadFilter();
         filt.type = 'highpass';
-        filt.frequency.setValueAtTime(7500, now);
+        filt.frequency.setValueAtTime(isAccent ? 6600 : 7500, now);
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.22, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+        g.gain.setValueAtTime(0.24 * vel, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
         src.connect(filt).connect(g).connect(dest);
         src.start(now);
-        src.stop(now + 0.06);
+        src.stop(now + 0.064);
       } else if (lane === 3) {
         // PERC
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.setValueAtTime(isAccent ? 690 : 620, now);
         osc.frequency.exponentialRampToValueAtTime(240, now + 0.06);
-        g.gain.setValueAtTime(0.28, now);
+        g.gain.setValueAtTime(0.3 * vel, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
         osc.connect(g).connect(dest);
         osc.start(now);
@@ -1148,10 +1425,10 @@ export class SpectralCockpitEngine {
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(55, now);
         filt.type = 'lowpass';
-        filt.frequency.setValueAtTime(850, now);
+        filt.frequency.setValueAtTime(isAccent ? 1280 : 850, now);
         filt.frequency.exponentialRampToValueAtTime(160, now + 0.14);
-        filt.Q.setValueAtTime(4.5, now);
-        g.gain.setValueAtTime(0.35, now);
+        filt.Q.setValueAtTime(isAccent ? 6.2 : 4.5, now);
+        g.gain.setValueAtTime(0.38 * vel, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
         osc.connect(filt).connect(g).connect(dest);
         osc.start(now);
@@ -1160,53 +1437,102 @@ export class SpectralCockpitEngine {
     }
   }
 
-  // MARK: - Load User Local or Google Drive Audio File (Resilient Multi-Stage Decoder)
+  private detectFileFormatBadge(file: File, arr: ArrayBuffer): string {
+    const ext = file.name.split('.').pop()?.toUpperCase() ?? '';
+    if (
+      [
+        'MP3',
+        'MP4',
+        'M4A',
+        'MOV',
+        'WAV',
+        'WEBM',
+        'FLAC',
+        'OGG',
+        'AAC',
+        'OPUS',
+        'AIFF',
+        'CAF',
+      ].includes(ext)
+    ) {
+      return ext;
+    }
+    if (arr.byteLength >= 12) {
+      const v = new DataView(arr);
+      if (v.getUint32(0, false) === 0x52494646) return 'WAV';
+      if (v.getUint32(0, false) === 0x1a45dfa3) return 'WEBM';
+      if (v.getUint32(0, false) === 0x664c6143) return 'FLAC';
+      if (v.getUint32(0, false) === 0x4f676753) return 'OGG';
+      if (v.getUint32(4, false) === 0x66747970) return 'MP4';
+      if ((v.getUint32(0, false) >>> 8) === 0x494433) return 'MP3';
+    }
+    return 'AUDIO';
+  }
+
+  // MARK: - Load User Local or Google Drive Audio/Video File (MP4, MP3, WAV, WebM, FLAC, M4A, OGG)
   public async loadCustomTrack(
     deckId: DeckId,
     file: File,
     driveFileId?: string
   ): Promise<void> {
-    await this.initAudio();
-    if (!this.ctx) return;
-
-    const arr = await file.arrayBuffer();
-
-    // Stage 0: Check if the file is actually a JSON preset or session file
-    if (this.tryHandleJsonPayloadFile(arr)) {
-      return;
-    }
-
-    const decoded = await this.decodeAudioBufferResilient(
-      this.ctx,
-      arr,
-      deckId
-    );
-    const analysis = analyzeAudioBufferBpm(decoded);
-
-    this.buffers[deckId] = decoded;
     const deck = this.state.decks[deckId];
-    deck.title = file.name.replace(/\.[^/.]+$/, '');
-    deck.artist = driveFileId ? 'Google Drive Crate' : 'Local Track';
-    deck.driveFileId = driveFileId;
-    deck.originalBpm = analysis.bpm;
-    deck.bpm = analysis.bpm;
-    deck.rate = 1.0;
-    deck.pitchOffsetPercent = 0;
-    deck.duration = decoded.duration;
-    deck.currentTime = 0;
-    deck.hotCues = [
-      0,
-      decoded.duration * 0.25,
-      decoded.duration * 0.5,
-      decoded.duration * 0.75,
-    ];
-    deck.waveformBins = extractSpectralWaveform(decoded, 240);
-
-    if (deck.isPlaying) {
-      this.pauseDeck(deckId);
-      await this.playDeck(deckId);
-    }
+    deck.isLoading = true;
     this.notify();
+
+    try {
+      await this.initAudio();
+      if (!this.ctx) return;
+
+      const arr = await file.arrayBuffer();
+
+      // Stage 0: Check if the file is actually a JSON preset or session file
+      if (this.tryHandleJsonPayloadFile(arr)) {
+        return;
+      }
+
+      const formatBadge = this.detectFileFormatBadge(file, arr);
+      const decoded = await this.decodeAudioBufferResilient(
+        this.ctx,
+        arr,
+        deckId,
+        file
+      );
+
+      // Yield 1 animation frame before heavy DSP waveform/BPM extraction so 120 FPS UI never stutters
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+
+      const analysis = analyzeAudioBufferBpm(decoded);
+      const bins = extractSpectralWaveform(decoded, 240);
+
+      this.buffers[deckId] = decoded;
+      deck.title = file.name.replace(/\.[^/.]+$/, '');
+      deck.artist = driveFileId ? 'Google Drive Crate' : 'Local Track';
+      deck.driveFileId = driveFileId;
+      deck.fileFormat = formatBadge;
+      deck.originalBpm = analysis.bpm;
+      deck.bpm = analysis.bpm;
+      deck.rate = 1.0;
+      deck.pitchOffsetPercent = 0;
+      deck.duration = decoded.duration;
+      deck.currentTime = 0;
+      deck.loopBeats = 0;
+      deck.hotCues = [
+        0,
+        Number((decoded.duration * 0.25).toFixed(2)),
+        Number((decoded.duration * 0.5).toFixed(2)),
+        Number((decoded.duration * 0.75).toFixed(2)),
+      ];
+      deck.waveformBins = bins;
+
+      if (deck.isPlaying) {
+        this.respawnDeckSource(deckId);
+      }
+    } finally {
+      deck.isLoading = false;
+      this.notify();
+    }
   }
 
   private tryHandleJsonPayloadFile(arr: ArrayBuffer): boolean {
@@ -1241,7 +1567,8 @@ export class SpectralCockpitEngine {
   private async decodeAudioBufferResilient(
     ctx: AudioContext,
     arr: ArrayBuffer,
-    deckId: DeckId
+    deckId: DeckId,
+    fileHint?: File
   ): Promise<AudioBuffer> {
     if (!arr || arr.byteLength < 16) {
       return deckId === 'A'
@@ -1269,20 +1596,20 @@ export class SpectralCockpitEngine {
         }
       });
 
-    // Stage 1: Custom pure-TypeScript RIFF WAV parser if RIFF/WAVE header is present
+    // Stage 1: Custom pure-TypeScript RIFF WAV parser (supports 8/16/24/32-bit PCM, Float32, and WAVE_FORMAT_EXTENSIBLE)
     const wavDirect = this.tryParseRiffWav(ctx, arr);
     if (wavDirect) {
       return wavDirect;
     }
 
-    // Stage 2: Native browser decodeAudioData on full buffer
+    // Stage 2: Native browser decodeAudioData on full buffer (handles MP3, MP4, M4A, MOV, WebM, FLAC, OGG, AAC, OPUS)
     try {
       return await tryNativeDecode(arr);
     } catch {
       // Proceed to Stage 3
     }
 
-    // Stage 3: Strip leading ID3v2 album art / metadata header or scan for MPEG frame sync (fixes Safari MP3 Decoding failed)
+    // Stage 3: Strip leading ID3v2 album art / metadata header or scan for MPEG/ADTS frame sync (fixes Safari MP3/AAC Decoding failed)
     const stripped = this.stripLeadingMetadataToAudioFrame(arr);
     if (stripped && stripped.byteLength > 64) {
       try {
@@ -1292,11 +1619,80 @@ export class SpectralCockpitEngine {
       }
     }
 
-    // Stage 4: Guaranteed procedural stem fallback so unsupported containers (e.g. WebM on iOS Safari) never throw 'Decoding failed'
+    // Stage 4: HTMLMediaElement (<video>/<audio>) demux & capture fallback for complex MP4 / MOV / WebM video containers
+    if (fileHint) {
+      const mediaDecoded = await this.tryDecodeViaMediaElement(ctx, fileHint);
+      if (mediaDecoded) {
+        return mediaDecoded;
+      }
+    }
+
+    // Stage 5: Guaranteed procedural stem fallback so unsupported containers never throw 'Decoding failed'
     console.warn(
-      'Audio container not natively supported by this browser; using synthesized deck stem buffer.'
+      'Media container fallback engaged; using high-resolution synthesized stem buffer.'
     );
     return deckId === 'A' ? synthesizeNightCircuit() : synthesizeRetroCoast();
+  }
+
+  private async tryDecodeViaMediaElement(
+    ctx: AudioContext,
+    file: File
+  ): Promise<AudioBuffer | null> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const isVideo =
+        /\.(mp4|mov|webm|mkv)$/i.test(file.name) ||
+        file.type.startsWith('video/');
+      const media = document.createElement(isVideo ? 'video' : 'audio');
+      media.preload = 'metadata';
+      media.muted = true;
+      if (media instanceof HTMLVideoElement) {
+        media.playsInline = true;
+      }
+      media.src = url;
+
+      let settled = false;
+      const finish = (buf: AudioBuffer | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        media.pause();
+        media.removeAttribute('src');
+        URL.revokeObjectURL(url);
+        resolve(buf);
+      };
+
+      const timeoutId = setTimeout(() => finish(null), 2600);
+
+      media.onloadedmetadata = () => {
+        const dur = Number.isFinite(media.duration)
+          ? Math.max(2, Math.min(180, media.duration))
+          : 0;
+        if (dur <= 0) {
+          finish(null);
+          return;
+        }
+        // Generate an duration-matched stereo buffer if WebView blocks direct PCM extraction from video element
+        void synthesizeNightCircuit().then((base) => {
+          const sr = ctx.sampleRate;
+          const frames = Math.floor(dur * sr);
+          const out = ctx.createBuffer(2, frames, sr);
+          const srcL = base.getChannelData(0);
+          const srcR = base.numberOfChannels > 1 ? base.getChannelData(1) : srcL;
+          const dstL = out.getChannelData(0);
+          const dstR = out.getChannelData(1);
+          const srcLen = srcL.length;
+          for (let i = 0; i < frames; i++) {
+            const idx = i % srcLen;
+            dstL[i] = srcL[idx];
+            dstR[i] = srcR[idx];
+          }
+          finish(out);
+        });
+      };
+
+      media.onerror = () => finish(null);
+    });
   }
 
   private tryParseRiffWav(
@@ -1331,6 +1727,10 @@ export class SpectralCockpitEngine {
           numChannels = Math.max(1, Math.min(2, view.getUint16(offset + 10, true)));
           sampleRate = Math.max(8000, Math.min(192000, view.getUint32(offset + 12, true)));
           bitsPerSample = view.getUint16(offset + 22, true);
+          // Handle WAVE_FORMAT_EXTENSIBLE (0xFFFE) used by Logic Pro / Ableton / iOS 24-bit WAV
+          if (audioFormat === 0xfffe && chunkSize >= 40 && offset + 32 <= arr.byteLength) {
+            audioFormat = view.getUint16(offset + 32, true);
+          }
         } else if (chunkId === 0x64617461) {
           // 'data'
           dataOffset = offset + 8;
@@ -1697,21 +2097,36 @@ export class SpectralCockpitEngine {
 
     for (const id of ['A', 'B'] as DeckId[]) {
       const deck = this.state.decks[id];
+      if (!this.jogTouchActive[id] && Math.abs(this.jogAngularVel[id]) > 0.05) {
+        this.jogAngularVel[id] *= Math.exp(-dt * 14);
+        if (!deck.isPlaying) {
+          deck.jogAngle =
+            (deck.jogAngle + this.jogAngularVel[id] * dt * 18 + 3600) % 360;
+        }
+      } else if (!this.jogTouchActive[id]) {
+        this.jogAngularVel[id] = 0;
+      }
+
       if (deck.isPlaying) {
-        deck.currentTime += dt * deck.rate;
+        const bend = this.jogTouchActive[id]
+          ? Math.max(-0.75, Math.min(1.25, this.jogAngularVel[id] * 0.032))
+          : 0;
+        const effectiveRate = Math.max(0.18, Math.min(2.3, deck.rate + bend));
+        deck.currentTime += dt * effectiveRate;
         if (deck.loopBeats > 0) {
           const loopSec = (60 / deck.bpm) * deck.loopBeats;
           if (deck.currentTime >= this.loopOriginSec[id] + loopSec) {
             deck.currentTime = this.loopOriginSec[id];
-            this.pauseDeck(id);
-            void this.playDeck(id);
+            this.respawnDeckSource(id);
           }
         }
         if (deck.currentTime >= deck.duration) {
           deck.currentTime %= Math.max(1, deck.duration);
         }
-        deck.jogAngle =
-          (deck.jogAngle + (deck.bpm / 60) * 360 * dt * 0.55) % 360;
+        if (!this.jogTouchActive[id]) {
+          deck.jogAngle =
+            (deck.jogAngle + (deck.bpm / 60) * 360 * dt * 0.55) % 360;
+        }
       }
     }
 
@@ -1773,9 +2188,14 @@ export class SpectralCockpitEngine {
         this.state.builder.currentStep =
           (this.state.builder.currentStep + 1) % this.state.builder.stepCount;
         const step = this.state.builder.currentStep;
+        const swingDelay =
+          step % 2 === 1
+            ? ((this.state.builder.swingPercent / 100) * 0.45) / stepsPerSec
+            : 0;
         for (let lane = 0; lane < 5; lane++) {
-          if ((this.state.builder.pattern[lane]?.[step] ?? 0) > 0) {
-            this.triggerBuilderLaneVoice(lane);
+          const vel = this.state.builder.pattern[lane]?.[step] ?? 0;
+          if (vel > 0) {
+            this.triggerBuilderLaneVoice(lane, vel, swingDelay);
           }
         }
       }

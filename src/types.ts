@@ -39,6 +39,8 @@ export interface DeckRuntimeState {
   title: string;
   artist: string;
   driveFileId?: string;
+  fileFormat?: string;
+  isLoading?: boolean;
   bpm: number;
   originalBpm: number;
   key: string;
@@ -56,10 +58,13 @@ export interface DeckRuntimeState {
   eqLow: number; // -12..+12
   eqMid: number; // -12..+12
   eqHigh: number; // -12..+12
+  killLow: boolean;
+  killMid: boolean;
+  killHigh: boolean;
   filter: number; // 0..1 (0.5 = flat)
   jogAngle: number; // degrees
   vuLevel: number; // 0..1
-  loopBeats: number; // 0 = off, 0.25, 0.5, 1, 2, 4
+  loopBeats: number; // 0 = off, 0.25, 0.5, 1, 2, 4, 8, 16
   waveformBins: SpectralBin[];
 }
 
@@ -86,6 +91,9 @@ export interface BuilderState {
   routedToA: boolean;
   routedToB: boolean;
   playing: boolean;
+  swingPercent: number; // 0..65%
+  laneMutes: boolean[]; // 5 lanes
+  customSampleNames: (string | null)[]; // 5 lanes custom loaded sample names
   pattern: number[][]; // 5 lanes (KICK, CLAP, HAT, PERC, BASS) x 64 steps
 }
 

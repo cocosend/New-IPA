@@ -115,6 +115,7 @@ interface CachedCanvas {
   h: number;
   dpr: number;
   spectrumGrad: CanvasGradient | null;
+  lastSig: string;
 }
 
 function formatTime(sec: number, remaining = false): string {
@@ -230,6 +231,9 @@ export class SpectralCockpitUI {
   private fileInputA!: HTMLInputElement;
   private fileInputB!: HTMLInputElement;
   private fileInputDriveUpload!: HTMLInputElement;
+  private fileInputLaneSample!: HTMLInputElement;
+  private fileInputPresetJson!: HTMLInputElement;
+  private targetSampleLane = 0;
 
   private activeView: CockpitView;
   private sidebarCollapsed = false;
@@ -244,6 +248,7 @@ export class SpectralCockpitUI {
   // 120 FPS Zero-Query O(1) DOM & Canvas Caches
   private rafId = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private canvasMetricsDirty = false;
   private elMap = new Map<string, HTMLElement>();
   private elAllMap = new Map<string, HTMLElement[]>();
   private textCache = new Map<string, string>();
@@ -255,6 +260,8 @@ export class SpectralCockpitUI {
   private stepCellByIndex = new Map<number, HTMLElement[]>();
   private lastHighlightedStep = -1;
   private canvasList: CachedCanvas[] = [];
+  private waveIdxScratch = new Int32Array(256);
+  private waveXScratch = new Float32Array(256);
 
   private lastBuilderPageKey = '';
   private lastStemsDeck: DeckId = 'A';
@@ -350,9 +357,11 @@ export class SpectralCockpitUI {
 
       <main class="sc-stage" data-el="stage"></main>
       <div class="sc-modal-host" data-el="modal-host"></div>
-      <input type="file" accept="audio/*" class="sc-hidden-file" data-file="A" />
-      <input type="file" accept="audio/*" class="sc-hidden-file" data-file="B" />
-      <input type="file" accept="audio/*" class="sc-hidden-file" data-file="DRIVE_UPLOAD" />
+      <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus,.json" class="sc-hidden-file" data-file="A" />
+      <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus,.json" class="sc-hidden-file" data-file="B" />
+      <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus" class="sc-hidden-file" data-file="DRIVE_UPLOAD" />
+      <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus" class="sc-hidden-file" data-file="LANE_SAMPLE" />
+      <input type="file" accept=".json,application/json" class="sc-hidden-file" data-file="PRESET_JSON" />
     `;
     root.appendChild(this.container);
 
@@ -366,6 +375,8 @@ export class SpectralCockpitUI {
     this.fileInputA = this.container.querySelector('[data-file="A"]')!;
     this.fileInputB = this.container.querySelector('[data-file="B"]')!;
     this.fileInputDriveUpload = this.container.querySelector('[data-file="DRIVE_UPLOAD"]')!;
+    this.fileInputLaneSample = this.container.querySelector('[data-file="LANE_SAMPLE"]')!;
+    this.fileInputPresetJson = this.container.querySelector('[data-file="PRESET_JSON"]')!;
 
     const railToggle = this.container.querySelector<HTMLButtonElement>('[data-el="rail-toggle"]');
     railToggle?.addEventListener('click', () => {
@@ -397,6 +408,48 @@ export class SpectralCockpitUI {
         void this.handleUploadLocalAudioToDrive(f);
       }
       this.fileInputDriveUpload.value = '';
+    });
+    this.fileInputLaneSample.addEventListener('change', () => {
+      const f = this.fileInputLaneSample.files?.[0];
+      if (f) {
+        void this.engine.loadBuilderLaneSample(this.targetSampleLane, f).then(() => {
+          if (this.activeView === 'BUILDER') this.renderActiveView();
+        });
+      }
+      this.fileInputLaneSample.value = '';
+    });
+    this.fileInputPresetJson.addEventListener('change', () => {
+      const f = this.fileInputPresetJson.files?.[0];
+      if (f) {
+        void this.engine.loadCustomTrack('A', f).then(() => {
+          this.renderActiveView();
+        });
+      }
+      this.fileInputPresetJson.value = '';
+    });
+
+    // Global Drag-and-Drop onto Deck A (left half / Deck A panel) or Deck B (right half / Deck B panel)
+    this.container.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.container.classList.add('is-drag-over');
+    });
+    this.container.addEventListener('dragleave', (e) => {
+      if (e.target === this.container) {
+        this.container.classList.remove('is-drag-over');
+      }
+    });
+    this.container.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.container.classList.remove('is-drag-over');
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      const targetEl = e.target as HTMLElement | null;
+      const inB =
+        targetEl?.closest('.sc-deck-panel--b') ||
+        targetEl?.closest('[data-scrub-deck="B"]') ||
+        e.clientX > window.innerWidth * 0.54;
+      const deckId: DeckId = inB ? 'B' : 'A';
+      void this.engine.loadCustomTrack(deckId, file);
     });
 
     this.renderTabs();
@@ -536,18 +589,19 @@ export class SpectralCockpitUI {
       else this.stepCellByIndex.set(step, [cell]);
     });
 
-    this.resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const target = entry.target as HTMLCanvasElement;
-        const cached = this.canvasList.find((c) => c.canvas === target);
-        if (cached) {
-          this.syncCanvasMetrics(cached);
-        }
-      }
+    this.canvasMetricsDirty = true;
+    this.resizeObserver = new ResizeObserver(() => {
+      // Never mutate canvas.width / canvas.height synchronously inside ResizeObserver
+      // callback — defer to the next 120Hz requestAnimationFrame paint pass.
+      this.canvasMetricsDirty = true;
     });
 
+    if (this.viewHost) {
+      this.resizeObserver.observe(this.viewHost);
+    }
+
     this.viewHost.querySelectorAll<HTMLCanvasElement>('[data-canvas]').forEach((canvas) => {
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { alpha: true, desynchronized: true }) ?? canvas.getContext('2d');
       if (!ctx) return;
       const item: CachedCanvas = {
         key: canvas.dataset.canvas!,
@@ -557,24 +611,30 @@ export class SpectralCockpitUI {
         h: 0,
         dpr: 1,
         spectrumGrad: null,
+        lastSig: '',
       };
       this.syncCanvasMetrics(item);
       this.canvasList.push(item);
-      this.resizeObserver?.observe(canvas);
+      if (canvas.parentElement) {
+        this.resizeObserver?.observe(canvas.parentElement);
+      }
     });
   }
 
   private syncCanvasMetrics(item: CachedCanvas): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Support full 3x Super-Retina XDR displays on iPhone Pro & iPad Pro
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const w = Math.max(10, Math.floor(item.canvas.clientWidth));
     const h = Math.max(10, Math.floor(item.canvas.clientHeight));
     if (item.w === w && item.h === h && item.dpr === dpr) return;
     item.w = w;
     item.h = h;
     item.dpr = dpr;
-    item.canvas.width = w * dpr;
-    item.canvas.height = h * dpr;
+    item.lastSig = '';
+    item.canvas.width = Math.round(w * dpr);
+    item.canvas.height = Math.round(h * dpr);
     item.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    item.ctx.imageSmoothingEnabled = true;
 
     const grad = item.ctx.createLinearGradient(0, 0, w, 0);
     SIGNAL_STOPS.forEach((c, idx) =>
@@ -592,6 +652,7 @@ export class SpectralCockpitUI {
     const dB = s.decks.B;
     const focus = s.decks[this.centerMixerFocus];
     const focusAccent = this.centerMixerFocus === 'A' ? '#4ED8EB' : '#FF865C';
+    const jogRingCirc = (2 * Math.PI * 33).toFixed(1);
 
     this.viewHost.innerHTML = `
       <div class="sc-control-layout" data-mobile-mode="${this.mobileControlMode}">
@@ -623,9 +684,11 @@ export class SpectralCockpitUI {
             <header class="sc-deck-head">
               <div class="sc-deck-head-left">
                 <span class="sc-deck-badge sc-deck-badge--a">A</span>
-                <button type="button" class="sc-track-btn" data-load-deck="A" title="Load local audio file into Deck A">
+                <button type="button" class="sc-track-btn" data-load-deck="A" title="Load local MP3 / MP4 / WAV / WebM / FLAC file into Deck A">
                   <span class="sc-track-title" data-el="title-A">${escapeHtml(dA.title)}</span>
                 </button>
+                <span class="sc-fmt-badge" data-el="fmt-A">${dA.isLoading ? 'LOAD…' : escapeHtml(dA.fileFormat || 'SYNTH')}</span>
+                <button type="button" class="sc-load-file-btn sc-load-file-btn--a" data-load-deck="A" title="Load MP3, MP4, WAV, WebM, M4A, or FLAC from device">+ LOAD</button>
                 <button type="button" class="sc-drive-mini-btn sc-drive-mini-btn--a" data-drive-crate="A" title="Open Cloud Crate for Deck A">
                   CRATE
                 </button>
@@ -650,15 +713,23 @@ export class SpectralCockpitUI {
                 <button type="button" class="sc-mini-btn sc-mini-btn--a" data-action="sync-A">SYNC</button>
               </div>
 
-              <!-- Center Matte Black Jog Wheel A -->
+              <!-- Center Matte Black Jog Wheel A with CDJ-3000 OLED Hub -->
               <div class="sc-jog-stage">
-                <div class="sc-jog sc-jog--a" data-jog="A">
+                <div class="sc-jog sc-jog--a" data-jog="A" data-el="jog-wrap-A">
                   <div class="sc-jog-ring"></div>
                   <div class="sc-jog-platter" data-el="jog-platter-A">
                     <span class="sc-jog-marker"></span>
                   </div>
                   <div class="sc-jog-core">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="74" height="74" viewBox="0 0 74 74" class="sc-jog-oled-svg" aria-hidden="true">
+                      <circle cx="37" cy="37" r="33" fill="none" stroke="rgba(78, 216, 235, 0.14)" stroke-width="2.4" />
+                      <circle cx="37" cy="37" r="33" fill="none" stroke="#4ED8EB" stroke-width="2.4" stroke-linecap="round"
+                        stroke-dasharray="${jogRingCirc}" stroke-dashoffset="${jogRingCirc}"
+                        transform="rotate(-90 37 37)" data-el="jog-arc-A" />
+                    </svg>
                     <span class="sc-jog-letter sc-jog-letter--a">A</span>
+                    <span class="sc-jog-oled-bpm" data-el="jog-bpm-A">${dA.bpm.toFixed(1)}</span>
+                    <span class="sc-jog-oled-sub" data-el="jog-sub-A">${dA.key} · ${dA.loopBeats > 0 ? `${dA.loopBeats}B` : 'SLIP'}</span>
                   </div>
                 </div>
               </div>
@@ -680,6 +751,27 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
+            <!-- 4-Slot Tactile Hot Cue Bank A + Loop/Beat-Jump Strip -->
+            <div class="sc-hotcue-strip" aria-label="Deck A Hot Cues">
+              ${[0, 1, 2, 3]
+                .map(
+                  (slot) => `
+                <button type="button" class="sc-hc-pad sc-hc-pad--a ${dA.hotCues[slot] !== null && dA.hotCues[slot] !== undefined ? 'is-set' : ''}"
+                  data-hc-deck="A" data-hc-slot="${slot}" data-el="hc-A-${slot}" title="Trigger or store Hot Cue ${slot + 1} (Double-tap to clear)">
+                  <span class="sc-hc-dot"></span>
+                  <span>CUE ${slot + 1}</span>
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="sc-loop-bar" aria-label="Deck A Loop and Beat Jump">
+              <button type="button" class="sc-loop-act" data-action="jump-back-A" title="Beat jump -4 beats">◀ 4B</button>
+              <button type="button" class="sc-loop-act" data-action="loop-half-A" title="Halve loop length">½ LOOP</button>
+              <button type="button" class="sc-loop-act" data-action="loop-double-A" title="Double loop length">2× LOOP</button>
+              <button type="button" class="sc-loop-act" data-action="jump-fwd-A" title="Beat jump +4 beats">4B ▶</button>
+            </div>
+
             <footer class="sc-transport-row">
               <button type="button" class="sc-tr-btn sc-tr-btn--a" data-action="cue-A">CUE</button>
               <button type="button" class="sc-tr-btn sc-tr-btn--play-a" data-action="play-A" data-el="play-A">▶ II</button>
@@ -698,10 +790,16 @@ export class SpectralCockpitUI {
             </div>
 
             <div class="sc-mixer-knobs">
-              ${renderKnobHTML({ id: `eq-low-${this.centerMixerFocus}`, label: 'LOW', accent: focusAccent, valueNorm: (focus.eqLow + 12) / 24, size: 46, bipolar: true })}
-              ${renderKnobHTML({ id: `eq-mid-${this.centerMixerFocus}`, label: 'MID', accent: focusAccent, valueNorm: (focus.eqMid + 12) / 24, size: 46, bipolar: true })}
-              ${renderKnobHTML({ id: `eq-high-${this.centerMixerFocus}`, label: 'HIGH', accent: focusAccent, valueNorm: (focus.eqHigh + 12) / 24, size: 46, bipolar: true })}
-              ${renderKnobHTML({ id: `filter-${this.centerMixerFocus}`, label: 'FILTER', accent: focusAccent, valueNorm: focus.filter, size: 46, bipolar: true })}
+              ${renderKnobHTML({ id: `eq-low-${this.centerMixerFocus}`, label: 'LOW', accent: focusAccent, valueNorm: (focus.eqLow + 12) / 24, size: 44, bipolar: true })}
+              ${renderKnobHTML({ id: `eq-mid-${this.centerMixerFocus}`, label: 'MID', accent: focusAccent, valueNorm: (focus.eqMid + 12) / 24, size: 44, bipolar: true })}
+              ${renderKnobHTML({ id: `eq-high-${this.centerMixerFocus}`, label: 'HIGH', accent: focusAccent, valueNorm: (focus.eqHigh + 12) / 24, size: 44, bipolar: true })}
+              ${renderKnobHTML({ id: `filter-${this.centerMixerFocus}`, label: 'FILTER', accent: focusAccent, valueNorm: focus.filter, size: 44, bipolar: true })}
+            </div>
+
+            <div class="sc-kill-strip" aria-label="Isolator EQ Kill switches">
+              <button type="button" class="sc-kill-btn ${focus.killLow ? 'is-killed' : ''}" data-action="kill-low-${this.centerMixerFocus}" data-el="kill-low-${this.centerMixerFocus}">KILL LO</button>
+              <button type="button" class="sc-kill-btn ${focus.killMid ? 'is-killed' : ''}" data-action="kill-mid-${this.centerMixerFocus}" data-el="kill-mid-${this.centerMixerFocus}">KILL MID</button>
+              <button type="button" class="sc-kill-btn ${focus.killHigh ? 'is-killed' : ''}" data-action="kill-high-${this.centerMixerFocus}" data-el="kill-high-${this.centerMixerFocus}">KILL HI</button>
             </div>
 
             <!-- 4 Vertical Fader + LED Ladder Channels -->
@@ -752,9 +850,11 @@ export class SpectralCockpitUI {
             <header class="sc-deck-head">
               <div class="sc-deck-head-left">
                 <span class="sc-deck-badge sc-deck-badge--b">B</span>
-                <button type="button" class="sc-track-btn" data-load-deck="B" title="Load local audio file into Deck B">
+                <button type="button" class="sc-track-btn" data-load-deck="B" title="Load local MP3 / MP4 / WAV / WebM / FLAC file into Deck B">
                   <span class="sc-track-title" data-el="title-B">${escapeHtml(dB.title)}</span>
                 </button>
+                <span class="sc-fmt-badge" data-el="fmt-B">${dB.isLoading ? 'LOAD…' : escapeHtml(dB.fileFormat || 'SYNTH')}</span>
+                <button type="button" class="sc-load-file-btn sc-load-file-btn--b" data-load-deck="B" title="Load MP3, MP4, WAV, WebM, M4A, or FLAC from device">+ LOAD</button>
                 <button type="button" class="sc-drive-mini-btn sc-drive-mini-btn--b" data-drive-crate="B" title="Open Cloud Crate for Deck B">
                   CRATE
                 </button>
@@ -783,15 +883,23 @@ export class SpectralCockpitUI {
                 </button>
               </div>
 
-              <!-- Center Matte Black Jog Wheel B -->
+              <!-- Center Matte Black Jog Wheel B with CDJ-3000 OLED Hub -->
               <div class="sc-jog-stage">
-                <div class="sc-jog sc-jog--b" data-jog="B">
+                <div class="sc-jog sc-jog--b" data-jog="B" data-el="jog-wrap-B">
                   <div class="sc-jog-ring"></div>
                   <div class="sc-jog-platter" data-el="jog-platter-B">
                     <span class="sc-jog-marker"></span>
                   </div>
                   <div class="sc-jog-core">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="74" height="74" viewBox="0 0 74 74" class="sc-jog-oled-svg" aria-hidden="true">
+                      <circle cx="37" cy="37" r="33" fill="none" stroke="rgba(255, 134, 92, 0.14)" stroke-width="2.4" />
+                      <circle cx="37" cy="37" r="33" fill="none" stroke="#FF865C" stroke-width="2.4" stroke-linecap="round"
+                        stroke-dasharray="${jogRingCirc}" stroke-dashoffset="${jogRingCirc}"
+                        transform="rotate(-90 37 37)" data-el="jog-arc-B" />
+                    </svg>
                     <span class="sc-jog-letter sc-jog-letter--b">B</span>
+                    <span class="sc-jog-oled-bpm" data-el="jog-bpm-B">${dB.bpm.toFixed(1)}</span>
+                    <span class="sc-jog-oled-sub" data-el="jog-sub-B">${dB.key} · ${dB.loopBeats > 0 ? `${dB.loopBeats}B` : 'SLIP'}</span>
                   </div>
                 </div>
               </div>
@@ -807,6 +915,27 @@ export class SpectralCockpitUI {
                 <button type="button" class="sc-mini-btn" data-action="key-B">KEY</button>
                 <button type="button" class="sc-mini-btn sc-mini-btn--b" data-action="sync-B">SYNC</button>
               </div>
+            </div>
+
+            <!-- 4-Slot Tactile Hot Cue Bank B + Loop/Beat-Jump Strip -->
+            <div class="sc-hotcue-strip" aria-label="Deck B Hot Cues">
+              ${[0, 1, 2, 3]
+                .map(
+                  (slot) => `
+                <button type="button" class="sc-hc-pad sc-hc-pad--b ${dB.hotCues[slot] !== null && dB.hotCues[slot] !== undefined ? 'is-set' : ''}"
+                  data-hc-deck="B" data-hc-slot="${slot}" data-el="hc-B-${slot}" title="Trigger or store Hot Cue ${slot + 1} (Double-tap to clear)">
+                  <span class="sc-hc-dot"></span>
+                  <span>CUE ${slot + 1}</span>
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="sc-loop-bar" aria-label="Deck B Loop and Beat Jump">
+              <button type="button" class="sc-loop-act" data-action="jump-back-B" title="Beat jump -4 beats">◀ 4B</button>
+              <button type="button" class="sc-loop-act" data-action="loop-half-B" title="Halve loop length">½ LOOP</button>
+              <button type="button" class="sc-loop-act" data-action="loop-double-B" title="Double loop length">2× LOOP</button>
+              <button type="button" class="sc-loop-act" data-action="jump-fwd-B" title="Beat jump +4 beats">4B ▶</button>
             </div>
 
             <footer class="sc-transport-row">
@@ -846,13 +975,13 @@ export class SpectralCockpitUI {
             <button type="button" class="sc-art sc-art--a" data-load-deck="A" title="Load local Deck A track"></button>
             <div class="sc-flow-info">
               <span class="sc-flow-title" data-el="title-A">${escapeHtml(dA.title)}</span>
-              <span class="sc-flow-sub"><span data-el="key-A">${dA.key}</span> · <span data-el="bpm-A">${dA.bpm.toFixed(1)}</span> · <button type="button" class="sc-inline-drive-link" data-drive-crate="A">CRATE</button></span>
+              <span class="sc-flow-sub"><span data-el="key-A">${dA.key}</span> · <span data-el="bpm-A">${dA.bpm.toFixed(1)}</span> · <button type="button" class="sc-inline-drive-link" data-load-deck="A">+LOAD</button> · <button type="button" class="sc-inline-drive-link" data-drive-crate="A">CRATE</button></span>
             </div>
           </div>
           <div class="sc-flow-deck sc-flow-deck--b">
             <div class="sc-flow-info sc-flow-info--r">
               <span class="sc-flow-title" data-el="title-B">${escapeHtml(dB.title)}</span>
-              <span class="sc-flow-sub"><button type="button" class="sc-inline-drive-link" data-drive-crate="B">CRATE</button> · <span data-el="key-B">${dB.key}</span> · <span data-el="bpm-B">${dB.bpm.toFixed(1)}</span></span>
+              <span class="sc-flow-sub"><button type="button" class="sc-inline-drive-link" data-load-deck="B">+LOAD</button> · <button type="button" class="sc-inline-drive-link" data-drive-crate="B">CRATE</button> · <span data-el="key-B">${dB.key}</span> · <span data-el="bpm-B">${dB.bpm.toFixed(1)}</span></span>
             </div>
             <button type="button" class="sc-art sc-art--b" data-load-deck="B" title="Load local Deck B track"></button>
             <span class="sc-flow-letter sc-flow-letter--b">B</span>
@@ -944,9 +1073,17 @@ export class SpectralCockpitUI {
 
           <div class="sc-mix-center-col">
             <span class="sc-axis-label">FILTER</span>
-            <span class="sc-axis-label">HIGH</span>
+            <div class="sc-mix-kill-row">
+              <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dA.killHigh ? 'is-killed' : ''}" data-action="kill-high-A" data-el="kill-high-A">KILL</button>
+              <span class="sc-axis-label">HIGH</span>
+              <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dB.killHigh ? 'is-killed' : ''}" data-action="kill-high-B" data-el="kill-high-B">KILL</button>
+            </div>
             <div class="sc-mix-vu-block">
-              <span class="sc-axis-label">MID</span>
+              <div class="sc-mix-kill-row">
+                <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dA.killMid ? 'is-killed' : ''}" data-action="kill-mid-A" data-el="kill-mid-A">KILL</button>
+                <span class="sc-axis-label">MID</span>
+                <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dB.killMid ? 'is-killed' : ''}" data-action="kill-mid-B" data-el="kill-mid-B">KILL</button>
+              </div>
               <div class="sc-mix-vu-pair">
                 ${renderLedLadderHTML('mix-A', 12)}
                 <div class="sc-db-scale">
@@ -955,7 +1092,11 @@ export class SpectralCockpitUI {
                 ${renderLedLadderHTML('mix-B', 12)}
               </div>
             </div>
-            <span class="sc-axis-label">LOW</span>
+            <div class="sc-mix-kill-row">
+              <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dA.killLow ? 'is-killed' : ''}" data-action="kill-low-A" data-el="kill-low-A">KILL</button>
+              <span class="sc-axis-label">LOW</span>
+              <button type="button" class="sc-kill-btn sc-kill-btn--sm ${dB.killLow ? 'is-killed' : ''}" data-action="kill-low-B" data-el="kill-low-B">KILL</button>
+            </div>
             <span class="sc-axis-label">GAIN</span>
           </div>
 
@@ -1050,7 +1191,9 @@ export class SpectralCockpitUI {
         <header class="sc-stems-head">
           <div class="sc-stems-deck-switch">
             <button type="button" class="sc-deck-pill ${deckId === 'A' ? 'is-a' : ''}" data-stems-deck="A">DECK A · ${escapeHtml(s.decks.A.title)}</button>
+            <button type="button" class="sc-load-file-btn sc-load-file-btn--a" data-load-deck="A" title="Load audio/video file into Deck A">+ LOAD A</button>
             <button type="button" class="sc-deck-pill ${deckId === 'B' ? 'is-b' : ''}" data-stems-deck="B">DECK B · ${escapeHtml(s.decks.B.title)}</button>
+            <button type="button" class="sc-load-file-btn sc-load-file-btn--b" data-load-deck="B" title="Load audio/video file into Deck B">+ LOAD B</button>
           </div>
           <span class="sc-stems-bpm">${deck.bpm.toFixed(2)} BPM</span>
         </header>
@@ -1114,16 +1257,26 @@ export class SpectralCockpitUI {
             <span class="sc-style-name">${style.name}</span>
             <button type="button" class="sc-icon-sq" data-builder-style="1" aria-label="Next style">›</button>
             <button type="button" class="sc-groove-btn" data-builder-rand="1">AUTO GROOVE</button>
-            <button type="button" class="sc-groove-btn sc-groove-btn--drive" data-jump-view="DRIVE">PRESETS</button>
+            <button type="button" class="sc-groove-btn sc-groove-btn--clear" data-builder-clear="1">CLEAR</button>
+            <button type="button" class="sc-groove-btn" data-builder-import="1" title="Import .pattern.json from device">IMPORT</button>
+            <button type="button" class="sc-groove-btn" data-builder-export="1" title="Download current pattern as .pattern.json">EXPORT</button>
+            <button type="button" class="sc-groove-btn sc-groove-btn--drive" data-jump-view="DRIVE">CRATE</button>
           </div>
-          <div class="sc-step-counts">
-            ${([16, 32, 64] as const)
-              .map(
-                (n) => `
-              <button type="button" class="sc-step-len ${b.stepCount === n ? 'is-active' : ''}" data-builder-len="${n}">${n}</button>
-            `
-              )
-              .join('')}
+          <div class="sc-builder-right-ctrls">
+            <div class="sc-swing-ctrl" title="16th-note Swing amount (0% to 65%)">
+              <span class="sc-swing-lbl">SWING</span>
+              <input type="range" min="0" max="65" step="1" value="${b.swingPercent}" class="sc-swing-slider" data-el="builder-swing-slider" aria-label="Sequencer swing percentage" />
+              <span class="sc-swing-val" data-el="builder-swing-val">${b.swingPercent}%</span>
+            </div>
+            <div class="sc-step-counts">
+              ${([16, 32, 64] as const)
+                .map(
+                  (n) => `
+                <button type="button" class="sc-step-len ${b.stepCount === n ? 'is-active' : ''}" data-builder-len="${n}">${n}</button>
+              `
+                )
+                .join('')}
+            </div>
           </div>
         </header>
 
@@ -1141,7 +1294,7 @@ export class SpectralCockpitUI {
 
         <div class="sc-seq-grid">
           <div class="sc-seq-ruler">
-            <span></span>
+            <span>TRACK / SMP</span>
             ${Array.from({ length: 16 }, (_, i) => {
               const num = pageOffset + i + 1;
               const show = i % 4 === 0 || i === 15;
@@ -1150,22 +1303,33 @@ export class SpectralCockpitUI {
           </div>
 
           ${BUILDER_LANES.map((lane, laneIdx) => {
+            const isMuted = Boolean(b.laneMutes[laneIdx]);
+            const customSmp = b.customSampleNames[laneIdx];
             const cells = Array.from({ length: 16 }, (_, i) => {
               const stepIdx = pageOffset + i;
-              const on = (b.pattern[laneIdx]?.[stepIdx] ?? 0) > 0;
+              const vel = b.pattern[laneIdx]?.[stepIdx] ?? 0;
+              const on = vel > 0;
+              const isAccent = vel >= 0.98;
               return `
                 <button type="button"
-                  class="sc-step-cell ${on ? 'is-on' : ''} ${i % 4 === 0 ? 'is-bar' : ''}"
+                  class="sc-step-cell ${on ? 'is-on' : ''} ${isAccent ? 'is-accent' : ''} ${i % 4 === 0 ? 'is-bar' : ''}"
                   data-lane="${laneIdx}"
                   data-step="${stepIdx}"
                   style="--lane-col:${lane.color}"
+                  title="Tap to toggle · Double-tap or Right-click for Accent velocity"
                   aria-label="${lane.label} step ${stepIdx + 1}">
                 </button>
               `;
             }).join('');
             return `
-              <div class="sc-seq-row">
-                <span class="sc-seq-label" style="color:${lane.color}">${lane.label}</span>
+              <div class="sc-seq-row ${isMuted ? 'is-lane-muted' : ''}" data-seq-lane="${laneIdx}">
+                <div class="sc-seq-lane-head">
+                  <button type="button" class="sc-lane-mute-btn ${isMuted ? 'is-muted' : ''}" data-builder-mute="${laneIdx}" title="Mute ${lane.label} lane">M</button>
+                  <span class="sc-seq-label" style="color:${lane.color}">${lane.label}</span>
+                  <button type="button" class="sc-lane-smp-btn ${customSmp ? 'has-sample' : ''}" data-builder-sample="${laneIdx}" title="${customSmp ? `Loaded: ${escapeHtml(customSmp)} (Tap to replace · Double-tap/Right-click to reset)` : `Load custom WAV/MP3/MP4 sample for ${lane.label}`}">
+                    ${customSmp ? escapeHtml(customSmp.slice(0, 5)) : '+SMP'}
+                  </button>
+                </div>
                 ${cells}
               </div>
             `;
@@ -1324,6 +1488,16 @@ export class SpectralCockpitUI {
           </div>
         </header>
 
+        <div class="sc-local-loader-bar">
+          <span class="sc-local-loader-tag">DEVICE FILES (MP3 · MP4 · WAV · WEBM · M4A · FLAC)</span>
+          <div class="sc-local-loader-btns">
+            <button type="button" class="sc-drive-action-btn sc-drive-action-btn--cyan" data-load-deck="A">+ LOAD DECK A</button>
+            <button type="button" class="sc-drive-action-btn sc-drive-action-btn--orange" data-load-deck="B">+ LOAD DECK B</button>
+            <button type="button" class="sc-drive-action-btn sc-drive-action-btn--violet" data-builder-import="1">IMPORT JSON</button>
+            <button type="button" class="sc-drive-action-btn" data-builder-export="1">EXPORT SEQ</button>
+          </div>
+        </div>
+
         <div class="sc-drive-status-bar ${ds.errorMessage ? 'is-error' : ''}">
           <span>${escapeHtml(ds.errorMessage || ds.statusMessage)}</span>
           ${
@@ -1381,8 +1555,7 @@ export class SpectralCockpitUI {
                     <div class="sc-drive-auth-card">
                       <h3>Google Drive Cloud Crate</h3>
                       <p>
-                        Sign in to load tracks directly into <strong>Deck A</strong> &amp; <strong>Deck B</strong>,
-                        save recorded master WAV mixes, and sync Groove patterns &amp; hot cues across iPad and iPhone.
+                        Use <strong>+ LOAD DECK A / B</strong> above to load local device files (MP3, MP4, WAV, WebM, FLAC) immediately, or sign in with Google Drive to sync your cloud library across iPad and iPhone.
                       </p>
                       <div class="sc-drive-auth-cta">
                         ${renderGoogleSignInButtonHTML(ds.isSigningIn)}
@@ -1428,8 +1601,11 @@ export class SpectralCockpitUI {
                         value="${escapeHtml(defaultMixName)}"
                         placeholder="Mix_Name.wav"
                       />
+                      <button type="button" class="sc-drive-action-btn sc-drive-action-btn--green" data-local-download-mix="1" title="Download recorded WAV mix to device">
+                        ⬇ WAV
+                      </button>
                       <button type="button" class="sc-drive-action-btn sc-drive-action-btn--cyan" data-drive-upload-mix="1" ${ds.isBusy ? 'disabled' : ''}>
-                        SAVE WAV
+                        DRIVE
                       </button>
                     </div>
                   `
@@ -1912,6 +2088,20 @@ export class SpectralCockpitUI {
         else if (act === 'hotcue-B') this.engine.jumpHotCue('B', 0);
         else if (act === 'loop-A') this.engine.toggleLoop('A');
         else if (act === 'loop-B') this.engine.toggleLoop('B');
+        else if (act === 'loop-half-A') this.engine.halveLoop('A');
+        else if (act === 'loop-half-B') this.engine.halveLoop('B');
+        else if (act === 'loop-double-A') this.engine.doubleLoop('A');
+        else if (act === 'loop-double-B') this.engine.doubleLoop('B');
+        else if (act === 'jump-back-A') this.engine.beatJump('A', -4);
+        else if (act === 'jump-fwd-A') this.engine.beatJump('A', 4);
+        else if (act === 'jump-back-B') this.engine.beatJump('B', -4);
+        else if (act === 'jump-fwd-B') this.engine.beatJump('B', 4);
+        else if (act === 'kill-low-A') this.engine.toggleDeckEQKill('A', 'low');
+        else if (act === 'kill-mid-A') this.engine.toggleDeckEQKill('A', 'mid');
+        else if (act === 'kill-high-A') this.engine.toggleDeckEQKill('A', 'high');
+        else if (act === 'kill-low-B') this.engine.toggleDeckEQKill('B', 'low');
+        else if (act === 'kill-mid-B') this.engine.toggleDeckEQKill('B', 'mid');
+        else if (act === 'kill-high-B') this.engine.toggleDeckEQKill('B', 'high');
         else if (act === 'key-A') this.engine.setPitch('A', 0);
         else if (act === 'key-B') this.engine.setPitch('B', 0);
         else if (act === 'toggle-mixauto') this.engine.toggleMixAuto();
@@ -1919,6 +2109,25 @@ export class SpectralCockpitUI {
           this.centerMixerFocus = this.centerMixerFocus === 'A' ? 'B' : 'A';
           this.renderActiveView();
         }
+      });
+    });
+
+    // 4-Slot Tactile Hot Cue Banks (tap to jump/store, double-click or contextmenu to clear)
+    root.querySelectorAll<HTMLElement>('[data-hc-deck][data-hc-slot]').forEach((pad) => {
+      const deckId = pad.dataset.hcDeck as DeckId;
+      const slot = Number(pad.dataset.hcSlot);
+      pad.addEventListener('pointerdown', (e) => {
+        if (e.button === 2) return;
+        e.preventDefault();
+        this.engine.jumpHotCue(deckId, slot);
+      });
+      pad.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.engine.state.decks[deckId].hotCues[slot] = null;
+      });
+      pad.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        this.engine.state.decks[deckId].hotCues[slot] = null;
       });
     });
 
@@ -1960,6 +2169,7 @@ export class SpectralCockpitUI {
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         el.setPointerCapture(e.pointerId);
+        el.classList.add('is-touching');
         const rect = el.getBoundingClientRect();
         cx = rect.left + rect.width / 2;
         cy = rect.top + rect.height / 2;
@@ -1975,19 +2185,24 @@ export class SpectralCockpitUI {
         if (diff < -180) diff += 360;
         lastAngle = nextAngle;
         totalMove += Math.abs(diff);
-        if (Math.abs(diff) > 0.2) {
+        if (Math.abs(diff) > 0.15) {
           this.engine.rotateJog(deckId, diff);
         }
       });
 
-      el.addEventListener('pointerup', (e) => {
+      const finishJogTouch = (e: PointerEvent) => {
+        el.classList.remove('is-touching');
         if (el.hasPointerCapture(e.pointerId)) {
           el.releasePointerCapture(e.pointerId);
         }
+        this.engine.releaseJog(deckId);
         if (totalMove < 4) {
           this.engine.togglePlay(deckId);
         }
-      });
+      };
+
+      el.addEventListener('pointerup', finishJogTouch);
+      el.addEventListener('pointercancel', finishJogTouch);
     });
 
     // Crossfader horizontal drag (cache rect on pointerdown to avoid layout reflows on move)
@@ -2097,6 +2312,14 @@ export class SpectralCockpitUI {
         lastY = e.clientY;
         this.engine.rotateJog(activeDeck, dy * 1.8);
       });
+      const endVScrub = (e: PointerEvent) => {
+        if (vscrub.hasPointerCapture(e.pointerId)) {
+          vscrub.releasePointerCapture(e.pointerId);
+        }
+        this.engine.releaseJog(activeDeck);
+      };
+      vscrub.addEventListener('pointerup', endVScrub);
+      vscrub.addEventListener('pointercancel', endVScrub);
     }
 
     // FX Controls
@@ -2188,6 +2411,65 @@ export class SpectralCockpitUI {
         this.renderActiveView();
       });
     });
+    root.querySelectorAll<HTMLElement>('[data-builder-clear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.clearBuilderPattern();
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-builder-import]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.fileInputPresetJson.click();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-builder-export]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = this.engine.exportBuilderPreset(this.draftPresetName);
+        const blob = new Blob([JSON.stringify(preset, null, 2)], {
+          type: 'application/json',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${preset.name.replace(/\s+/g, '_')}.pattern.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-builder-sample]').forEach((btn) => {
+      const lane = Number(btn.dataset.builderSample);
+      btn.addEventListener('click', () => {
+        this.targetSampleLane = lane;
+        this.fileInputLaneSample.click();
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.engine.clearBuilderLaneSample(lane);
+        this.renderActiveView();
+      });
+      btn.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        this.engine.clearBuilderLaneSample(lane);
+        this.renderActiveView();
+      });
+    });
+    const swingSlider = root.querySelector<HTMLInputElement>('[data-el="builder-swing-slider"]');
+    if (swingSlider) {
+      swingSlider.addEventListener('input', () => {
+        this.engine.setBuilderSwing(Number(swingSlider.value));
+      });
+    }
+    root.querySelectorAll<HTMLElement>('[data-builder-mute]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const lane = Number(btn.dataset.builderMute);
+        this.engine.toggleBuilderLaneMute(lane);
+        const isMuted = Boolean(this.engine.state.builder.laneMutes[lane]);
+        btn.classList.toggle('is-muted', isMuted);
+        const row = root.querySelector<HTMLElement>(`[data-seq-lane="${lane}"]`);
+        row?.classList.toggle('is-lane-muted', isMuted);
+      });
+    });
     root.querySelectorAll<HTMLElement>('[data-builder-len]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.setBuilderStepCount(
@@ -2201,13 +2483,28 @@ export class SpectralCockpitUI {
       });
     });
     root.querySelectorAll<HTMLElement>('[data-lane][data-step]').forEach((cell) => {
+      const lane = Number(cell.dataset.lane);
+      const step = Number(cell.dataset.step);
+      const syncCellVisual = () => {
+        const vel = this.engine.state.builder.pattern[lane]?.[step] ?? 0;
+        cell.classList.toggle('is-on', vel > 0);
+        cell.classList.toggle('is-accent', vel >= 0.98);
+      };
       cell.addEventListener('pointerdown', (e) => {
+        if (e.button === 2) return;
         e.preventDefault();
-        const lane = Number(cell.dataset.lane);
-        const step = Number(cell.dataset.step);
         this.engine.toggleBuilderStep(lane, step);
-        const on = (this.engine.state.builder.pattern[lane]?.[step] ?? 0) > 0;
-        cell.classList.toggle('is-on', on);
+        syncCellVisual();
+      });
+      cell.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.engine.setBuilderStepAccent(lane, step);
+        syncCellVisual();
+      });
+      cell.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        this.engine.setBuilderStepAccent(lane, step);
+        syncCellVisual();
       });
     });
     root.querySelectorAll<HTMLElement>('[data-builder-route]').forEach((btn) => {
@@ -2310,6 +2607,19 @@ export class SpectralCockpitUI {
     root.querySelectorAll<HTMLElement>('[data-drive-rec-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.toggleMasterRecording();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-local-download-mix]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rec = this.engine.state.recorder;
+        if (!rec.lastRecordingUrl) return;
+        const input = root.querySelector<HTMLInputElement>('[data-el="mix-name-input"]');
+        const raw = input?.value?.trim() || rec.lastRecordingName || 'Spectral_Mix.wav';
+        const fileName = /\.(wav|mp3|m4a|webm)$/i.test(raw) ? raw : `${raw}.wav`;
+        const a = document.createElement('a');
+        a.href = rec.lastRecordingUrl;
+        a.download = fileName;
+        a.click();
       });
     });
     root.querySelectorAll<HTMLElement>('[data-drive-upload-mix]').forEach((btn) => {
@@ -2431,8 +2741,16 @@ export class SpectralCockpitUI {
     // Cached text updates
     this.setText('title-A', dA.title);
     this.setText('title-B', dB.title);
+    this.setText('fmt-A', dA.isLoading ? 'LOAD…' : dA.fileFormat || 'SYNTH');
+    this.setText('fmt-B', dB.isLoading ? 'LOAD…' : dB.fileFormat || 'SYNTH');
+    this.toggleClass('fmt-A', 'is-loading', Boolean(dA.isLoading));
+    this.toggleClass('fmt-B', 'is-loading', Boolean(dB.isLoading));
     this.setText('bpm-A', dA.bpm.toFixed(this.activeView === 'WAVE' ? 1 : 2));
     this.setText('bpm-B', dB.bpm.toFixed(this.activeView === 'WAVE' ? 1 : 2));
+    this.setText('jog-bpm-A', dA.bpm.toFixed(1));
+    this.setText('jog-bpm-B', dB.bpm.toFixed(1));
+    this.setText('jog-sub-A', `${dA.key} · ${dA.loopBeats > 0 ? `${dA.loopBeats}B` : 'SLIP'}`);
+    this.setText('jog-sub-B', `${dB.key} · ${dB.loopBeats > 0 ? `${dB.loopBeats}B` : 'SLIP'}`);
     this.setText('rem-A', formatTime(dA.duration - dA.currentTime, true));
     this.setText('rem-B', formatTime(dB.duration - dB.currentTime, true));
     this.setText('cur-A', formatTime(dA.currentTime));
@@ -2448,18 +2766,65 @@ export class SpectralCockpitUI {
     );
     this.setText('loop-val-A', dA.loopBeats > 0 ? `${dA.loopBeats}B` : '2');
     this.setText('loop-val-B', dB.loopBeats > 0 ? `${dB.loopBeats}B` : '2');
-    this.setText('riser-pct', `${s.riserIntensity.toFixed(1)}%`);
-    this.setText('ma-bars', String(s.mixAuto.barsRemaining));
-    this.setText('ma-title', s.mixAuto.active ? 'MIXAUTO ACTIVE' : 'MIXAUTO READY');
-    this.setText('ma-sub', s.mixAuto.statusText);
+    if (this.activeView === 'FX') {
+      this.setText('riser-pct', `${s.riserIntensity.toFixed(1)}%`);
+    }
+    if (this.activeView === 'MIXAUTO') {
+      this.setText('ma-bars', String(s.mixAuto.barsRemaining));
+      this.setText('ma-title', s.mixAuto.active ? 'MIXAUTO ACTIVE' : 'MIXAUTO READY');
+      this.setText('ma-sub', s.mixAuto.statusText);
+      this.setText('ma-btn', s.mixAuto.active ? 'MANUAL TAKEOVER' : 'START MIXAUTO');
+      this.toggleClass('ma-btn', 'is-live', s.mixAuto.active);
+    }
+    if (this.activeView === 'BUILDER') {
+      this.setText('builder-swing-val', `${s.builder.swingPercent}%`);
+    }
 
     // Cached class toggles
     this.toggleClass('play-A', 'is-playing', dA.isPlaying);
     this.toggleClass('play-B', 'is-playing', dB.isPlaying);
+    this.toggleClass('jog-wrap-A', 'is-playing', dA.isPlaying);
+    this.toggleClass('jog-wrap-B', 'is-playing', dB.isPlaying);
     this.toggleClass('sync-A', 'is-active', dA.isSync);
     this.toggleClass('sync-B', 'is-active', dB.isSync);
     this.toggleClass('loop-btn-A', 'is-active', dA.loopBeats > 0);
     this.toggleClass('loop-btn-B', 'is-active', dB.loopBeats > 0);
+    this.toggleClass('kill-low-A', 'is-killed', dA.killLow);
+    this.toggleClass('kill-mid-A', 'is-killed', dA.killMid);
+    this.toggleClass('kill-high-A', 'is-killed', dA.killHigh);
+    this.toggleClass('kill-low-B', 'is-killed', dB.killLow);
+    this.toggleClass('kill-mid-B', 'is-killed', dB.killMid);
+    this.toggleClass('kill-high-B', 'is-killed', dB.killHigh);
+
+    for (let slot = 0; slot < 4; slot++) {
+      this.toggleClass(
+        `hc-A-${slot}`,
+        'is-set',
+        dA.hotCues[slot] !== null && dA.hotCues[slot] !== undefined
+      );
+      this.toggleClass(
+        `hc-B-${slot}`,
+        'is-set',
+        dB.hotCues[slot] !== null && dB.hotCues[slot] !== undefined
+      );
+    }
+
+    // OLED Jog Ring progress arc
+    const jogCirc = 2 * Math.PI * 33;
+    const progANorm = Math.max(0, Math.min(1, dA.currentTime / Math.max(1, dA.duration)));
+    const progBNorm = Math.max(0, Math.min(1, dB.currentTime / Math.max(1, dB.duration)));
+    const arcOffA = (jogCirc * (1 - progANorm)).toFixed(1);
+    const arcOffB = (jogCirc * (1 - progBNorm)).toFixed(1);
+    if (this.styleCache.get('jog-arc-A') !== arcOffA) {
+      this.styleCache.set('jog-arc-A', arcOffA);
+      const arcElA = this.elMap.get('jog-arc-A') as SVGCircleElement | undefined;
+      if (arcElA) arcElA.style.strokeDashoffset = arcOffA;
+    }
+    if (this.styleCache.get('jog-arc-B') !== arcOffB) {
+      this.styleCache.set('jog-arc-B', arcOffB);
+      const arcElB = this.elMap.get('jog-arc-B') as SVGCircleElement | undefined;
+      if (arcElB) arcElB.style.strokeDashoffset = arcOffB;
+    }
 
     const anyPlay = dA.isPlaying || dB.isPlaying;
     this.setText('play-both', anyPlay ? '❚❚' : '▶');
@@ -2601,12 +2966,15 @@ export class SpectralCockpitUI {
     }
 
     // Update LED Ladder VU Meters (only touches DOM when lit segment count changes)
-    this.updateLedLadder('ctrl-A1', dA.vuLevel);
-    this.updateLedLadder('ctrl-A2', dA.vuLevel * 0.88);
-    this.updateLedLadder('ctrl-B1', dB.vuLevel);
-    this.updateLedLadder('ctrl-B2', dB.vuLevel * 0.88);
-    this.updateLedLadder('mix-A', dA.vuLevel);
-    this.updateLedLadder('mix-B', dB.vuLevel);
+    if (this.activeView === 'CONTROL') {
+      this.updateLedLadder('ctrl-A1', dA.vuLevel);
+      this.updateLedLadder('ctrl-A2', dA.vuLevel * 0.88);
+      this.updateLedLadder('ctrl-B1', dB.vuLevel);
+      this.updateLedLadder('ctrl-B2', dB.vuLevel * 0.88);
+    } else if (this.activeView === 'MIX') {
+      this.updateLedLadder('mix-A', dA.vuLevel);
+      this.updateLedLadder('mix-B', dB.vuLevel);
+    }
     this.updateHorizontalMeter('master-L', s.vuMasterLeft);
     this.updateHorizontalMeter('master-R', s.vuMasterRight);
 
@@ -2674,32 +3042,82 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // 120 FPS CANVAS RENDERERS (Zero Layout Thrashing, Pre-cached Gradients)
+  // 120 FPS SUPER-RETINA XDR CANVAS RENDERERS (Dirty-Signature + Batched Paths)
   // =========================================================================
+  private computeCanvasSignature(key: string, sigA: string, sigB: string): string {
+    const s = this.engine.state;
+    const dA = s.decks.A;
+    const dB = s.decks.B;
+
+    if (key === 'ctrl-wave-a' || key === 'mini-a' || key === 'builder-spectrum') {
+      return sigA;
+    }
+    if (key === 'ctrl-wave-b' || key === 'mini-b') {
+      return sigB;
+    }
+    if (key === 'flow-vertical') {
+      return `${sigA}|${sigB}`;
+    }
+    if (key === 'stems-master') {
+      return s.stemsDeck === 'A' ? sigA : sigB;
+    }
+    if (key.startsWith('stem-')) {
+      const stemKey = key.replace('stem-', '') as StemKey;
+      const deckSig = s.stemsDeck === 'A' ? sigA : sigB;
+      const stem = s.stems[s.stemsDeck][stemKey];
+      return `${deckSig}:${stem.mute ? 1 : 0}:${(stem.gainDb * 10) | 0}`;
+    }
+    if (key === 'mixauto-blend') {
+      return `${s.mixAuto.active ? 1 : 0}:${(s.mixAuto.progress * 200) | 0}:${dA.title}:${dB.title}`;
+    }
+    // FX canvases animate continuously on active views
+    return `${(performance.now() * 0.06) | 0}`;
+  }
+
   private paintAllVisibleCanvases(): void {
     const s = this.engine.state;
+    const dA = s.decks.A;
+    const dB = s.decks.B;
+    const resyncAll = this.canvasMetricsDirty;
+    this.canvasMetricsDirty = false;
+
+    // Precompute deck signatures once per frame without Array.join allocations
+    const hcA =
+      ((dA.hotCues[0] ?? -1) * 10) |
+      0 ^ (((dA.hotCues[1] ?? -1) * 70) | 0) ^ (((dA.hotCues[2] ?? -1) * 130) | 0) ^ (((dA.hotCues[3] ?? -1) * 290) | 0);
+    const hcB =
+      ((dB.hotCues[0] ?? -1) * 10) |
+      0 ^ (((dB.hotCues[1] ?? -1) * 70) | 0) ^ (((dB.hotCues[2] ?? -1) * 130) | 0) ^ (((dB.hotCues[3] ?? -1) * 290) | 0);
+    const sigA = `${(dA.currentTime * 180) | 0}:${dA.loopBeats}:${dA.title}:${hcA}`;
+    const sigB = `${(dB.currentTime * 180) | 0}:${dB.loopBeats}:${dB.title}:${hcB}`;
+
     for (let i = 0; i < this.canvasList.length; i++) {
       const item = this.canvasList[i];
-      if (item.w <= 10 || item.h <= 10) {
+      if (resyncAll || item.w <= 10 || item.h <= 10) {
         this.syncCanvasMetrics(item);
       }
+      const sig = this.computeCanvasSignature(item.key, sigA, sigB);
+      if (item.lastSig === sig) {
+        continue;
+      }
+      item.lastSig = sig;
+
       const { key, ctx, w, h, spectrumGrad } = item;
       ctx.clearRect(0, 0, w, h);
 
       if (key === 'ctrl-wave-a') {
-        this.drawHorizontalSpectralWave(ctx, w, h, s.decks.A, spectrumGrad);
+        this.drawHorizontalSpectralWave(ctx, w, h, dA, spectrumGrad, undefined, 'A');
       } else if (key === 'ctrl-wave-b') {
-        this.drawHorizontalSpectralWave(ctx, w, h, s.decks.B, spectrumGrad);
+        this.drawHorizontalSpectralWave(ctx, w, h, dB, spectrumGrad, undefined, 'B');
       } else if (key === 'mini-a') {
-        this.drawHorizontalSpectralWave(ctx, w, h, s.decks.A, null, '#4ED8EB');
+        this.drawHorizontalSpectralWave(ctx, w, h, dA, null, '#4ED8EB', 'A');
       } else if (key === 'mini-b') {
-        this.drawHorizontalSpectralWave(ctx, w, h, s.decks.B, null, '#FF865C');
+        this.drawHorizontalSpectralWave(ctx, w, h, dB, null, '#FF865C', 'B');
       } else if (key === 'flow-vertical') {
-        this.drawVerticalFlowWaves(ctx, w, h, s.decks.A, s.decks.B);
+        this.drawVerticalFlowWaves(ctx, w, h, dA, dB);
       } else if (key === 'stems-master' || key === 'builder-spectrum') {
-        const targetDeck =
-          key === 'stems-master' ? s.decks[s.stemsDeck] : s.decks.A;
-        this.drawHorizontalSpectralWave(ctx, w, h, targetDeck, spectrumGrad);
+        const targetDeck = key === 'stems-master' ? s.decks[s.stemsDeck] : dA;
+        this.drawHorizontalSpectralWave(ctx, w, h, targetDeck, spectrumGrad, undefined, s.stemsDeck);
       } else if (key.startsWith('stem-')) {
         const stemKey = key.replace('stem-', '') as StemKey;
         const deck = s.decks[s.stemsDeck];
@@ -2725,45 +3143,145 @@ export class SpectralCockpitUI {
     h: number,
     deck: DeckRuntimeState,
     spectrumGrad: CanvasGradient | null,
-    monoColor?: string
+    monoColor?: string,
+    deckId: DeckId = 'A'
   ): void {
     const midY = h * 0.5;
     const bins = deck.waveformBins;
     const len = bins.length;
     const progress = deck.duration > 0 ? deck.currentTime / deck.duration : 0;
+    const span = 0.28;
+    const accentCol = deckId === 'A' ? '#4ED8EB' : '#FF865C';
 
-    // Beat grid markers (single batched path)
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    ctx.lineWidth = 1;
+    // Active Beat-Loop Highlight Region around center playhead
+    if (deck.loopBeats > 0 && deck.duration > 0) {
+      const beatSec = 60 / Math.max(60, deck.bpm);
+      const loopSpanNorm = (deck.loopBeats * beatSec) / deck.duration;
+      const loopPxW = Math.min(w * 0.45, Math.max(18, (loopSpanNorm / span) * w));
+      const loopX = w * 0.5;
+      ctx.fillStyle =
+        deckId === 'A' ? 'rgba(78, 216, 235, 0.16)' : 'rgba(255, 134, 92, 0.16)';
+      ctx.fillRect(loopX, 1, loopPxW, h - 2);
+      ctx.strokeStyle = accentCol;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.floor(loopX) + 0.5, 1.5, Math.floor(loopPxW), h - 3);
+    }
+
+    // Crisp Sub-Pixel Beat Grid Markers + Downbeat Ticks (Every 4th Beat)
     const gridCount = 16;
     const cellW = w / gridCount;
-    const phasePx = ((progress * 16) % 1) * cellW;
+    const totalBeatsElapsed = progress * 16;
+    const firstGridBeat = Math.floor(totalBeatsElapsed);
+    const phasePx = (totalBeatsElapsed - firstGridBeat) * cellW;
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     for (let g = 0; g <= gridCount; g++) {
-      const gx = g * cellW - phasePx;
+      const gx = Math.floor(g * cellW - phasePx) + 0.5;
       ctx.moveTo(gx, 0);
       ctx.lineTo(gx, h);
     }
     ctx.stroke();
 
-    ctx.fillStyle = spectrumGrad ?? monoColor ?? '#4ED8EB';
+    // Downbeat tick ticks at top & bottom of every 4th beat
+    ctx.fillStyle = deckId === 'A' ? 'rgba(78, 216, 235, 0.65)' : 'rgba(255, 134, 92, 0.65)';
+    for (let g = 0; g <= gridCount; g++) {
+      if ((firstGridBeat + g) % 4 === 0) {
+        const gx = Math.floor(g * cellW - phasePx);
+        ctx.fillRect(gx - 1, 0, 2, 4);
+        ctx.fillRect(gx - 1, h - 4, 2, 4);
+      }
+    }
 
-    const bars = Math.min(180, Math.max(48, (w / 3.2) | 0));
+    // Single-pass index pre-computation into reusable typed arrays (Zero GC)
+    const bars = Math.min(208, Math.max(56, (w / 2.7) | 0));
     const stepW = w / bars;
-    const barW = Math.max(1.2, stepW - 1.1);
-    const span = 0.3;
+    const barW = Math.max(1.25, stepW - 0.9);
     const scaleY = h * 0.44;
+    const idxBuf = this.waveIdxScratch;
+    const xBuf = this.waveXScratch;
 
     for (let i = 0; i < bars; i++) {
       const rel = i / bars - 0.5;
       const samplePos = (progress + rel * span + 10) % 1;
-      const idx = ((samplePos * len) | 0) % len;
-      const amp = (bins[idx]?.peak ?? 0.2) * scaleY;
-      ctx.fillRect(i * stepW, midY - amp, barW, amp * 2);
+      idxBuf[i] = ((samplePos * len) | 0) % len;
+      xBuf[i] = i * stepW;
     }
 
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.fillRect(0, midY - 0.5, w, 1);
+    // Layer 1: Full-Spectrum / Outer Energy Peak Envelope (Single Batched Path)
+    ctx.fillStyle = spectrumGrad ?? monoColor ?? accentCol;
+    ctx.beginPath();
+    for (let i = 0; i < bars; i++) {
+      const amp = Math.max(1.2, (bins[idxBuf[i]]?.peak ?? 0.2) * scaleY);
+      ctx.rect(xBuf[i], midY - amp, barW, amp * 2);
+    }
+    ctx.fill();
+
+    // Layer 2: Tri-Band Sub-Bass Core (bin.low) — Batched Path
+    ctx.fillStyle = monoColor
+      ? 'rgba(255, 255, 255, 0.25)'
+      : deckId === 'A'
+        ? 'rgba(56, 229, 141, 0.54)'
+        : 'rgba(255, 134, 92, 0.56)';
+    ctx.beginPath();
+    for (let i = 0; i < bars; i++) {
+      const lowAmp = Math.max(0.8, (bins[idxBuf[i]]?.low ?? 0.16) * scaleY * 0.72);
+      ctx.rect(xBuf[i], midY - lowAmp, barW, lowAmp * 2);
+    }
+    ctx.fill();
+
+    // Layer 3: Super-Retina XDR Specular Transient Filament (bin.high) — Batched Path
+    ctx.fillStyle =
+      deckId === 'A' ? 'rgba(224, 252, 255, 0.88)' : 'rgba(255, 236, 220, 0.88)';
+    ctx.beginPath();
+    for (let i = 0; i < bars; i++) {
+      const hiAmp = Math.max(0.6, (bins[idxBuf[i]]?.high ?? 0.12) * scaleY * 0.34);
+      ctx.rect(xBuf[i], midY - hiAmp, barW, hiAmp * 2);
+    }
+    ctx.fill();
+
+    // Hot Cue Markers with Slot Flags (if visible in current window)
+    if (deck.duration > 0 && h >= 26) {
+      for (let slot = 0; slot < deck.hotCues.length; slot++) {
+        const cueSec = deck.hotCues[slot];
+        if (cueSec === null || cueSec === undefined) continue;
+        const cueNorm = (cueSec % deck.duration) / deck.duration;
+        let diff = cueNorm - progress;
+        if (diff > 0.5) diff -= 1;
+        if (diff < -0.5) diff += 1;
+        const relX = 0.5 + diff / span;
+        if (relX >= 0.01 && relX <= 0.99) {
+          const cx = Math.floor(relX * w) + 0.5;
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(cx, 0);
+          ctx.lineTo(cx, h);
+          ctx.stroke();
+
+          ctx.fillStyle = accentCol;
+          ctx.fillRect(cx - 5, 0, 10, 9);
+          ctx.fillStyle = '#0A0B0E';
+          ctx.font = '800 8px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(String(slot + 1), cx, 1);
+        }
+      }
+    }
+
+    // Center Zero-Crossing Hairline
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(0, Math.floor(midY), w, 1);
+
+    // Bottom Track Overview Progress Ribbon (CDJ-3000 Micro Progress Bar)
+    if (!monoColor && h >= 30) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(0, h - 2, w, 2);
+      ctx.fillStyle = accentCol;
+      ctx.fillRect(0, h - 2, Math.max(2, progress * w), 2);
+    }
   }
 
   private drawVerticalFlowWaves(
@@ -2773,24 +3291,24 @@ export class SpectralCockpitUI {
     deckA: DeckRuntimeState,
     deckB: DeckRuntimeState
   ): void {
-    const centerX = w * 0.5;
-    const centerY = h * 0.5;
+    const centerX = Math.floor(w * 0.5) + 0.5;
+    const centerY = Math.floor(h * 0.5) + 0.5;
     const leftX = w * 0.28;
     const rightX = w * 0.72;
-    const maxAmp = w * 0.17;
+    const maxAmp = w * 0.175;
 
     const barSpacing = h / 5;
     const baseBarA = Math.floor((deckA.currentTime * deckA.bpm) / 240) + 33;
     const fracOffset = (((deckA.currentTime * deckA.bpm) / 240) % 1) * barSpacing;
 
-    ctx.font = '500 11px "JetBrains Mono", monospace';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
     ctx.lineWidth = 1;
-    ctx.fillStyle = 'rgba(180,188,204,0.45)';
+    ctx.fillStyle = 'rgba(190, 198, 214, 0.52)';
 
     for (let b = -2; b <= 3; b++) {
-      const y = centerY + b * barSpacing - fracOffset;
+      const y = Math.floor(centerY + b * barSpacing - fracOffset) + 0.5;
       if (y < 6 || y > h - 6) continue;
       ctx.beginPath();
       ctx.moveTo(32, y);
@@ -2804,53 +3322,86 @@ export class SpectralCockpitUI {
       ctx.fillText(label, w - 8, y);
     }
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    // Center spine
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
     ctx.beginPath();
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, h);
     ctx.stroke();
 
-    const rows = Math.min(150, Math.max(64, (h / 3.2) | 0));
+    const rows = Math.min(168, Math.max(72, (h / 2.8) | 0));
     const rowH = h / rows;
-    const barH = Math.max(1.3, rowH - 1.1);
+    const barH = Math.max(1.3, rowH - 0.95);
 
     const drawVWave = (
       deck: DeckRuntimeState,
       axisX: number,
-      coreColor: string,
-      glowColor: string
+      outerColor: string,
+      midColor: string,
+      coreColor: string
     ) => {
       const prog = deck.duration > 0 ? deck.currentTime / deck.duration : 0;
       const bins = deck.waveformBins;
       const len = bins.length;
 
-      ctx.fillStyle = glowColor;
+      // Batched Layer 1: Outer Peak Body
+      ctx.fillStyle = outerColor;
+      ctx.beginPath();
       for (let i = 0; i < rows; i++) {
         const rel = i / rows - 0.5;
         const pos = (prog + rel * 0.25 + 10) % 1;
         const bin = bins[((pos * len) | 0) % len];
-        const amp = (bin?.peak ?? 0.2) * maxAmp;
-        ctx.fillRect(axisX - amp, i * rowH, amp * 2, barH);
+        const amp = Math.max(1.2, (bin?.peak ?? 0.2) * maxAmp);
+        ctx.rect(axisX - amp, i * rowH, amp * 2, barH);
       }
+      ctx.fill();
 
-      ctx.fillStyle = coreColor;
+      // Batched Layer 2: Harmonic Sub/Mid Density
+      ctx.fillStyle = midColor;
+      ctx.beginPath();
       for (let i = 0; i < rows; i++) {
         const rel = i / rows - 0.5;
         const pos = (prog + rel * 0.25 + 10) % 1;
         const bin = bins[((pos * len) | 0) % len];
-        const innerAmp = (bin?.low ?? 0.2) * maxAmp * 0.58;
-        ctx.fillRect(axisX - innerAmp, i * rowH, innerAmp * 2, barH);
+        const midAmp = Math.max(0.8, (bin?.low ?? 0.2) * maxAmp * 0.64);
+        ctx.rect(axisX - midAmp, i * rowH, midAmp * 2, barH);
       }
+      ctx.fill();
+
+      // Batched Layer 3: XDR Specular Transient Spine
+      ctx.fillStyle = coreColor;
+      ctx.beginPath();
+      for (let i = 0; i < rows; i++) {
+        const rel = i / rows - 0.5;
+        const pos = (prog + rel * 0.25 + 10) % 1;
+        const bin = bins[((pos * len) | 0) % len];
+        const hiAmp = Math.max(0.5, (bin?.high ?? 0.14) * maxAmp * 0.3);
+        ctx.rect(axisX - hiAmp, i * rowH, hiAmp * 2, barH);
+      }
+      ctx.fill();
     };
 
-    drawVWave(deckA, leftX, '#B9F4FC', 'rgba(78, 216, 235, 0.72)');
-    drawVWave(deckB, rightX, '#FFD3C2', 'rgba(255, 134, 92, 0.76)');
+    drawVWave(
+      deckA,
+      leftX,
+      'rgba(78, 216, 235, 0.58)',
+      'rgba(78, 216, 235, 0.88)',
+      '#E2FAFF'
+    );
+    drawVWave(
+      deckB,
+      rightX,
+      'rgba(255, 134, 92, 0.58)',
+      'rgba(255, 134, 92, 0.88)',
+      '#FFF0E8'
+    );
 
+    // Playhead laser line
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(26, centerY);
-    ctx.lineTo(w - 26, centerY);
+    ctx.moveTo(24, centerY);
+    ctx.lineTo(w - 24, centerY);
     ctx.stroke();
   }
 
@@ -2867,12 +3418,13 @@ export class SpectralCockpitUI {
     const bins = deck.waveformBins;
     const len = bins.length;
     const prog = deck.duration > 0 ? deck.currentTime / deck.duration : 0;
-    const bars = Math.min(140, Math.max(40, (w / 3.2) | 0));
+    const bars = Math.min(150, Math.max(44, (w / 3.0) | 0));
     const stepW = w / bars;
-    const barW = Math.max(1.3, stepW - 1.2);
+    const barW = Math.max(1.3, stepW - 1.05);
     const scaleY = h * 0.44;
 
-    ctx.fillStyle = muted ? 'rgba(120,126,138,0.28)' : color;
+    ctx.fillStyle = muted ? 'rgba(120, 126, 138, 0.26)' : color;
+    ctx.beginPath();
     for (let i = 0; i < bars; i++) {
       const pos = (prog + (i / bars - 0.5) * 0.35 + 10) % 1;
       const bin = bins[((pos * len) | 0) % len];
@@ -2882,8 +3434,21 @@ export class SpectralCockpitUI {
       else if (stemKey === 'vocals') val = bin?.mid ?? 0.2;
       else val = bin?.high ?? 0.2;
 
-      const amp = val * scaleY;
-      ctx.fillRect(i * stepW, midY - amp, barW, amp * 2);
+      const amp = Math.max(1.0, val * scaleY);
+      ctx.rect(i * stepW, midY - amp, barW, amp * 2);
+    }
+    ctx.fill();
+
+    if (!muted) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.beginPath();
+      for (let i = 0; i < bars; i++) {
+        const pos = (prog + (i / bars - 0.5) * 0.35 + 10) % 1;
+        const bin = bins[((pos * len) | 0) % len];
+        const hi = Math.max(0.5, (bin?.high ?? 0.14) * scaleY * 0.28);
+        ctx.rect(i * stepW, midY - hi, barW, hi * 2);
+      }
+      ctx.fill();
     }
   }
 
