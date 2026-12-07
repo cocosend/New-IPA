@@ -67,10 +67,19 @@ export const initAuth = (
   });
 };
 
+const getAuthErrorCode = (error: unknown): string => {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return '';
+};
+
 export const googleSignIn = async (): Promise<{
   user: User;
   accessToken: string;
 } | null> => {
+  if (isSigningIn) return null;
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -82,8 +91,31 @@ export const googleSignIn = async (): Promise<{
     cachedFolderId = null;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error) {
-    console.error('Google Sign-In error:', error);
-    throw error;
+    const code = getAuthErrorCode(error);
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request'
+    ) {
+      return null;
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'Sign-in popup was blocked by your browser. Allow popups for this site and try again.'
+      );
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        'This domain is not authorized for Google Sign-In. Use Offline Crate or authorize this domain in Firebase Auth.'
+      );
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error(
+        'Network error during Google Sign-In. Check your connection and try again.'
+      );
+    }
+    throw error instanceof Error
+      ? error
+      : new Error('Google Sign-In could not complete.');
   } finally {
     isSigningIn = false;
   }
@@ -165,6 +197,7 @@ export class GoogleDriveService {
   }
 
   public async signIn(): Promise<boolean> {
+    if (this.state.isSigningIn) return false;
     this.state.isSigningIn = true;
     this.state.errorMessage = null;
     this.state.statusMessage = 'Authenticating with Google Drive…';
@@ -174,6 +207,9 @@ export class GoogleDriveService {
       const res = await googleSignIn();
       if (!res) {
         this.state.needsAuth = true;
+        this.state.errorMessage = null;
+        this.state.statusMessage =
+          'Google Sign-In was closed before completing. Click Sign in with Google when ready.';
         return false;
       }
       this.state.user = res.user;
@@ -188,7 +224,7 @@ export class GoogleDriveService {
       const msg =
         err instanceof Error ? err.message : 'Google Sign-In could not complete.';
       this.state.errorMessage = msg;
-      this.state.statusMessage = 'Authentication cancelled or failed.';
+      this.state.statusMessage = 'Google Drive sign-in did not complete.';
       this.state.needsAuth = true;
       return false;
     } finally {

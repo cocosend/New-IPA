@@ -22,6 +22,55 @@ export const BUILDER_LANES = [
   { key: 'bass', label: 'BASS', color: '#4ED8EB' },
 ] as const;
 
+export interface DrumPadSpec {
+  index: number;
+  label: string;
+  subLabel: string;
+  keyHint: string;
+  laneIndex: number; // 0..4 sequencer lane mapped for overdub
+  voice:
+    | 'kick'
+    | 'clap'
+    | 'hat'
+    | 'perc'
+    | 'bass'
+    | 'sub'
+    | 'snare'
+    | 'openhat'
+    | 'rim'
+    | 'tomLow'
+    | 'tomHi'
+    | 'shaker'
+    | 'bassHi'
+    | 'chordMin'
+    | 'chordMaj'
+    | 'riserStab';
+  chokeGroup?: 'hat';
+}
+
+export const DRUM_PADS: readonly DrumPadSpec[] = [
+  // Row 1 (Top: Melodic & FX Performance)
+  { index: 0, label: 'CHORD I', subLabel: 'F#m7', keyHint: 'R', laneIndex: 4, voice: 'chordMin' },
+  { index: 1, label: 'CHORD V', subLabel: 'C#m7', keyHint: 'T', laneIndex: 4, voice: 'chordMaj' },
+  { index: 2, label: 'BASS HI', subLabel: '110Hz', keyHint: 'Y', laneIndex: 4, voice: 'bassHi' },
+  { index: 3, label: 'FX STAB', subLabel: 'SWEEP', keyHint: 'U', laneIndex: 3, voice: 'riserStab' },
+  // Row 2 (Toms & Percussion)
+  { index: 4, label: 'TOM LO', subLabel: '115Hz', keyHint: 'F', laneIndex: 3, voice: 'tomLow' },
+  { index: 5, label: 'TOM HI', subLabel: '185Hz', keyHint: 'G', laneIndex: 3, voice: 'tomHi' },
+  { index: 6, label: 'SHAKER', subLabel: 'CRISP', keyHint: 'H', laneIndex: 2, voice: 'shaker' },
+  { index: 7, label: 'RIMSHOT', subLabel: 'WOOD', keyHint: 'J', laneIndex: 3, voice: 'rim' },
+  // Row 3 (Secondary Kit + Choke)
+  { index: 8, label: 'SUB 808', subLabel: '44Hz', keyHint: 'V', laneIndex: 0, voice: 'sub' },
+  { index: 9, label: 'SNARE', subLabel: 'TIGHT', keyHint: 'B', laneIndex: 1, voice: 'snare' },
+  { index: 10, label: 'OPEN HAT', subLabel: 'CHK', keyHint: 'N', laneIndex: 2, voice: 'openhat', chokeGroup: 'hat' },
+  { index: 11, label: 'PERC', subLabel: 'LANE 4', keyHint: 'M', laneIndex: 3, voice: 'perc' },
+  // Row 4 (Bottom Thumb Row: Core Kit Lanes 1-5)
+  { index: 12, label: 'KICK', subLabel: 'LANE 1', keyHint: 'Z', laneIndex: 0, voice: 'kick' },
+  { index: 13, label: 'CLAP', subLabel: 'LANE 2', keyHint: 'X', laneIndex: 1, voice: 'clap' },
+  { index: 14, label: 'CL HAT', subLabel: 'LANE 3', keyHint: 'C', laneIndex: 2, voice: 'hat', chokeGroup: 'hat' },
+  { index: 15, label: 'BASS', subLabel: 'LANE 5', keyHint: 'A', laneIndex: 4, voice: 'bass' },
+] as const;
+
 export const BUILDER_STYLES: BuilderStylePreset[] = [
   {
     name: 'ORIGINAL TECHNO',

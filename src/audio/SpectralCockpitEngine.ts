@@ -7,9 +7,17 @@ import {
   DeckRuntimeState,
   FxCategory,
   MixAutoStyle,
+  NoteRepeatRate,
+  PadViewMode,
+  SamplerPlaybackMode,
   SpectralBin,
   StemChannelState,
   StemKey,
+  SynthLfoRateDiv,
+  SynthLfoTarget,
+  SynthMode,
+  SynthScaleMode,
+  SynthWaveform,
 } from '../types';
 import {
   analyzeAudioBufferBpm,
@@ -20,7 +28,16 @@ import {
   synthesizeNightCircuit,
   synthesizeRetroCoast,
 } from './beatwaveSynth';
-import { BUILDER_STYLES, buildPattern64 } from './grooveBuilder';
+import { BUILDER_STYLES, DRUM_PADS, buildPattern64 } from './grooveBuilder';
+import {
+  MasterWorkletHandle,
+  createMasterWorkletDsp,
+  encodeStereoPcmToWav,
+} from './masterWorkletDsp';
+import {
+  PolySynthSamplerEngine,
+  SYNTH_PRESETS,
+} from './polySynthSampler';
 
 type StateListener = (state: CockpitEngineState) => void;
 
@@ -149,15 +166,40 @@ export class SpectralCockpitEngine {
   private delayFeedback: GainNode | null = null;
   private fxReverbSend: GainNode | null = null;
   private reverbConvolver: ConvolverNode | null = null;
+  private fxFlangerSend: GainNode | null = null;
+  private flangerDelay: DelayNode | null = null;
+  private flangerFeedback: GainNode | null = null;
+  private flangerLfo: OscillatorNode | null = null;
+  private flangerLfoGain: GainNode | null = null;
+  private fxCrushSend: GainNode | null = null;
+  private crushShaper: WaveShaperNode | null = null;
+  private masterEqLow: BiquadFilterNode | null = null;
+  private masterEqMid: BiquadFilterNode | null = null;
+  private masterEqHigh: BiquadFilterNode | null = null;
+  private masterMakeupGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private masterCeilingGain: GainNode | null = null;
+  private masterWorklet: MasterWorkletHandle | null = null;
   private masterAnalyser: AnalyserNode | null = null;
-  private masterFreqData = new Uint8Array(new ArrayBuffer(64));
+  private masterSplitter: ChannelSplitterNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
+  private masterFreqData = new Uint8Array(new ArrayBuffer(128));
+  private masterTimeDataL = new Float32Array(new ArrayBuffer(128 * 4));
+  private masterTimeDataR = new Float32Array(new ArrayBuffer(128 * 4));
+  private brakeTimer: Record<DeckId, number> = { A: 0, B: 0 };
   private noiseBuffer: AudioBuffer | null = null;
+  private activeHatGain: GainNode | null = null;
+  private heldPads = new Map<number, { velocity: number; repeatAcc: number }>();
   private pcmRecorderNode: ScriptProcessorNode | null = null;
   private pcmSilenceGain: GainNode | null = null;
   private pcmLeftChunks: Float32Array[] = [];
   private pcmRightChunks: Float32Array[] = [];
   private pcmTotalFrames = 0;
+
+  private polySynth = new PolySynthSamplerEngine();
+  private loopRollSavedLoop: Record<DeckId, number> = { A: 0, B: 0 };
+  private tapTimestamps: number[] = [];
 
   private listeners = new Set<StateListener>();
   private stepAcc = 0;
@@ -172,6 +214,29 @@ export class SpectralCockpitEngine {
     vuMasterLeft: 0,
     vuMasterRight: 0,
     clipping: false,
+    master: {
+      eqLowDb: 0,
+      eqMidDb: 0,
+      eqHighDb: 0,
+      eqBypass: false,
+      limiterEnabled: true,
+      limiterThresholdDb: -2.0,
+      limiterCeilingDb: -0.3,
+      makeupGainDb: 0,
+      driveAmount: 0.08,
+      workletActive: false,
+      wavRecording: false,
+      wavDurationSec: 0,
+      gainReductionDb: 0,
+      peakDb: -60,
+      rmsDb: -60,
+      lufsShort: -60,
+      phaseCorrelation: 1.0,
+      stereoWidth: 1.04,
+      bassEnergy: 0,
+      midEnergy: 0,
+      highEnergy: 0,
+    },
     fxCategory: 'BUILD',
     activeFx: null,
     riserIntensity: 62.5,
@@ -207,6 +272,12 @@ export class SpectralCockpitEngine {
         jogAngle: 0,
         vuLevel: 0,
         loopBeats: 0,
+        slipMode: false,
+        slipAnchorTime: 0,
+        loopRollBeats: 0,
+        beatPhase: 0,
+        motorSpeed: 0,
+        isBraking: false,
         waveformBins: createPlaceholderWaveform(1.2),
       },
       B: {
@@ -239,6 +310,12 @@ export class SpectralCockpitEngine {
         jogAngle: 0,
         vuLevel: 0,
         loopBeats: 0,
+        slipMode: false,
+        slipAnchorTime: 0,
+        loopRollBeats: 0,
+        beatPhase: 0,
+        motorSpeed: 0,
+        isBraking: false,
         waveformBins: createPlaceholderWaveform(3.7),
       },
     },
@@ -261,19 +338,45 @@ export class SpectralCockpitEngine {
       energyLabel: 'HIGH → HIGH',
       statusText: 'Transition plan locked and aligned',
     },
-    builder: {
-      styleIndex: 0,
-      stepCount: 16,
-      activePage: 0,
-      currentStep: 0,
-      routedToA: true,
-      routedToB: false,
-      playing: false,
-      swingPercent: 14,
-      laneMutes: [false, false, false, false, false],
-      customSampleNames: [null, null, null, null, null],
-      pattern: buildPattern64(0),
+    builder: (() => {
+      const banks: number[][][] = [
+        buildPattern64(0, 0),
+        buildPattern64(0, 2),
+        buildPattern64(0, 5),
+        buildPattern64(0, 9),
+      ];
+      return {
+        styleIndex: 0,
+        stepCount: 16 as const,
+        activePage: 0,
+        currentStep: 0,
+        activeBank: 0 as const,
+        chainEnabled: false,
+        patternBanks: banks,
+        routedToA: true,
+        routedToB: false,
+        playing: false,
+        swingPercent: 14,
+        laneMutes: [false, false, false, false, false],
+        laneVolumes: [1.0, 0.92, 0.88, 0.9, 0.96],
+        lanePans: [0, 0.08, -0.18, 0.22, 0],
+        customSampleNames: [null, null, null, null, null],
+        pattern: banks[0],
+      };
+    })(),
+    pads: {
+      viewMode: 'GRID',
+      fullVelocity: false,
+      overdubRecording: false,
+      noteRepeatRate: 0,
+      lastPadIndex: -1,
+      lastPadVelocity: 0,
+      padFlash: Array<number>(16).fill(0),
     },
+    synth: this.polySynth.synth,
+    sampler: this.polySynth.sampler,
+    tapTempoBpm: null,
+    tapCount: 0,
     recorder: {
       isRecording: false,
       durationSec: 0,
@@ -283,6 +386,8 @@ export class SpectralCockpitEngine {
       mimeType: 'audio/wav',
     },
     spectrum: new Uint8Array(64),
+    stereoScopeL: new Float32Array(128),
+    stereoScopeR: new Float32Array(128),
   };
 
   constructor() {
@@ -336,6 +441,7 @@ export class SpectralCockpitEngine {
         }
 
         this.buildAudioGraph(this.ctx);
+        await this.attachMasterWorkletIfAvailable(this.ctx);
         this.state.synthesizing = true;
         this.notify();
 
@@ -406,16 +512,41 @@ export class SpectralCockpitEngine {
     this.gateGain = ctx.createGain();
     this.gateGain.gain.setValueAtTime(1.0, t);
 
+    // Master 3-Band EQ (120Hz LowShelf -> 1.2kHz Peaking -> 8kHz HighShelf)
+    this.masterEqLow = ctx.createBiquadFilter();
+    this.masterEqLow.type = 'lowshelf';
+    this.masterEqLow.frequency.setValueAtTime(120, t);
+
+    this.masterEqMid = ctx.createBiquadFilter();
+    this.masterEqMid.type = 'peaking';
+    this.masterEqMid.frequency.setValueAtTime(1200, t);
+    this.masterEqMid.Q.setValueAtTime(0.9, t);
+
+    this.masterEqHigh = ctx.createBiquadFilter();
+    this.masterEqHigh.type = 'highshelf';
+    this.masterEqHigh.frequency.setValueAtTime(8000, t);
+
+    // Master Makeup Gain -> Brickwall Limiter -> Output Ceiling Trim
+    this.masterMakeupGain = ctx.createGain();
     this.masterLimiter = ctx.createDynamicsCompressor();
-    this.masterLimiter.threshold.setValueAtTime(-2.2, t);
-    this.masterLimiter.ratio.setValueAtTime(14, t);
-    this.masterLimiter.knee.setValueAtTime(2, t);
-    this.masterLimiter.attack.setValueAtTime(0.003, t);
+    this.masterLimiter.attack.setValueAtTime(0.002, t);
     this.masterLimiter.release.setValueAtTime(0.08, t);
+    this.masterLimiter.knee.setValueAtTime(2, t);
+
+    this.masterCeilingGain = ctx.createGain();
 
     this.masterAnalyser = ctx.createAnalyser();
-    this.masterAnalyser.fftSize = 128;
-    this.masterAnalyser.smoothingTimeConstant = 0.4;
+    this.masterAnalyser.fftSize = 256;
+    this.masterAnalyser.smoothingTimeConstant = 0.52;
+
+    // True stereo L/R splitter analysers for genuine stereo peaks, phase correlation & goniometer
+    this.masterSplitter = ctx.createChannelSplitter(2);
+    this.masterAnalyserL = ctx.createAnalyser();
+    this.masterAnalyserL.fftSize = 256;
+    this.masterAnalyserL.smoothingTimeConstant = 0.45;
+    this.masterAnalyserR = ctx.createAnalyser();
+    this.masterAnalyserR.fftSize = 256;
+    this.masterAnalyserR.smoothingTimeConstant = 0.45;
 
     // Master chain
     this.masterSum
@@ -423,17 +554,31 @@ export class SpectralCockpitEngine {
       .connect(p2)
       .connect(this.xyFilter)
       .connect(this.gateGain)
+      .connect(this.masterEqLow)
+      .connect(this.masterEqMid)
+      .connect(this.masterEqHigh)
+      .connect(this.masterMakeupGain)
       .connect(this.masterLimiter)
+      .connect(this.masterCeilingGain)
       .connect(this.masterAnalyser)
       .connect(ctx.destination);
 
-    // Master Stereo PCM Recorder Tap (produces universal 16-bit Stereo RIFF .wav)
+    this.masterAnalyser.connect(this.masterSplitter);
+    this.masterSplitter.connect(this.masterAnalyserL, 0);
+    this.masterSplitter.connect(this.masterAnalyserR, 1);
+
+    this.applyMasterBusDSP();
+
+    // Connect Polyphonic Synthesizer & 8-Slice Sampler directly into Master Sum
+    this.polySynth.connect(ctx, this.masterSum, this.state.decks.A.bpm);
+
+    // Fallback PCM Recorder Tap (used only if AudioWorklet is unavailable)
     if (typeof ctx.createScriptProcessor === 'function') {
       this.pcmRecorderNode = ctx.createScriptProcessor(4096, 2, 2);
       this.pcmSilenceGain = ctx.createGain();
       this.pcmSilenceGain.gain.setValueAtTime(0, t);
       this.pcmRecorderNode.onaudioprocess = (ev) => {
-        if (!this.state.recorder.isRecording) return;
+        if (!this.state.recorder.isRecording || this.masterWorklet) return;
         const inL = ev.inputBuffer.getChannelData(0);
         const inR =
           ev.inputBuffer.numberOfChannels > 1
@@ -443,7 +588,7 @@ export class SpectralCockpitEngine {
         this.pcmRightChunks.push(new Float32Array(inR));
         this.pcmTotalFrames += inL.length;
       };
-      this.masterLimiter
+      this.masterCeilingGain
         .connect(this.pcmRecorderNode)
         .connect(this.pcmSilenceGain)
         .connect(ctx.destination);
@@ -467,7 +612,7 @@ export class SpectralCockpitEngine {
     this.delayNode.connect(this.delayFeedback);
     this.delayFeedback.connect(this.delayNode);
     this.delayNode.connect(delayReturn);
-    delayReturn.connect(this.masterLimiter);
+    delayReturn.connect(this.masterEqLow);
 
     // Space Reverb Send
     this.reverbConvolver = ctx.createConvolver();
@@ -476,7 +621,51 @@ export class SpectralCockpitEngine {
     this.fxReverbSend.gain.setValueAtTime(0, t);
     this.masterSum.connect(this.fxReverbSend);
     this.fxReverbSend.connect(this.reverbConvolver);
-    this.reverbConvolver.connect(this.masterLimiter);
+    this.reverbConvolver.connect(this.masterEqLow);
+
+    // Modulated Flanger Send (short delay 4.5ms +/- 3.2ms LFO + metallic feedback)
+    this.flangerDelay = ctx.createDelay(0.05);
+    this.flangerDelay.delayTime.setValueAtTime(0.0048, t);
+    this.flangerFeedback = ctx.createGain();
+    this.flangerFeedback.gain.setValueAtTime(0.56, t);
+    this.flangerLfo = ctx.createOscillator();
+    this.flangerLfo.type = 'sine';
+    this.flangerLfo.frequency.setValueAtTime(0.36, t);
+    this.flangerLfoGain = ctx.createGain();
+    this.flangerLfoGain.gain.setValueAtTime(0.0032, t);
+    this.flangerLfo.connect(this.flangerLfoGain);
+    this.flangerLfoGain.connect(this.flangerDelay.delayTime);
+    this.flangerLfo.start();
+
+    this.fxFlangerSend = ctx.createGain();
+    this.fxFlangerSend.gain.setValueAtTime(0, t);
+    this.masterSum.connect(this.fxFlangerSend);
+    this.fxFlangerSend.connect(this.flangerDelay);
+    this.flangerDelay.connect(this.flangerFeedback);
+    this.flangerFeedback.connect(this.flangerDelay);
+    this.flangerDelay.connect(this.masterEqLow);
+
+    // Bitcrush + Warm Analog Drive Parallel Send
+    this.crushShaper = ctx.createWaveShaper();
+    const curveLen = 1024;
+    const crushCurve = new Float32Array(curveLen);
+    const steps = 10;
+    for (let i = 0; i < curveLen; i++) {
+      const x = (i * 2) / curveLen - 1;
+      const quantized = Math.round(x * steps) / steps;
+      crushCurve[i] = Math.tanh(quantized * 2.8) * 0.88;
+    }
+    this.crushShaper.curve = crushCurve;
+    this.crushShaper.oversample = '2x';
+    const crushTone = ctx.createBiquadFilter();
+    crushTone.type = 'lowpass';
+    crushTone.frequency.setValueAtTime(4800, t);
+    this.fxCrushSend = ctx.createGain();
+    this.fxCrushSend.gain.setValueAtTime(0, t);
+    this.masterSum.connect(this.fxCrushSend);
+    this.fxCrushSend.connect(this.crushShaper);
+    this.crushShaper.connect(crushTone);
+    crushTone.connect(this.masterEqLow);
 
     this.graphs.A = this.createDeckGraph(ctx, 'A');
     this.graphs.B = this.createDeckGraph(ctx, 'B');
@@ -663,29 +852,83 @@ export class SpectralCockpitEngine {
   public async playDeck(deckId: DeckId): Promise<void> {
     if (this.initialized && this.ctx && this.ctx.state === 'running') {
       const deck = this.state.decks[deckId];
-      if (deck.isPlaying) return;
+      if (deck.isPlaying && !deck.isBraking) return;
+      deck.isBraking = false;
+      this.brakeTimer[deckId] = 0;
       this.respawnDeckSource(deckId);
+      // Authentic direct-drive spin-up torque from standstill
+      if (deck.motorSpeed < 0.85 && this.sources[deckId]) {
+        const now = this.ctx.currentTime;
+        const startRate = Math.max(0.32, deck.rate * Math.max(0.35, deck.motorSpeed));
+        this.sources[deckId]!.playbackRate.setValueAtTime(startRate, now);
+        this.sources[deckId]!.playbackRate.exponentialRampToValueAtTime(
+          Math.max(0.1, deck.rate),
+          now + 0.14
+        );
+      }
+      deck.motorSpeed = Math.max(deck.motorSpeed, 0.4);
       this.notify();
       return;
     }
     const ok = await this.initAudio();
     if (!ok || !this.ctx) return;
     const deck = this.state.decks[deckId];
-    if (deck.isPlaying) return;
+    if (deck.isPlaying && !deck.isBraking) return;
+    deck.isBraking = false;
+    this.brakeTimer[deckId] = 0;
     this.respawnDeckSource(deckId);
+    deck.motorSpeed = 0.45;
     this.notify();
   }
 
   public pauseDeck(deckId: DeckId): void {
     const deck = this.state.decks[deckId];
+    deck.isBraking = false;
+    this.brakeTimer[deckId] = 0;
     this.stopActiveSourceWithDeclick(deckId);
     deck.isPlaying = false;
     this.jogAngularVel[deckId] = 0;
     this.notify();
   }
 
+  /**
+   * Authentic Technics / Pioneer CDJ direct-drive vinyl brake deceleration.
+   * Exponentially slows both audio playbackRate and platter motor torque before clean stop.
+   */
+  public triggerVinylBrake(deckId: DeckId, durationSec = 0.62): void {
+    const deck = this.state.decks[deckId];
+    if (!deck.isPlaying) {
+      void this.playDeck(deckId);
+      return;
+    }
+    if (deck.isBraking) {
+      // Second trigger cancels brake and snaps motor torque back up
+      deck.isBraking = false;
+      this.brakeTimer[deckId] = 0;
+      if (this.ctx && this.sources[deckId]) {
+        const now = this.ctx.currentTime;
+        this.sources[deckId]!.playbackRate.cancelScheduledValues(now);
+        this.sources[deckId]!.playbackRate.setTargetAtTime(deck.rate, now, 0.055);
+      }
+      this.notify();
+      return;
+    }
+
+    deck.isBraking = true;
+    this.brakeTimer[deckId] = durationSec;
+    if (this.ctx && this.sources[deckId]) {
+      const now = this.ctx.currentTime;
+      const src = this.sources[deckId]!;
+      src.playbackRate.cancelScheduledValues(now);
+      src.playbackRate.setValueAtTime(Math.max(0.08, deck.rate * Math.max(0.15, deck.motorSpeed)), now);
+      src.playbackRate.exponentialRampToValueAtTime(0.035, now + durationSec);
+    }
+    this.notify();
+  }
+
   public togglePlay(deckId: DeckId): void {
-    if (this.state.decks[deckId].isPlaying) {
+    const deck = this.state.decks[deckId];
+    if (deck.isPlaying && !deck.isBraking) {
       this.pauseDeck(deckId);
     } else {
       void this.playDeck(deckId);
@@ -768,6 +1011,83 @@ export class SpectralCockpitEngine {
       deck.loopBeats = Math.min(16, deck.loopBeats * 2);
     }
     this.notify();
+  }
+
+  // MARK: - Slip Mode, Momentary Loop Roll & Tap Tempo
+  public toggleSlipMode(deckId: DeckId): void {
+    const deck = this.state.decks[deckId];
+    deck.slipMode = !deck.slipMode;
+    deck.slipAnchorTime = deck.currentTime;
+    this.notify();
+  }
+
+  public startLoopRoll(deckId: DeckId, beats: number): void {
+    const deck = this.state.decks[deckId];
+    if (deck.loopRollBeats > 0) return;
+    this.loopRollSavedLoop[deckId] = deck.loopBeats;
+    deck.slipAnchorTime = deck.currentTime;
+    deck.loopRollBeats = beats;
+    deck.loopBeats = beats;
+    this.loopOriginSec[deckId] = deck.currentTime;
+    this.notify();
+  }
+
+  public endLoopRoll(deckId: DeckId): void {
+    const deck = this.state.decks[deckId];
+    if (deck.loopRollBeats <= 0) return;
+    deck.loopRollBeats = 0;
+    deck.loopBeats = this.loopRollSavedLoop[deckId];
+    const safeDur = Math.max(1, deck.duration);
+    deck.currentTime = ((deck.slipAnchorTime % safeDur) + safeDur) % safeDur;
+    if (deck.loopBeats > 0) {
+      this.loopOriginSec[deckId] = deck.currentTime;
+    }
+    if (deck.isPlaying) {
+      this.respawnDeckSource(deckId);
+    }
+    this.notify();
+  }
+
+  public tapTempo(): number {
+    const now = performance.now();
+    if (
+      this.tapTimestamps.length > 0 &&
+      now - this.tapTimestamps[this.tapTimestamps.length - 1] > 2400
+    ) {
+      this.tapTimestamps = [];
+    }
+    this.tapTimestamps.push(now);
+    if (this.tapTimestamps.length > 6) {
+      this.tapTimestamps.shift();
+    }
+    this.state.tapCount = this.tapTimestamps.length;
+
+    if (this.tapTimestamps.length >= 2) {
+      let sumDelta = 0;
+      for (let i = 1; i < this.tapTimestamps.length; i++) {
+        sumDelta += this.tapTimestamps[i] - this.tapTimestamps[i - 1];
+      }
+      const avgMs = sumDelta / (this.tapTimestamps.length - 1);
+      const bpm = Math.max(70, Math.min(185, Number((60000 / avgMs).toFixed(1))));
+      this.state.tapTempoBpm = bpm;
+
+      // Apply tapped BPM to playing deck(s) or Deck A
+      const targetIds: DeckId[] =
+        this.state.decks.A.isPlaying && this.state.decks.B.isPlaying
+          ? ['A', 'B']
+          : this.state.decks.B.isPlaying && !this.state.decks.A.isPlaying
+            ? ['B']
+            : ['A'];
+      for (const id of targetIds) {
+        const d = this.state.decks[id];
+        const ratio = bpm / Math.max(60, d.originalBpm);
+        const pct = Math.max(-16, Math.min(16, Number(((ratio - 1) * 100).toFixed(1))));
+        this.setPitch(id, pct);
+      }
+      this.polySynth.syncBpm(bpm);
+    }
+    this.notify();
+    return this.state.tapTempoBpm ?? this.state.decks.A.bpm;
   }
 
   public beatJump(deckId: DeckId, beats: number): void {
@@ -899,6 +1219,13 @@ export class SpectralCockpitEngine {
     this.jogTouchActive[deckId] = false;
     const deck = this.state.decks[deckId];
     const src = this.sources[deckId];
+    if (deck.slipMode && deck.isPlaying) {
+      const safeDur = Math.max(1, deck.duration);
+      deck.currentTime = ((deck.slipAnchorTime % safeDur) + safeDur) % safeDur;
+      this.respawnDeckSource(deckId);
+      this.notify();
+      return;
+    }
     if (this.ctx && src && deck.isPlaying) {
       src.playbackRate.setTargetAtTime(deck.rate, this.ctx.currentTime, 0.035);
     }
@@ -1026,6 +1353,289 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
+  // MARK: - Master Bus 3-Band EQ & Brickwall Limiter Controls
+  private applyMasterBusDSP(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const m = this.state.master;
+
+    if (this.masterEqLow && this.masterEqMid && this.masterEqHigh) {
+      this.masterEqLow.gain.setTargetAtTime(m.eqBypass ? 0 : m.eqLowDb, t, 0.015);
+      this.masterEqMid.gain.setTargetAtTime(m.eqBypass ? 0 : m.eqMidDb, t, 0.015);
+      this.masterEqHigh.gain.setTargetAtTime(m.eqBypass ? 0 : m.eqHighDb, t, 0.015);
+    }
+
+    if (this.masterMakeupGain) {
+      const makeupLin = Math.pow(10, m.makeupGainDb / 20);
+      this.masterMakeupGain.gain.setTargetAtTime(makeupLin, t, 0.015);
+    }
+
+    if (this.masterLimiter) {
+      if (m.limiterEnabled) {
+        this.masterLimiter.threshold.setTargetAtTime(m.limiterThresholdDb, t, 0.015);
+        this.masterLimiter.ratio.setTargetAtTime(18, t, 0.015);
+        this.masterLimiter.knee.setTargetAtTime(2, t, 0.015);
+      } else {
+        this.masterLimiter.threshold.setTargetAtTime(0, t, 0.015);
+        this.masterLimiter.ratio.setTargetAtTime(1, t, 0.015);
+      }
+    }
+
+    if (this.masterCeilingGain) {
+      const ceilingLin = m.limiterEnabled
+        ? Math.pow(10, m.limiterCeilingDb / 20)
+        : 1.0;
+      this.masterCeilingGain.gain.setTargetAtTime(ceilingLin, t, 0.015);
+      this.masterWorklet?.setCeilingLinear(ceilingLin, t);
+    }
+
+    if (this.masterWorklet) {
+      this.masterWorklet.setDrive(m.driveAmount, t);
+      this.masterWorklet.setStereoWidth(m.stereoWidth, t);
+    }
+  }
+
+  public setMasterStereoWidth(width: number): void {
+    this.state.master.stereoWidth = Math.max(0.5, Math.min(1.6, width));
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  private async attachMasterWorkletIfAvailable(ctx: AudioContext): Promise<void> {
+    if (!this.masterCeilingGain || !this.masterAnalyser) return;
+    const handle = await createMasterWorkletDsp(ctx);
+    if (!handle) {
+      this.state.master.workletActive = false;
+      return;
+    }
+    try {
+      this.masterWorklet = handle;
+      this.masterCeilingGain.disconnect(this.masterAnalyser);
+      this.masterCeilingGain.connect(handle.node);
+      handle.node.connect(this.masterAnalyser);
+      this.state.master.workletActive = true;
+      this.applyMasterBusDSP();
+    } catch (err) {
+      console.warn('Master AudioWorklet wiring fallback:', err);
+      this.masterWorklet = null;
+      this.state.master.workletActive = false;
+    }
+  }
+
+  public setMasterDrive(amount01: number): void {
+    this.state.master.driveAmount = Math.max(0, Math.min(1, amount01));
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public setMasterEQ(band: 'low' | 'mid' | 'high', gainDb: number): void {
+    const clamped = Math.max(-12, Math.min(12, gainDb));
+    if (band === 'low') this.state.master.eqLowDb = clamped;
+    else if (band === 'mid') this.state.master.eqMidDb = clamped;
+    else this.state.master.eqHighDb = clamped;
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public toggleMasterEQBypass(): void {
+    this.state.master.eqBypass = !this.state.master.eqBypass;
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public toggleMasterLimiter(): void {
+    this.state.master.limiterEnabled = !this.state.master.limiterEnabled;
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public setMasterLimiterThreshold(db: number): void {
+    this.state.master.limiterThresholdDb = Math.max(-24, Math.min(0, db));
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public setMasterLimiterCeiling(db: number): void {
+    this.state.master.limiterCeilingDb = Math.max(-6, Math.min(0, db));
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  public setMasterMakeupGain(db: number): void {
+    this.state.master.makeupGainDb = Math.max(0, Math.min(12, db));
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
+  // MARK: - Polyphonic Synthesizer & 8-Slice Sampler Facade
+  public getSynthPresets() {
+    return SYNTH_PRESETS;
+  }
+
+  public getSynthOscilloscopeSamples(): Float32Array {
+    return this.polySynth.getOscilloscopeSamples();
+  }
+
+  public setSynthMode(mode: SynthMode): void {
+    this.polySynth.setMode(mode);
+    this.notify();
+  }
+
+  public applySynthPreset(index: number): void {
+    this.polySynth.applyPreset(index, this.state.decks.A.bpm);
+    this.notify();
+  }
+
+  public setSynthWaveform(wf: SynthWaveform): void {
+    this.polySynth.setWaveform(wf);
+    this.notify();
+  }
+
+  public setSynthParam(
+    param:
+      | 'subLevel'
+      | 'detuneCents'
+      | 'cutoffHz'
+      | 'resonance'
+      | 'attackSec'
+      | 'decaySec'
+      | 'sustain'
+      | 'releaseSec'
+      | 'lfoDepth'
+      | 'volume',
+    value: number
+  ): void {
+    this.polySynth.setParam(param, value);
+    this.notify();
+  }
+
+  public setSynthLfoTarget(target: SynthLfoTarget): void {
+    this.polySynth.setLfoTarget(target);
+    this.notify();
+  }
+
+  public setSynthLfoRateDiv(div: SynthLfoRateDiv): void {
+    this.polySynth.setLfoRateDiv(div, this.state.decks.A.bpm);
+    this.notify();
+  }
+
+  public setSynthOctave(octave: number): void {
+    this.polySynth.setOctave(octave);
+    this.notify();
+  }
+
+  public setSynthScaleLock(scale: SynthScaleMode): void {
+    this.polySynth.setScaleLock(scale);
+    this.notify();
+  }
+
+  public async synthNoteOn(midi: number, velocity = 0.85): Promise<void> {
+    if (!this.initialized) {
+      await this.initAudio();
+    } else if (this.ctx && this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+    this.polySynth.noteOn(midi, velocity);
+  }
+
+  public synthNoteOff(midi: number): void {
+    this.polySynth.noteOff(midi);
+  }
+
+  public synthAllNotesOff(): void {
+    this.polySynth.allNotesOff();
+    this.notify();
+  }
+
+  public async grabDeckToSampler(deckId: DeckId): Promise<boolean> {
+    await this.initAudio();
+    const buf = this.buffers[deckId];
+    if (!buf || !this.ctx) return false;
+    // Slice an 8-beat loop starting from current deck position for crisp musical chopping
+    const deck = this.state.decks[deckId];
+    const beatSec = 60 / Math.max(60, deck.bpm);
+    const clipSec = Math.min(buf.duration, Math.max(2.0, beatSec * 8));
+    const startSec = Math.max(0, Math.min(buf.duration - clipSec, deck.currentTime));
+    const startSample = Math.floor(startSec * buf.sampleRate);
+    const frameCount = Math.max(1024, Math.floor(clipSec * buf.sampleRate));
+    const sub = this.ctx.createBuffer(
+      buf.numberOfChannels,
+      Math.min(frameCount, buf.length - startSample),
+      buf.sampleRate
+    );
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      sub.getChannelData(ch).set(src.subarray(startSample, startSample + sub.length));
+    }
+    this.polySynth.loadSamplerBuffer(sub, `DECK ${deckId}: ${deck.title}`);
+    this.notify();
+    return true;
+  }
+
+  public async loadCustomSamplerFile(file: File): Promise<boolean> {
+    await this.initAudio();
+    if (!this.ctx) return false;
+    try {
+      const arr = await file.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr.slice(0));
+      this.polySynth.loadSamplerBuffer(decoded, file.name.replace(/\.[^.]+$/, ''));
+      this.notify();
+      return true;
+    } catch (err) {
+      console.warn('Sampler file decode failed:', err);
+      return false;
+    }
+  }
+
+  public setSamplerMode(mode: SamplerPlaybackMode): void {
+    this.polySynth.setSamplerMode(mode);
+    this.notify();
+  }
+
+  public setSamplerPitch(semitones: number): void {
+    this.polySynth.setSamplerPitch(semitones);
+    this.notify();
+  }
+
+  public setSamplerParam(
+    param: 'attackSec' | 'releaseSec' | 'volume',
+    value: number
+  ): void {
+    this.polySynth.setSamplerParam(param, value);
+    this.notify();
+  }
+
+  public toggleSamplerChoke(): void {
+    this.polySynth.toggleSamplerChoke();
+    this.notify();
+  }
+
+  public async triggerSamplerSlice(index: number, velocity = 0.9): Promise<void> {
+    if (!this.initialized) {
+      await this.initAudio();
+    } else if (this.ctx && this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+    this.polySynth.triggerSlice(index, velocity);
+  }
+
+  public releaseSamplerSlice(index: number): void {
+    this.polySynth.releaseSlice(index);
+  }
+
+  public resetMasterBus(): void {
+    this.state.master.eqLowDb = 0;
+    this.state.master.eqMidDb = 0;
+    this.state.master.eqHighDb = 0;
+    this.state.master.eqBypass = false;
+    this.state.master.limiterEnabled = true;
+    this.state.master.limiterThresholdDb = -2.0;
+    this.state.master.limiterCeilingDb = -0.3;
+    this.state.master.makeupGainDb = 0;
+    this.applyMasterBusDSP();
+    this.notify();
+  }
+
   // MARK: - Live Stems Isolator
   public setStemsDeck(deckId: DeckId): void {
     this.state.stemsDeck = deckId;
@@ -1101,6 +1711,16 @@ export class SpectralCockpitEngine {
 
       // Reset sends
       this.fxDelaySend?.gain.setTargetAtTime(next === 'echo' ? 0.65 : 0, t, 0.02);
+      this.fxFlangerSend?.gain.setTargetAtTime(
+        next === 'flanger' ? 0.64 : 0,
+        t,
+        0.02
+      );
+      this.fxCrushSend?.gain.setTargetAtTime(
+        next === 'crush' ? 0.52 : 0,
+        t,
+        0.02
+      );
       this.phaserLfoGain?.gain.setTargetAtTime(
         next === 'phaser' ? 850 : 0,
         t,
@@ -1116,6 +1736,13 @@ export class SpectralCockpitEngine {
           calculateDelaySeconds(bpm, '1/8'),
           t,
           0.02
+        );
+      } else if (next === 'flanger' && this.flangerLfo) {
+        const bpm = this.state.decks.A.bpm;
+        this.flangerLfo.frequency.setTargetAtTime(
+          Math.max(0.18, (bpm / 60) / 8),
+          t,
+          0.03
         );
       } else if (next === 'riser') {
         this.playRiserBurst();
@@ -1210,22 +1837,52 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
-  // MARK: - Builder Step Sequencer (16 / 32 / 64)
+  // MARK: - Builder Step Sequencer (16 / 32 / 64 + 4-Bank Pattern Chaining)
   public setBuilderStyle(styleIndex: number): void {
     const idx =
       ((styleIndex % BUILDER_STYLES.length) + BUILDER_STYLES.length) %
       BUILDER_STYLES.length;
     this.state.builder.styleIndex = idx;
-    this.state.builder.pattern = buildPattern64(idx);
+    const banks: number[][][] = [
+      buildPattern64(idx, 0),
+      buildPattern64(idx, 2),
+      buildPattern64(idx, 5),
+      buildPattern64(idx, 9),
+    ];
+    this.state.builder.patternBanks = banks;
+    this.state.builder.pattern = banks[this.state.builder.activeBank];
+    this.notify();
+  }
+
+  public setBuilderBank(bank: 0 | 1 | 2 | 3): void {
+    const b = this.state.builder;
+    b.activeBank = bank;
+    b.pattern = b.patternBanks[bank];
+    this.notify();
+  }
+
+  public toggleBuilderChain(): void {
+    this.state.builder.chainEnabled = !this.state.builder.chainEnabled;
+    this.notify();
+  }
+
+  public setBuilderLaneVolume(lane: number, volume: number): void {
+    if (lane < 0 || lane >= this.state.builder.laneVolumes.length) return;
+    this.state.builder.laneVolumes[lane] = Math.max(0, Math.min(1.25, volume));
+    this.notify();
+  }
+
+  public setBuilderLanePan(lane: number, pan: number): void {
+    if (lane < 0 || lane >= this.state.builder.lanePans.length) return;
+    this.state.builder.lanePans[lane] = Math.max(-1, Math.min(1, pan));
     this.notify();
   }
 
   public randomizeBuilderGroove(): void {
     const variation = Math.floor(Math.random() * 16) + 1;
-    this.state.builder.pattern = buildPattern64(
-      this.state.builder.styleIndex,
-      variation
-    );
+    const next = buildPattern64(this.state.builder.styleIndex, variation);
+    this.state.builder.patternBanks[this.state.builder.activeBank] = next;
+    this.state.builder.pattern = next;
     this.notify();
   }
 
@@ -1276,9 +1933,9 @@ export class SpectralCockpitEngine {
   }
 
   public clearBuilderPattern(): void {
-    this.state.builder.pattern = this.state.builder.pattern.map((row) =>
-      row.map(() => 0)
-    );
+    const cleared = this.state.builder.pattern.map((row) => row.map(() => 0));
+    this.state.builder.patternBanks[this.state.builder.activeBank] = cleared;
+    this.state.builder.pattern = cleared;
     this.notify();
   }
 
@@ -1344,12 +2001,26 @@ export class SpectralCockpitEngine {
       targets.push(this.masterSum);
     }
 
-    const vel = Math.max(0.25, Math.min(1.25, velocity));
-    const isAccent = vel >= 0.98;
+    const laneVol = this.state.builder.laneVolumes[lane] ?? 1.0;
+    const lanePan = this.state.builder.lanePans[lane] ?? 0;
+    if (laneVol <= 0.005) return;
+
+    const vel = Math.max(0.2, Math.min(1.35, velocity * laneVol));
+    const isAccent = velocity >= 0.98;
     const now = this.ctx.currentTime + Math.max(0, delaySec);
     const customBuf = this.customLaneBuffers[lane];
 
-    for (const dest of targets) {
+    for (const rawDest of targets) {
+      let dest: AudioNode = rawDest;
+      if (
+        Math.abs(lanePan) > 0.02 &&
+        typeof this.ctx.createStereoPanner === 'function'
+      ) {
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.setValueAtTime(lanePan, now);
+        panner.connect(rawDest);
+        dest = panner;
+      }
       if (customBuf) {
         // Play user-loaded custom one-shot sample with soft anti-click release
         const src = this.ctx.createBufferSource();
@@ -1433,6 +2104,294 @@ export class SpectralCockpitEngine {
         osc.connect(filt).connect(g).connect(dest);
         osc.start(now);
         osc.stop(now + 0.17);
+      }
+    }
+  }
+
+  // MARK: - Live 16-Pad Velocity-Sensitive Drum Performance Engine
+  public setPadViewMode(mode: PadViewMode): void {
+    this.state.pads.viewMode = mode;
+    this.notify();
+  }
+
+  public togglePadFullVelocity(): void {
+    this.state.pads.fullVelocity = !this.state.pads.fullVelocity;
+    this.notify();
+  }
+
+  public togglePadOverdub(): void {
+    this.state.pads.overdubRecording = !this.state.pads.overdubRecording;
+    if (this.state.pads.overdubRecording && !this.state.builder.playing) {
+      void this.initAudio();
+      this.state.builder.playing = true;
+    }
+    this.notify();
+  }
+
+  public setPadNoteRepeat(rate: NoteRepeatRate): void {
+    this.state.pads.noteRepeatRate = rate;
+    this.notify();
+  }
+
+  public startPadHold(padIndex: number, rawVelocity: number): void {
+    const vel = this.state.pads.fullVelocity
+      ? 1.0
+      : Math.max(0.25, Math.min(1.0, rawVelocity));
+    this.triggerDrumPad(padIndex, vel);
+    if (this.state.pads.noteRepeatRate > 0) {
+      this.heldPads.set(padIndex, { velocity: vel, repeatAcc: 0 });
+    }
+  }
+
+  public updatePadHoldVelocity(padIndex: number, rawVelocity: number): void {
+    const held = this.heldPads.get(padIndex);
+    if (!held) return;
+    held.velocity = this.state.pads.fullVelocity
+      ? 1.0
+      : Math.max(0.25, Math.min(1.0, rawVelocity));
+  }
+
+  public endPadHold(padIndex: number): void {
+    this.heldPads.delete(padIndex);
+  }
+
+  public triggerDrumPad(padIndex: number, velocity = 0.85): void {
+    const spec = DRUM_PADS[padIndex];
+    if (!spec) return;
+    const vel = this.state.pads.fullVelocity
+      ? 1.0
+      : Math.max(0.25, Math.min(1.0, velocity));
+
+    this.state.pads.lastPadIndex = padIndex;
+    this.state.pads.lastPadVelocity = vel;
+    this.state.pads.padFlash[padIndex] = vel;
+
+    // Live quantized overdub into active step sequencer lane
+    if (this.state.pads.overdubRecording) {
+      const step = this.state.builder.currentStep % this.state.builder.stepCount;
+      const laneRow = this.state.builder.pattern[spec.laneIndex];
+      if (laneRow) {
+        laneRow[step] = Math.max(laneRow[step] ?? 0, vel >= 0.86 ? 1.0 : Number(vel.toFixed(2)));
+      }
+    }
+
+    if (!this.ctx) {
+      void this.initAudio().then(() => this.synthesizeDrumPadVoice(padIndex, vel));
+      return;
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    this.synthesizeDrumPadVoice(padIndex, vel);
+  }
+
+  private getBuilderOutputTargets(): AudioNode[] {
+    const targets: AudioNode[] = [];
+    if (this.state.builder.routedToA && this.graphs.A) {
+      targets.push(this.graphs.A.input);
+    }
+    if (this.state.builder.routedToB && this.graphs.B) {
+      targets.push(this.graphs.B.input);
+    }
+    if (!targets.length && this.masterSum) {
+      targets.push(this.masterSum);
+    }
+    return targets;
+  }
+
+  private synthesizeDrumPadVoice(padIndex: number, velocity: number): void {
+    if (!this.ctx) return;
+    const spec = DRUM_PADS[padIndex];
+    if (!spec) return;
+
+    // Direct core lane pads reuse custom uploaded lane samples if present
+    if (
+      spec.voice === 'kick' ||
+      spec.voice === 'clap' ||
+      spec.voice === 'hat' ||
+      spec.voice === 'perc' ||
+      spec.voice === 'bass'
+    ) {
+      if (spec.voice === 'hat' && this.activeHatGain) {
+        this.activeHatGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.activeHatGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.008);
+        this.activeHatGain = null;
+      }
+      this.triggerBuilderLaneVoice(spec.laneIndex, velocity, 0);
+      return;
+    }
+
+    const targets = this.getBuilderOutputTargets();
+    if (!targets.length) return;
+    const now = this.ctx.currentTime;
+    const vel = Math.max(0.25, Math.min(1.0, velocity));
+
+    for (const dest of targets) {
+      switch (spec.voice) {
+        case 'sub': {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(92, now);
+          osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+          g.gain.setValueAtTime(0.72 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
+          osc.connect(g).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.5);
+          break;
+        }
+        case 'snare': {
+          const osc = this.ctx.createOscillator();
+          const og = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(115, now + 0.06);
+          og.gain.setValueAtTime(0.38 * vel, now);
+          og.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          osc.connect(og).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.12);
+
+          if (this.noiseBuffer) {
+            const n = this.ctx.createBufferSource();
+            n.buffer = this.noiseBuffer;
+            const hp = this.ctx.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(1800, now);
+            const ng = this.ctx.createGain();
+            ng.gain.setValueAtTime(0.36 * vel, now);
+            ng.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+            n.connect(hp).connect(ng).connect(dest);
+            n.start(now);
+            n.stop(now + 0.18);
+          }
+          break;
+        }
+        case 'openhat': {
+          if (!this.noiseBuffer) break;
+          if (this.activeHatGain) {
+            this.activeHatGain.gain.cancelScheduledValues(now);
+            this.activeHatGain.gain.setTargetAtTime(0.0001, now, 0.008);
+          }
+          const n = this.ctx.createBufferSource();
+          n.buffer = this.noiseBuffer;
+          const hp = this.ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(6200, now);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.26 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+          this.activeHatGain = g;
+          n.connect(hp).connect(g).connect(dest);
+          n.start(now);
+          n.stop(now + 0.36);
+          break;
+        }
+        case 'rim': {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(1320, now);
+          osc.frequency.exponentialRampToValueAtTime(520, now + 0.025);
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(1600, now);
+          bp.Q.setValueAtTime(3.2, now);
+          g.gain.setValueAtTime(0.34 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          osc.connect(bp).connect(g).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.05);
+          break;
+        }
+        case 'tomLow':
+        case 'tomHi': {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          const startF = spec.voice === 'tomLow' ? 148 : 235;
+          const endF = spec.voice === 'tomLow' ? 78 : 132;
+          osc.frequency.setValueAtTime(startF, now);
+          osc.frequency.exponentialRampToValueAtTime(endF, now + 0.14);
+          g.gain.setValueAtTime(0.5 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.connect(g).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.25);
+          break;
+        }
+        case 'shaker': {
+          if (!this.noiseBuffer) break;
+          const n = this.ctx.createBufferSource();
+          n.buffer = this.noiseBuffer;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(9200, now);
+          bp.Q.setValueAtTime(2.5, now);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.22 * vel, now + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+          n.connect(bp).connect(g).connect(dest);
+          n.start(now);
+          n.stop(now + 0.085);
+          break;
+        }
+        case 'bassHi': {
+          const osc = this.ctx.createOscillator();
+          const filt = this.ctx.createBiquadFilter();
+          const g = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(110, now);
+          filt.type = 'lowpass';
+          filt.frequency.setValueAtTime(1600 * vel + 400, now);
+          filt.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+          filt.Q.setValueAtTime(5.5, now);
+          g.gain.setValueAtTime(0.36 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          osc.connect(filt).connect(g).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.22);
+          break;
+        }
+        case 'chordMin':
+        case 'chordMaj': {
+          const freqs =
+            spec.voice === 'chordMin'
+              ? [369.99, 440.0, 554.37] // F#m
+              : [277.18, 329.63, 415.3]; // C#m
+          const filt = this.ctx.createBiquadFilter();
+          filt.type = 'lowpass';
+          filt.frequency.setValueAtTime(900 + vel * 2400, now);
+          filt.frequency.exponentialRampToValueAtTime(420, now + 0.34);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.16 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+          filt.connect(g).connect(dest);
+          for (const f of freqs) {
+            const osc = this.ctx.createOscillator();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(f, now);
+            osc.connect(filt);
+            osc.start(now);
+            osc.stop(now + 0.38);
+          }
+          break;
+        }
+        case 'riserStab': {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(320, now);
+          osc.frequency.exponentialRampToValueAtTime(1480, now + 0.22);
+          g.gain.setValueAtTime(0.22 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+          osc.connect(g).connect(dest);
+          osc.start(now);
+          osc.stop(now + 0.3);
+          break;
+        }
       }
     }
   }
@@ -1825,7 +2784,7 @@ export class SpectralCockpitEngine {
     return start > 0 ? arr.slice(start) : null;
   }
 
-  // MARK: - Live Master Mix Recorder (Universal 16-bit Stereo RIFF WAV)
+  // MARK: - Live Master Mix Recorder (AudioWorklet Lock-Free PCM -> 16-bit Stereo RIFF WAV)
   public async startMasterRecording(): Promise<void> {
     await this.initAudio();
     if (!this.ctx || this.state.recorder.isRecording) return;
@@ -1835,12 +2794,18 @@ export class SpectralCockpitEngine {
     this.pcmTotalFrames = 0;
     this.state.recorder.isRecording = true;
     this.state.recorder.durationSec = 0;
+    this.state.master.wavRecording = true;
+    this.state.master.wavDurationSec = 0;
+    if (this.masterWorklet) {
+      this.masterWorklet.startPcmCapture();
+    }
     this.notify();
   }
 
-  public stopMasterRecording(): void {
-    if (!this.state.recorder.isRecording) return;
+  public async stopMasterRecording(): Promise<Blob | null> {
+    if (!this.state.recorder.isRecording) return null;
     this.state.recorder.isRecording = false;
+    this.state.master.wavRecording = false;
 
     const sampleRate = this.ctx?.sampleRate ?? 44100;
     const stamp = new Date()
@@ -1848,12 +2813,22 @@ export class SpectralCockpitEngine {
       .replace(/[:.]/g, '-')
       .slice(0, 19);
 
-    const wavBlob = this.encodeStereoWavBlob(
-      this.pcmLeftChunks,
-      this.pcmRightChunks,
-      this.pcmTotalFrames,
-      sampleRate
-    );
+    let wavBlob: Blob;
+    if (this.masterWorklet) {
+      const captured = await this.masterWorklet.stopPcmCapture();
+      if (captured.left.length > 0) {
+        wavBlob = encodeStereoPcmToWav(captured.left, captured.right, sampleRate);
+      } else {
+        wavBlob = this.encodeStereoWavBlob([], [], 0, sampleRate);
+      }
+    } else {
+      wavBlob = this.encodeStereoWavBlob(
+        this.pcmLeftChunks,
+        this.pcmRightChunks,
+        this.pcmTotalFrames,
+        sampleRate
+      );
+    }
 
     if (this.state.recorder.lastRecordingUrl) {
       URL.revokeObjectURL(this.state.recorder.lastRecordingUrl);
@@ -1866,6 +2841,7 @@ export class SpectralCockpitEngine {
     this.pcmRightChunks = [];
     this.pcmTotalFrames = 0;
     this.notify();
+    return wavBlob;
   }
 
   private encodeStereoWavBlob(
@@ -1931,7 +2907,7 @@ export class SpectralCockpitEngine {
 
   public toggleMasterRecording(): void {
     if (this.state.recorder.isRecording) {
-      this.stopMasterRecording();
+      void this.stopMasterRecording();
     } else {
       void this.startMasterRecording();
     }
@@ -1963,7 +2939,9 @@ export class SpectralCockpitEngine {
         ? preset.stepCount
         : 16;
     b.activePage = 0;
-    b.pattern = preset.pattern.map((row) => [...row]);
+    const restored = preset.pattern.map((row) => [...row]);
+    b.patternBanks[b.activeBank] = restored;
+    b.pattern = restored;
     b.routedToA = Boolean(preset.routedToA);
     b.routedToB = Boolean(preset.routedToB);
     this.notify();
@@ -2015,6 +2993,35 @@ export class SpectralCockpitEngine {
         pattern: s.builder.pattern.map((row) => [...row]),
         routedToA: s.builder.routedToA,
         routedToB: s.builder.routedToB,
+      },
+      synth: {
+        presetIndex: s.synth.presetIndex,
+        waveform: s.synth.waveform,
+        subLevel: s.synth.subLevel,
+        detuneCents: s.synth.detuneCents,
+        cutoffHz: s.synth.cutoffHz,
+        resonance: s.synth.resonance,
+        attackSec: s.synth.attackSec,
+        decaySec: s.synth.decaySec,
+        sustain: s.synth.sustain,
+        releaseSec: s.synth.releaseSec,
+        lfoRateDiv: s.synth.lfoRateDiv,
+        lfoDepth: s.synth.lfoDepth,
+        lfoTarget: s.synth.lfoTarget,
+        octave: s.synth.octave,
+        scaleLock: s.synth.scaleLock,
+        volume: s.synth.volume,
+      },
+      master: {
+        eqLowDb: s.master.eqLowDb,
+        eqMidDb: s.master.eqMidDb,
+        eqHighDb: s.master.eqHighDb,
+        eqBypass: s.master.eqBypass,
+        limiterEnabled: s.master.limiterEnabled,
+        limiterThresholdDb: s.master.limiterThresholdDb,
+        limiterCeilingDb: s.master.limiterCeilingDb,
+        makeupGainDb: s.master.makeupGainDb,
+        driveAmount: s.master.driveAmount,
       },
     };
   }
@@ -2073,6 +3080,16 @@ export class SpectralCockpitEngine {
       });
     }
 
+    if (snap.synth) {
+      Object.assign(this.state.synth, snap.synth);
+      this.polySynth.syncBpm(this.state.decks.A.bpm);
+    }
+
+    if (snap.master) {
+      Object.assign(this.state.master, snap.master);
+      this.applyMasterBusDSP();
+    }
+
     this.notify();
   }
 
@@ -2108,26 +3125,64 @@ export class SpectralCockpitEngine {
       }
 
       if (deck.isPlaying) {
-        const bend = this.jogTouchActive[id]
-          ? Math.max(-0.75, Math.min(1.25, this.jogAngularVel[id] * 0.032))
-          : 0;
-        const effectiveRate = Math.max(0.18, Math.min(2.3, deck.rate + bend));
-        deck.currentTime += dt * effectiveRate;
-        if (deck.loopBeats > 0) {
-          const loopSec = (60 / deck.bpm) * deck.loopBeats;
-          if (deck.currentTime >= this.loopOriginSec[id] + loopSec) {
-            deck.currentTime = this.loopOriginSec[id];
-            this.respawnDeckSource(id);
+        if (deck.isBraking) {
+          this.brakeTimer[id] = Math.max(0, this.brakeTimer[id] - dt);
+          deck.motorSpeed = Math.max(0.03, deck.motorSpeed * Math.exp(-dt * 5.2));
+          if (this.brakeTimer[id] <= 0.015 || deck.motorSpeed <= 0.045) {
+            deck.isBraking = false;
+            deck.motorSpeed = 0;
+            this.stopActiveSourceWithDeclick(id);
+            deck.isPlaying = false;
+            structuralChange = true;
+          }
+        } else {
+          // High-torque direct-drive motor locks smoothly to 1.0
+          deck.motorSpeed += (1.0 - deck.motorSpeed) * (1 - Math.exp(-dt * 18));
+        }
+
+        if (deck.isPlaying) {
+          const bend = this.jogTouchActive[id]
+            ? Math.max(-0.75, Math.min(1.25, this.jogAngularVel[id] * 0.032))
+            : 0;
+          const effectiveRate = Math.max(
+            0.04,
+            Math.min(2.3, deck.rate * deck.motorSpeed + bend)
+          );
+          deck.currentTime += dt * effectiveRate;
+          // Virtual Slip timeline keeps advancing continuously during Loop Roll or Slip Scratch
+          if (deck.slipMode || deck.loopRollBeats > 0) {
+            deck.slipAnchorTime =
+              (deck.slipAnchorTime + dt * deck.rate) % Math.max(1, deck.duration);
+          } else {
+            deck.slipAnchorTime = deck.currentTime;
+          }
+          if (deck.loopBeats > 0) {
+            const loopSec = (60 / deck.bpm) * deck.loopBeats;
+            if (deck.currentTime >= this.loopOriginSec[id] + loopSec) {
+              deck.currentTime = this.loopOriginSec[id];
+              this.respawnDeckSource(id);
+            }
+          }
+          if (deck.currentTime >= deck.duration) {
+            deck.currentTime %= Math.max(1, deck.duration);
+          }
+          if (!this.jogTouchActive[id]) {
+            deck.jogAngle =
+              (deck.jogAngle +
+                (deck.bpm / 60) * 360 * dt * 0.55 * deck.motorSpeed) %
+              360;
           }
         }
-        if (deck.currentTime >= deck.duration) {
-          deck.currentTime %= Math.max(1, deck.duration);
-        }
-        if (!this.jogTouchActive[id]) {
-          deck.jogAngle =
-            (deck.jogAngle + (deck.bpm / 60) * 360 * dt * 0.55) % 360;
-        }
+      } else if (deck.motorSpeed > 0.004) {
+        deck.motorSpeed *= Math.exp(-dt * 10);
+        deck.jogAngle =
+          (deck.jogAngle + (deck.bpm / 60) * 360 * dt * 0.55 * deck.motorSpeed) %
+          360;
+      } else {
+        deck.motorSpeed = 0;
       }
+      const beatSec = 60 / Math.max(60, deck.bpm);
+      deck.beatPhase = ((deck.currentTime / beatSec) % 1 + 1) % 1;
     }
 
     // MixAuto Smooth Automation
@@ -2185,9 +3240,20 @@ export class SpectralCockpitEngine {
       this.stepAcc += dt * stepsPerSec;
       if (this.stepAcc >= 1) {
         this.stepAcc -= 1;
-        this.state.builder.currentStep =
+        const nextStep =
           (this.state.builder.currentStep + 1) % this.state.builder.stepCount;
-        const step = this.state.builder.currentStep;
+        if (nextStep === 0 && this.state.builder.chainEnabled) {
+          const nextBank = ((this.state.builder.activeBank + 1) % 4) as
+            | 0
+            | 1
+            | 2
+            | 3;
+          this.state.builder.activeBank = nextBank;
+          this.state.builder.pattern = this.state.builder.patternBanks[nextBank];
+          structuralChange = true;
+        }
+        this.state.builder.currentStep = nextStep;
+        const step = nextStep;
         const swingDelay =
           step % 2 === 1
             ? ((this.state.builder.swingPercent / 100) * 0.45) / stepsPerSec
@@ -2201,11 +3267,48 @@ export class SpectralCockpitEngine {
       }
     }
 
+    // Decay 16-pad visual strike flashes & process beat-synced note-repeat rolls
+    const padFlash = this.state.pads.padFlash;
+    for (let i = 0; i < 16; i++) {
+      if (padFlash[i] > 0.004) {
+        padFlash[i] = Math.max(0, padFlash[i] - dt * 4.8);
+      } else if (padFlash[i] !== 0) {
+        padFlash[i] = 0;
+      }
+    }
+
+    if (this.heldPads.size > 0 && this.state.pads.noteRepeatRate > 0) {
+      const bpm = this.state.decks.A.isPlaying
+        ? this.state.decks.A.bpm
+        : BUILDER_STYLES[this.state.builder.styleIndex]?.bpm ?? 124;
+      const repeatsPerSec = (bpm / 60) * (this.state.pads.noteRepeatRate / 4);
+      for (const [padIdx, entry] of this.heldPads.entries()) {
+        entry.repeatAcc += dt * repeatsPerSec;
+        if (entry.repeatAcc >= 1) {
+          entry.repeatAcc -= 1;
+          this.triggerDrumPad(padIdx, entry.velocity);
+        }
+      }
+    }
+
     const anyAudioActive =
       this.state.decks.A.isPlaying ||
       this.state.decks.B.isPlaying ||
       seqRunning ||
-      this.state.activeFx !== null;
+      this.state.activeFx !== null ||
+      this.heldPads.size > 0 ||
+      this.state.pads.lastPadIndex >= 0 ||
+      this.state.synth.activeNotes.length > 0 ||
+      this.state.sampler.activeSliceIndex >= 0;
+
+    // Real-time Limiter Gain Reduction readout
+    if (this.masterLimiter && this.state.master.limiterEnabled) {
+      const gr = Math.max(-24, Math.min(0, this.masterLimiter.reduction || 0));
+      this.state.master.gainReductionDb =
+        this.state.master.gainReductionDb * 0.45 + gr * 0.55;
+    } else {
+      this.state.master.gainReductionDb = 0;
+    }
 
     // Real-time Analyser Metering (skip expensive FFT reads when completely idle)
     if (this.graphs.A) {
@@ -2243,29 +3346,137 @@ export class SpectralCockpitEngine {
     if (this.masterAnalyser) {
       if (anyAudioActive) {
         this.masterAnalyser.getByteFrequencyData(this.masterFreqData);
-        this.state.spectrum.set(this.masterFreqData);
-        let maxM = 0;
-        const data = this.masterFreqData;
-        for (let i = 0; i < data.length; i += 2) {
-          if (data[i] > maxM) maxM = data[i];
+        // Map 128 linear FFT bins into 64 perceptual spectrum bins + 3 real energy bands
+        const spec = this.state.spectrum;
+        const fd = this.masterFreqData;
+        for (let i = 0; i < 64; i++) {
+          const idx = Math.min(127, Math.floor(Math.pow(i / 63, 1.38) * 116));
+          spec[i] = fd[idx];
         }
-        const norm = maxM / 255;
-        this.state.vuMasterLeft = norm;
-        this.state.vuMasterRight = Math.min(1, norm * 0.96);
-        this.state.clipping = norm > 0.94;
-      } else if (this.state.vuMasterLeft > 0.002) {
+        let bassSum = 0;
+        for (let i = 0; i < 8; i++) bassSum += fd[i];
+        let midSum = 0;
+        for (let i = 8; i < 36; i++) midSum += fd[i];
+        let highSum = 0;
+        for (let i = 36; i < 96; i++) highSum += fd[i];
+
+        const bassNorm = bassSum / (8 * 255);
+        const midNorm = midSum / (28 * 255);
+        const highNorm = highSum / (60 * 255);
+        this.state.master.bassEnergy =
+          this.state.master.bassEnergy * 0.55 + bassNorm * 0.45;
+        this.state.master.midEnergy =
+          this.state.master.midEnergy * 0.6 + midNorm * 0.4;
+        this.state.master.highEnergy =
+          this.state.master.highEnergy * 0.62 + highNorm * 0.38;
+
+        // Genuine split L/R stereo time-domain metering, phase correlation & goniometer
+        if (this.masterAnalyserL && this.masterAnalyserR) {
+          this.masterAnalyserL.getFloatTimeDomainData(this.masterTimeDataL);
+          this.masterAnalyserR.getFloatTimeDomainData(this.masterTimeDataR);
+        } else {
+          this.masterAnalyser.getFloatTimeDomainData(this.masterTimeDataL);
+          this.masterTimeDataR.set(this.masterTimeDataL);
+        }
+        this.state.stereoScopeL.set(this.masterTimeDataL);
+        this.state.stereoScopeR.set(this.masterTimeDataR);
+
+        let peakL = 0;
+        let peakR = 0;
+        let sumSqL = 0;
+        let sumSqR = 0;
+        let dotLR = 0;
+        const tdL = this.masterTimeDataL;
+        const tdR = this.masterTimeDataR;
+        const len = tdL.length;
+        for (let i = 0; i < len; i++) {
+          const l = tdL[i];
+          const r = tdR[i];
+          const al = l < 0 ? -l : l;
+          const ar = r < 0 ? -r : r;
+          if (al > peakL) peakL = al;
+          if (ar > peakR) peakR = ar;
+          sumSqL += l * l;
+          sumSqR += r * r;
+          dotLR += l * r;
+        }
+        const peakAbs = peakL > peakR ? peakL : peakR;
+        const rmsLin = Math.sqrt((sumSqL + sumSqR) / (2 * len));
+        const corrDen = Math.sqrt(sumSqL * sumSqR);
+        const targetCorr = corrDen > 1e-6 ? Math.max(-1, Math.min(1, dotLR / corrDen)) : 1.0;
+
+        const targetPeakDb = Math.max(
+          -60,
+          Math.min(0, 20 * Math.log10(Math.max(peakAbs, 0.001)))
+        );
+        const targetRmsDb = Math.max(
+          -60,
+          Math.min(0, 20 * Math.log10(Math.max(rmsLin, 0.001)))
+        );
+        // K-weighted perceptual short-term LUFS approximation (emphasis on mid/high presence)
+        const kWeightBoost = (midNorm * 0.65 + highNorm * 0.35) * 1.6 - 0.691;
+        const targetLufs = Math.max(-60, Math.min(0, targetRmsDb + kWeightBoost));
+
+        this.state.master.peakDb =
+          targetPeakDb > this.state.master.peakDb
+            ? targetPeakDb
+            : this.state.master.peakDb * 0.88 + targetPeakDb * 0.12;
+        this.state.master.rmsDb =
+          this.state.master.rmsDb * 0.78 + targetRmsDb * 0.22;
+        this.state.master.lufsShort =
+          this.state.master.lufsShort * 0.92 + targetLufs * 0.08;
+        this.state.master.phaseCorrelation =
+          this.state.master.phaseCorrelation * 0.82 + targetCorr * 0.18;
+
+        // Perceptual dB-mapped stereo VU bar levels
+        const dbL = 20 * Math.log10(Math.max(peakL, 0.001));
+        const dbR = 20 * Math.log10(Math.max(peakR, 0.001));
+        const vuL = Math.max(0, Math.min(1, (dbL + 42) / 42));
+        const vuR = Math.max(0, Math.min(1, (dbR + 42) / 42));
+        this.state.vuMasterLeft =
+          vuL > this.state.vuMasterLeft
+            ? vuL
+            : this.state.vuMasterLeft * 0.8 + vuL * 0.2;
+        this.state.vuMasterRight =
+          vuR > this.state.vuMasterRight
+            ? vuR
+            : this.state.vuMasterRight * 0.8 + vuR * 0.2;
+        this.state.clipping =
+          peakAbs > 0.985 && !this.state.master.limiterEnabled;
+      } else if (
+        this.state.vuMasterLeft > 0.002 ||
+        this.state.vuMasterRight > 0.002 ||
+        this.state.master.bassEnergy > 0.002
+      ) {
         this.state.vuMasterLeft *= 0.84;
         this.state.vuMasterRight *= 0.84;
+        this.state.master.bassEnergy *= 0.84;
+        this.state.master.midEnergy *= 0.84;
+        this.state.master.highEnergy *= 0.84;
+        this.state.master.peakDb = Math.max(-60, this.state.master.peakDb - dt * 36);
+        this.state.master.rmsDb = Math.max(-60, this.state.master.rmsDb - dt * 36);
+        this.state.master.lufsShort = Math.max(-60, this.state.master.lufsShort - dt * 24);
+        this.state.master.phaseCorrelation += (1.0 - this.state.master.phaseCorrelation) * 0.12;
+        this.state.stereoScopeL.fill(0);
+        this.state.stereoScopeR.fill(0);
         this.state.clipping = false;
       } else {
         this.state.vuMasterLeft = 0;
         this.state.vuMasterRight = 0;
+        this.state.master.bassEnergy = 0;
+        this.state.master.midEnergy = 0;
+        this.state.master.highEnergy = 0;
+        this.state.master.peakDb = -60;
+        this.state.master.rmsDb = -60;
+        this.state.master.lufsShort = -60;
+        this.state.master.phaseCorrelation = 1.0;
         this.state.clipping = false;
       }
     }
 
     if (this.state.recorder.isRecording) {
       this.state.recorder.durationSec += dt;
+      this.state.master.wavDurationSec = this.state.recorder.durationSec;
     }
 
     if (structuralChange) {

@@ -7,12 +7,20 @@ export type CockpitView =
   | 'FX'
   | 'STEMS'
   | 'BUILDER'
+  | 'SYNTH'
   | 'MIXAUTO'
   | 'DRIVE';
 
 export type FxCategory = 'BUILD' | 'MOTION' | 'SPACE';
 
-export type ActiveFxName = 'riser' | 'echo' | 'phaser' | 'gate' | null;
+export type ActiveFxName =
+  | 'riser'
+  | 'echo'
+  | 'phaser'
+  | 'gate'
+  | 'flanger'
+  | 'crush'
+  | null;
 
 export type MixAutoStyle = 'SMOOTH' | 'ENERGY' | 'CUT' | 'STEM';
 
@@ -65,6 +73,12 @@ export interface DeckRuntimeState {
   jogAngle: number; // degrees
   vuLevel: number; // 0..1
   loopBeats: number; // 0 = off, 0.25, 0.5, 1, 2, 4, 8, 16
+  slipMode: boolean;
+  slipAnchorTime: number; // virtual slip timeline position in seconds
+  loopRollBeats: number; // momentary loop roll active beats (0 = off)
+  beatPhase: number; // 0..1 continuous position within current beat
+  motorSpeed: number; // 0..1.5 physical direct-drive platter motor speed
+  isBraking: boolean; // true during vinyl brake deceleration
   waveformBins: SpectralBin[];
 }
 
@@ -88,13 +102,18 @@ export interface BuilderState {
   stepCount: 16 | 32 | 64;
   activePage: number;
   currentStep: number;
+  activeBank: 0 | 1 | 2 | 3; // Pattern Banks A, B, C, D
+  chainEnabled: boolean; // Auto-advance A -> B -> C -> D on loop end
+  patternBanks: number[][][]; // 4 banks x 5 lanes x 64 steps
   routedToA: boolean;
   routedToB: boolean;
   playing: boolean;
   swingPercent: number; // 0..65%
   laneMutes: boolean[]; // 5 lanes
+  laneVolumes: number[]; // 5 lanes 0..1.25
+  lanePans: number[]; // 5 lanes -1..+1
   customSampleNames: (string | null)[]; // 5 lanes custom loaded sample names
-  pattern: number[][]; // 5 lanes (KICK, CLAP, HAT, PERC, BASS) x 64 steps
+  pattern: number[][]; // Active bank view: 5 lanes x 64 steps
 }
 
 export interface RecorderRuntimeState {
@@ -177,6 +196,183 @@ export interface CockpitSessionPayload {
     routedToA: boolean;
     routedToB: boolean;
   };
+  synth?: {
+    presetIndex: number;
+    waveform: SynthWaveform;
+    subLevel: number;
+    detuneCents: number;
+    cutoffHz: number;
+    resonance: number;
+    attackSec: number;
+    decaySec: number;
+    sustain: number;
+    releaseSec: number;
+    lfoRateDiv: SynthLfoRateDiv;
+    lfoDepth: number;
+    lfoTarget: SynthLfoTarget;
+    octave: number;
+    scaleLock: SynthScaleMode;
+    volume: number;
+  };
+  master?: {
+    eqLowDb: number;
+    eqMidDb: number;
+    eqHighDb: number;
+    eqBypass: boolean;
+    limiterEnabled: boolean;
+    limiterThresholdDb: number;
+    limiterCeilingDb: number;
+    makeupGainDb: number;
+    driveAmount: number;
+  };
+}
+
+export type SynthMode = 'SYNTH' | 'SAMPLER';
+export type SynthWaveform = 'sawtooth' | 'square' | 'triangle' | 'sine';
+export type SynthLfoTarget = 'cutoff' | 'pitch' | 'amp';
+export type SynthLfoRateDiv = '1/2' | '1/4' | '1/8' | '1/16';
+export type SynthScaleMode = 'CHROMATIC' | 'MINOR' | 'MAJOR' | 'PENTA';
+
+export interface SynthPreset {
+  name: string;
+  tag: string;
+  waveform: SynthWaveform;
+  subLevel: number; // 0..1
+  detuneCents: number; // 0..45
+  cutoffHz: number; // 120..16000
+  resonance: number; // 0.5..18
+  attackSec: number; // 0.004..1.2
+  decaySec: number; // 0.03..1.6
+  sustain: number; // 0..1
+  releaseSec: number; // 0.04..2.0
+  lfoRateDiv: SynthLfoRateDiv;
+  lfoDepth: number; // 0..1
+  lfoTarget: SynthLfoTarget;
+}
+
+export interface SynthState {
+  mode: SynthMode;
+  presetIndex: number;
+  waveform: SynthWaveform;
+  subLevel: number;
+  detuneCents: number;
+  cutoffHz: number;
+  resonance: number;
+  attackSec: number;
+  decaySec: number;
+  sustain: number;
+  releaseSec: number;
+  lfoRateDiv: SynthLfoRateDiv;
+  lfoDepth: number;
+  lfoTarget: SynthLfoTarget;
+  octave: number; // 2..5
+  scaleLock: SynthScaleMode;
+  volume: number; // 0..1.2
+  activeNotes: number[];
+}
+
+export type SamplerPlaybackMode = 'oneshot' | 'loop' | 'reverse';
+
+export interface SamplerState {
+  sourceName: string;
+  durationSec: number;
+  playbackMode: SamplerPlaybackMode;
+  pitchSemitones: number; // -12..+12
+  attackSec: number; // 0.002..0.25
+  releaseSec: number; // 0.02..1.0
+  chokeEnabled: boolean;
+  sliceCount: number; // 8
+  slicePoints: number[]; // normalized 0..1 start positions (length 8)
+  activeSliceIndex: number; // -1 if idle
+  volume: number; // 0..1.2
+  waveformPeaks: number[]; // 96 normalized peaks for canvas preview
+}
+
+export interface MidiMapping {
+  type: 'cc' | 'note';
+  channel: number;
+  number: number;
+  target: string;
+}
+
+export interface MidiRuntimeState {
+  supported: boolean;
+  connected: boolean;
+  devices: string[];
+  lastActivityMs: number;
+  lastMessageLabel: string;
+  learnTarget: string | null;
+  mappings: MidiMapping[];
+}
+
+export interface MasterBusState {
+  eqLowDb: number; // -12..+12 dB (120 Hz lowshelf)
+  eqMidDb: number; // -12..+12 dB (1.2 kHz peaking)
+  eqHighDb: number; // -12..+12 dB (8 kHz highshelf)
+  eqBypass: boolean;
+  limiterEnabled: boolean;
+  limiterThresholdDb: number; // -24..0 dB
+  limiterCeilingDb: number; // -6..0 dB
+  makeupGainDb: number; // 0..+12 dB
+  driveAmount: number; // 0..1 AudioWorklet analog soft-clip saturation
+  workletActive: boolean;
+  wavRecording: boolean;
+  wavDurationSec: number;
+  gainReductionDb: number; // 0..-24 dB live readout
+  peakDb: number; // -60..0 dBFS live peak
+  rmsDb: number; // -60..0 dBFS live RMS
+  lufsShort: number; // -60..0 LUFS short-term loudness estimate
+  phaseCorrelation: number; // -1..+1 real L/R phase correlation
+  stereoWidth: number; // 0.5..1.6 Mid/Side width
+  bassEnergy: number; // 0..1 real-time sub/bass FFT energy
+  midEnergy: number; // 0..1 real-time mid FFT energy
+  highEnergy: number; // 0..1 real-time high FFT energy
+}
+
+export type PadViewMode = 'GRID' | 'PADS' | 'SPLIT';
+export type NoteRepeatRate = 0 | 8 | 16;
+
+export interface PadGridState {
+  viewMode: PadViewMode;
+  fullVelocity: boolean;
+  overdubRecording: boolean;
+  noteRepeatRate: NoteRepeatRate;
+  lastPadIndex: number;
+  lastPadVelocity: number;
+  padFlash: number[]; // 16 pads 0..1 visual decay
+}
+
+export type CrateSource = 'LOCAL' | 'DRIVE';
+export type LocalCrateKind = 'track' | 'mix' | 'pattern' | 'session';
+export type LocalCrateFilter =
+  | 'ALL'
+  | 'TRACKS'
+  | 'MIXES'
+  | 'PATTERNS'
+  | 'SESSIONS';
+
+export interface LocalCrateItemMeta {
+  id: string;
+  kind: LocalCrateKind;
+  name: string;
+  mimeType: string;
+  format: string;
+  size: number;
+  bpm?: number;
+  key?: string;
+  duration?: number;
+  steps?: number;
+  createdAt: string;
+}
+
+export interface LocalCrateState {
+  items: LocalCrateItemMeta[];
+  totalBytes: number;
+  isHydrating: boolean;
+  filter: LocalCrateFilter;
+  searchQuery: string;
+  statusMessage: string;
+  errorMessage: string | null;
 }
 
 export interface CockpitEngineState {
@@ -187,6 +383,7 @@ export interface CockpitEngineState {
   vuMasterLeft: number;
   vuMasterRight: number;
   clipping: boolean;
+  master: MasterBusState;
   fxCategory: FxCategory;
   activeFx: ActiveFxName;
   riserIntensity: number; // 0..100
@@ -196,6 +393,13 @@ export interface CockpitEngineState {
   stems: Record<DeckId, Record<StemKey, StemChannelState>>;
   mixAuto: MixAutoPlanState;
   builder: BuilderState;
+  pads: PadGridState;
+  synth: SynthState;
+  sampler: SamplerState;
+  tapTempoBpm: number | null;
+  tapCount: number;
   recorder: RecorderRuntimeState;
   spectrum: Uint8Array;
+  stereoScopeL: Float32Array;
+  stereoScopeR: Float32Array;
 }
