@@ -14,6 +14,15 @@ const STORE_BLOBS = 'blobs';
 
 type LocalCrateListener = (state: LocalCrateState) => void;
 
+interface StoredBinaryPayload {
+  buffer: ArrayBuffer;
+  blobType: string;
+}
+
+export interface CrateLoadToken {
+  cancelled: boolean;
+}
+
 function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -21,14 +30,27 @@ function makeId(): string {
   return `lc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function isStoredBinaryPayload(val: unknown): val is StoredBinaryPayload {
+  return (
+    Boolean(val) &&
+    typeof val === 'object' &&
+    'buffer' in (val as Record<string, unknown>) &&
+    (val as StoredBinaryPayload).buffer instanceof ArrayBuffer
+  );
+}
+
 /**
- * Offline Local Crate backed by native IndexedDB.
- * Stores raw binary audio/video blobs and pattern JSON in a dedicated blob store
- * so metadata listing and search remain instant with zero main-thread stalls.
+ * Persistent, race-safe Offline Local Crate backed by native IndexedDB.
+ * - Requests best-effort navigator.storage.persist() on mount to guard against eviction.
+ * - Stores raw binary ArrayBuffer + blobType records (with seamless legacy Blob read fallback)
+ *   for maximum iOS Safari / WebKit reliability.
+ * - Supports cancellation tokens to prevent stale async loads from overwriting newer deck selections.
  */
 export class LocalCrateService {
   private dbPromise: Promise<IDBDatabase> | null = null;
   private listeners = new Set<LocalCrateListener>();
+  private activeObjectUrls = new Set<string>();
+  public isPersisted = false;
 
   public state: LocalCrateState = {
     items: [],
@@ -41,7 +63,18 @@ export class LocalCrateService {
   };
 
   constructor() {
+    void this.requestPersistentStorage();
     void this.hydrate();
+  }
+
+  private async requestPersistentStorage(): Promise<void> {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+        this.isPersisted = await navigator.storage.persist();
+      }
+    } catch {
+      this.isPersisted = false;
+    }
   }
 
   public subscribe(listener: LocalCrateListener): () => void {
@@ -234,11 +267,16 @@ export class LocalCrateService {
     blob: Blob
   ): Promise<LocalCrateItemMeta | null> {
     try {
+      const buffer = await blob.arrayBuffer();
+      const payload: StoredBinaryPayload = {
+        buffer,
+        blobType: blob.type || record.mimeType || 'application/octet-stream',
+      };
       const db = await this.openDb();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction([STORE_META, STORE_BLOBS], 'readwrite');
         tx.objectStore(STORE_META).put(record);
-        tx.objectStore(STORE_BLOBS).put(blob, record.id);
+        tx.objectStore(STORE_BLOBS).put(payload, record.id);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () =>
@@ -262,28 +300,60 @@ export class LocalCrateService {
     }
   }
 
-  public async getBlob(id: string): Promise<Blob | null> {
+  public async getBlob(id: string, fallbackMime = 'application/octet-stream'): Promise<Blob | null> {
     try {
       const db = await this.openDb();
-      return await new Promise<Blob | null>((resolve, reject) => {
+      const raw = await new Promise<unknown>((resolve, reject) => {
         const tx = db.transaction(STORE_BLOBS, 'readonly');
         const req = tx.objectStore(STORE_BLOBS).get(id);
-        req.onsuccess = () => resolve((req.result as Blob) ?? null);
+        req.onsuccess = () => resolve(req.result ?? null);
         req.onerror = () => reject(req.error);
       });
+      if (!raw) return null;
+      if (isStoredBinaryPayload(raw)) {
+        return new Blob([raw.buffer], { type: raw.blobType || fallbackMime });
+      }
+      if (raw instanceof Blob) {
+        return raw;
+      }
+      if (raw instanceof ArrayBuffer) {
+        return new Blob([raw], { type: fallbackMime });
+      }
+      return null;
     } catch {
       return null;
     }
   }
 
   public async getItemWithBlob(
-    id: string
+    id: string,
+    token?: CrateLoadToken
   ): Promise<{ meta: LocalCrateItemMeta; blob: Blob } | null> {
     const meta = this.state.items.find((it) => it.id === id);
-    if (!meta) return null;
-    const blob = await this.getBlob(id);
-    if (!blob) return null;
+    if (!meta || token?.cancelled) return null;
+    const blob = await this.getBlob(id, meta.mimeType || 'audio/mpeg');
+    if (!blob || token?.cancelled) return null;
     return { meta, blob };
+  }
+
+  public async resolveBlobUrl(id: string, token?: CrateLoadToken): Promise<string | null> {
+    const entry = await this.getItemWithBlob(id, token);
+    if (!entry || token?.cancelled) return null;
+    const url = URL.createObjectURL(entry.blob);
+    this.activeObjectUrls.add(url);
+    return url;
+  }
+
+  public revokeBlobUrl(url: string): void {
+    if (!url) return;
+    if (this.activeObjectUrls.has(url)) {
+      this.activeObjectUrls.delete(url);
+    }
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
   }
 
   public async deleteItem(id: string): Promise<void> {
@@ -319,5 +389,16 @@ export class LocalCrateService {
     if (kind === 'pattern') return `SEQ ${meta.steps ?? 16}`;
     if (kind === 'session') return 'SESSION';
     return meta.format || 'AUDIO';
+  }
+
+  public dispose(): void {
+    for (const url of this.activeObjectUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    this.activeObjectUrls.clear();
   }
 }

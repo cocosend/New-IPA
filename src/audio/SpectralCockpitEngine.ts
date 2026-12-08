@@ -205,6 +205,7 @@ export class SpectralCockpitEngine {
   private stepAcc = 0;
   private gatePhase = 0;
   private loopOriginSec: Record<DeckId, number> = { A: 0, B: 0 };
+  private deckLoadSeq: Record<DeckId, number> = { A: 0, B: 0 };
 
   public state: CockpitEngineState = {
     audioReady: false,
@@ -1911,6 +1912,18 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
+  public setBuilderStep(lane: number, step: number, active: boolean, audition = true): boolean {
+    const row = this.state.builder.pattern[lane];
+    if (!row || step < 0 || step >= row.length) return false;
+    const wasOn = row[step] > 0;
+    if (wasOn === active) return false;
+    row[step] = active ? 0.78 : 0;
+    if (active && audition && !this.state.builder.laneMutes[lane]) {
+      void this.initAudio().then(() => this.triggerBuilderLaneVoice(lane, row[step]));
+    }
+    return true;
+  }
+
   public setBuilderStepAccent(lane: number, step: number): void {
     const row = this.state.builder.pattern[lane];
     if (!row) return;
@@ -2433,20 +2446,22 @@ export class SpectralCockpitEngine {
     deckId: DeckId,
     file: File,
     driveFileId?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const seq = ++this.deckLoadSeq[deckId];
     const deck = this.state.decks[deckId];
     deck.isLoading = true;
     this.notify();
 
     try {
       await this.initAudio();
-      if (!this.ctx) return;
+      if (!this.ctx || this.deckLoadSeq[deckId] !== seq) return false;
 
       const arr = await file.arrayBuffer();
+      if (this.deckLoadSeq[deckId] !== seq) return false;
 
       // Stage 0: Check if the file is actually a JSON preset or session file
       if (this.tryHandleJsonPayloadFile(arr)) {
-        return;
+        return true;
       }
 
       const formatBadge = this.detectFileFormatBadge(file, arr);
@@ -2456,14 +2471,18 @@ export class SpectralCockpitEngine {
         deckId,
         file
       );
+      if (this.deckLoadSeq[deckId] !== seq) return false;
 
       // Yield 1 animation frame before heavy DSP waveform/BPM extraction so 120 FPS UI never stutters
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve())
       );
+      if (this.deckLoadSeq[deckId] !== seq) return false;
 
       const analysis = analyzeAudioBufferBpm(decoded);
       const bins = extractSpectralWaveform(decoded, 240);
+
+      if (this.deckLoadSeq[deckId] !== seq) return false;
 
       this.buffers[deckId] = decoded;
       deck.title = file.name.replace(/\.[^/.]+$/, '');
@@ -2488,9 +2507,12 @@ export class SpectralCockpitEngine {
       if (deck.isPlaying) {
         this.respawnDeckSource(deckId);
       }
+      return true;
     } finally {
-      deck.isLoading = false;
-      this.notify();
+      if (this.deckLoadSeq[deckId] === seq) {
+        deck.isLoading = false;
+        this.notify();
+      }
     }
   }
 

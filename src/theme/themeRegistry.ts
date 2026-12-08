@@ -1,32 +1,96 @@
-import bgObsidian from '../assets/images/theme_bg_obsidian_1796605965456.jpg';
-import bgDaylight from '../assets/images/theme_bg_daylight_1796605966213.jpg';
-import bgVinyl from '../assets/images/theme_bg_vinyl_amber_1796605969718.jpg';
-import bgGlacier from '../assets/images/theme_bg_glacier_1796605969256.jpg';
-import artMidnight from '../assets/images/deck_art_midnight_1796605968791.jpg';
-import artSolaris from '../assets/images/deck_art_solaris_1796605969043.jpg';
 import hwBrushedTitanium from '../assets/images/hw_brushed_titanium_1796607625742.jpg';
 import hwVinylGrooves from '../assets/images/hw_vinyl_grooves_1796607626872.jpg';
 import hwKnurledChrome from '../assets/images/hw_knurled_chrome_1796607627635.jpg';
-import pageBgDecks from '../assets/images/page_bg_decks_1796610279864.jpg';
-import pageBgGroove from '../assets/images/page_bg_groove_1796610281479.jpg';
-import pageBgSynth from '../assets/images/page_bg_synth_1796610281355.jpg';
-import pageBgCrate from '../assets/images/page_bg_crate_1796610282311.jpg';
+import stageBgDecks from '../assets/images/stage_bg_decks_1796766300135.jpg';
+import stageBgGroove from '../assets/images/stage_bg_groove_1796766298541.jpg';
+import stageBgSynth from '../assets/images/stage_bg_synth_1796766299606.jpg';
+import stageBgCrate from '../assets/images/stage_bg_crate_1796766299556.jpg';
 
 export type ThemeId = 'obsidian' | 'daylight' | 'vinyl' | 'glacier';
 export type PageBackdropId = 'CONTROL' | 'BUILDER' | 'SYNTH' | 'DRIVE';
 
-export const PAGE_BACKDROPS: Record<PageBackdropId, { url: string; label: string }> = {
-  CONTROL: { url: pageBgDecks, label: 'Decks Studio' },
-  BUILDER: { url: pageBgGroove, label: 'Groove Room' },
-  SYNTH: { url: pageBgSynth, label: 'Synth Monolith' },
-  DRIVE: { url: pageBgCrate, label: 'Crate Gallery' },
+export interface BackdropLightingProfile {
+  /** Normalized shader mode weights: [Decks, Groove, Synth, Crate] */
+  pageWeights: [number, number, number, number];
+  /** Overall ambient stage illumination multiplier */
+  ambientGain: number;
+  /** Stereo deck/audio accent wash intensity */
+  accentWash: number;
+  /** Overhead / architectural linear light beam strength */
+  beamStrength: number;
+  /** Protective dark-mode scrim opacity over architectural backdrop */
+  scrimOpacityDark: number;
+  /** Protective light-mode scrim opacity over architectural backdrop */
+  scrimOpacityLight: number;
+}
+
+export interface BackdropConfig {
+  id: PageBackdropId;
+  url: string;
+  label: string;
+  lighting: BackdropLightingProfile;
+}
+
+export const PAGE_BACKDROPS: Record<PageBackdropId, BackdropConfig> = {
+  CONTROL: {
+    id: 'CONTROL',
+    url: stageBgDecks,
+    label: 'Acoustic Console Stage',
+    lighting: {
+      pageWeights: [1, 0, 0, 0],
+      ambientGain: 0.92,
+      accentWash: 0.95,
+      beamStrength: 0.85,
+      scrimOpacityDark: 0.56,
+      scrimOpacityLight: 0.84,
+    },
+  },
+  BUILDER: {
+    id: 'BUILDER',
+    url: stageBgGroove,
+    label: 'Matte Concrete Percussion',
+    lighting: {
+      pageWeights: [0, 1, 0, 0],
+      ambientGain: 0.78,
+      accentWash: 0.72,
+      beamStrength: 0.55,
+      scrimOpacityDark: 0.66,
+      scrimOpacityLight: 0.86,
+    },
+  },
+  SYNTH: {
+    id: 'SYNTH',
+    url: stageBgSynth,
+    label: 'Smoked-Glass Monolith',
+    lighting: {
+      pageWeights: [0, 0, 1, 0],
+      ambientGain: 0.86,
+      accentWash: 0.78,
+      beamStrength: 0.96,
+      scrimOpacityDark: 0.58,
+      scrimOpacityLight: 0.84,
+    },
+  },
+  DRIVE: {
+    id: 'DRIVE',
+    url: stageBgCrate,
+    label: 'Matte Slate Vinyl Room',
+    lighting: {
+      pageWeights: [0, 0, 0, 1],
+      ambientGain: 0.64,
+      accentWash: 0.42,
+      beamStrength: 0.52,
+      scrimOpacityDark: 0.64,
+      scrimOpacityLight: 0.87,
+    },
+  },
 };
 
-export const PAGE_BACKDROP_LIST: { id: PageBackdropId; url: string }[] = [
-  { id: 'CONTROL', url: pageBgDecks },
-  { id: 'BUILDER', url: pageBgGroove },
-  { id: 'SYNTH', url: pageBgSynth },
-  { id: 'DRIVE', url: pageBgCrate },
+export const PAGE_BACKDROP_LIST: BackdropConfig[] = [
+  PAGE_BACKDROPS.CONTROL,
+  PAGE_BACKDROPS.BUILDER,
+  PAGE_BACKDROPS.SYNTH,
+  PAGE_BACKDROPS.DRIVE,
 ];
 
 export const HARDWARE_TEXTURES = {
@@ -72,7 +136,6 @@ export interface ThemeDefinition {
   name: string;
   subtitle: string;
   isLight: boolean;
-  backdropUrl: string;
   swatchBg: string;
   swatchSurface: string;
   swatchAccentA: string;
@@ -85,19 +148,18 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
   obsidian: {
     id: 'obsidian',
     name: 'Obsidian',
-    subtitle: 'Studio Dark',
+    subtitle: 'Machined Graphite',
     isLight: false,
-    backdropUrl: bgObsidian,
     swatchBg: '#090a0d',
     swatchSurface: '#14171f',
     swatchAccentA: '#e53945',
     swatchAccentB: '#f2b705',
     canvas: {
-      surfaceBg: '#0c0e13',
+      surfaceBg: '#0b0d12',
       surfaceBorder: 'rgba(255, 255, 255, 0.08)',
       gridLine: 'rgba(255, 255, 255, 0.07)',
       gridBar: 'rgba(255, 255, 255, 0.16)',
-      centerAxis: 'rgba(255, 255, 255, 0.11)',
+      centerAxis: 'rgba(255, 255, 255, 0.12)',
       playhead: '#ffffff',
       deckA: '#ef4444',
       deckADim: 'rgba(239, 68, 68, 0.28)',
@@ -116,20 +178,19 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       phaseWarn: '#f5b700',
     },
     webgl: {
-      bgDeep: [0.025, 0.028, 0.04],
-      bgMid: [0.065, 0.075, 0.105],
+      bgDeep: [0.024, 0.027, 0.038],
+      bgMid: [0.062, 0.072, 0.098],
       accentA: [0.92, 0.22, 0.27],
       accentB: [0.96, 0.72, 0.06],
-      intensity: 0.92,
+      intensity: 0.78,
     },
   },
   daylight: {
     id: 'daylight',
     name: 'Daylight',
-    subtitle: 'Clean Ceramic',
+    subtitle: 'Matte Ceramic',
     isLight: true,
-    backdropUrl: bgDaylight,
-    swatchBg: '#f4f5f7',
+    swatchBg: '#f2f4f7',
     swatchSurface: '#ffffff',
     swatchAccentA: '#d92d3a',
     swatchAccentB: '#c98800',
@@ -161,7 +222,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       bgMid: [0.97, 0.975, 0.985],
       accentA: [0.85, 0.18, 0.24],
       accentB: [0.82, 0.56, 0.05],
-      intensity: 0.42,
+      intensity: 0.36,
     },
   },
   vinyl: {
@@ -169,7 +230,6 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: 'Vinyl Amber',
     subtitle: 'Warm Analog',
     isLight: false,
-    backdropUrl: bgVinyl,
     swatchBg: '#120d0a',
     swatchSurface: '#1f1712',
     swatchAccentA: '#f08c2e',
@@ -198,19 +258,18 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       phaseWarn: '#f2c14e',
     },
     webgl: {
-      bgDeep: [0.055, 0.036, 0.025],
-      bgMid: [0.11, 0.072, 0.045],
+      bgDeep: [0.052, 0.035, 0.024],
+      bgMid: [0.105, 0.068, 0.044],
       accentA: [0.94, 0.54, 0.18],
       accentB: [0.96, 0.76, 0.3],
-      intensity: 0.9,
+      intensity: 0.76,
     },
   },
   glacier: {
     id: 'glacier',
     name: 'Glacier',
-    subtitle: 'Arctic Glass',
+    subtitle: 'Arctic Slate',
     isLight: false,
-    backdropUrl: bgGlacier,
     swatchBg: '#091017',
     swatchSurface: '#121d29',
     swatchAccentA: '#38bdf8',
@@ -239,11 +298,11 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       phaseWarn: '#38bdf8',
     },
     webgl: {
-      bgDeep: [0.028, 0.055, 0.088],
-      bgMid: [0.065, 0.115, 0.17],
+      bgDeep: [0.026, 0.052, 0.084],
+      bgMid: [0.062, 0.108, 0.162],
       accentA: [0.22, 0.74, 0.98],
       accentB: [0.62, 0.72, 0.99],
-      intensity: 0.94,
+      intensity: 0.78,
     },
   },
 };
@@ -254,36 +313,6 @@ export const THEME_LIST: ThemeDefinition[] = [
   THEMES.vinyl,
   THEMES.glacier,
 ];
-
-export const DECK_ARTWORKS = {
-  A: {
-    src: artMidnight,
-    alt: 'Deck A Midnight vinyl cover art',
-  },
-  B: {
-    src: artSolaris,
-    alt: 'Deck B Solaris vinyl cover art',
-  },
-} as const;
-
-export const PRESET_ARTWORKS: Record<string, { src: string; alt: string; pos?: string }> = {
-  'analog-lead': { src: artSolaris, alt: 'Analog Lead artwork', pos: '50% 40%' },
-  'reese-bass': { src: artMidnight, alt: 'Reese Bass artwork', pos: '50% 50%' },
-  'acid-303': { src: bgVinyl, alt: 'Acid 303 artwork', pos: '45% 50%' },
-  'deep-chord': { src: bgGlacier, alt: 'Deep Chord artwork', pos: '50% 50%' },
-  'glass-pluck': { src: bgDaylight, alt: 'Glass Pluck artwork', pos: '55% 45%' },
-  'sub-808': { src: bgObsidian, alt: 'Sub 808 artwork', pos: '50% 50%' },
-};
-
-const CRATE_THUMB_POOL = [artMidnight, artSolaris, bgVinyl, bgGlacier, bgObsidian, bgDaylight];
-
-export function getTrackArtworkUrl(seed: string, fallbackIndex = 0): string {
-  let hash = fallbackIndex;
-  for (let i = 0; i < seed.length; i++) {
-    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
-  }
-  return CRATE_THUMB_POOL[Math.abs(hash) % CRATE_THUMB_POOL.length];
-}
 
 const THEME_STORAGE_KEY = 'artss_theme_v1';
 

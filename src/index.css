@@ -8464,6 +8464,1706 @@ input:focus-visible,
   }
 }
 
+/* ============================================================================
+   TEENAGE ENGINEERING × ABLETON STUDIO INSTRUMENT ARCHITECTURE
+   Pure Procedural Depth · Recessed Wells · Sculpted 3D Keycaps · 120 FPS
+   ============================================================================ */
+
+:root,
+[data-theme='obsidian'] {
+  --bg-canvas: #0b0d10;
+  --bg-sidebar: #111419;
+  --bg-surface: #16191f;
+  --bg-raised: #1e222a;
+  --bg-recess: #0c0e12;
+  --bg-drawer: #14171d;
+  --scrim-overlay: radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.015) 0%, rgba(7, 9, 12, 0.34) 100%);
+  --border-hairline: rgba(255, 255, 255, 0.075);
+  --border-bezel: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --deck-a: #f04438;
+  --deck-a-dim: rgba(240, 68, 56, 0.16);
+  --deck-b: #f5a623;
+  --deck-b-dim: rgba(245, 166, 35, 0.16);
+
+  --studio-chassis-bg: linear-gradient(180deg, #191d24 0%, #13161c 100%);
+  --studio-chassis-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.44),
+    0 3px 8px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --studio-well-bg: #0c0e12;
+  --studio-well-shadow:
+    inset 0 4px 12px rgba(0, 0, 0, 0.62),
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+  --studio-keycap-bg: linear-gradient(180deg, #252a34 0%, #1c2028 100%);
+  --studio-keycap-lip: #0c0e12;
+  --studio-keycap-highlight: rgba(255, 255, 255, 0.09);
+  --studio-platter-bg: radial-gradient(circle at 50% 42%, #242933 0%, #171b22 62%, #11141a 100%);
+  --studio-white-key: linear-gradient(180deg, #f3f5f8 0%, #e4e8ee 100%);
+  --studio-white-lip: #adb6c4;
+  --studio-white-text: #151922;
+  --studio-black-key: linear-gradient(180deg, #2b303a 0%, #15181e 100%);
+  --studio-black-lip: #07090c;
+}
+
+[data-theme='daylight'] {
+  --bg-canvas: #e5e8ec;
+  --bg-sidebar: #eceef2;
+  --bg-surface: #f4f5f7;
+  --bg-raised: #ffffff;
+  --bg-recess: #dde1e7;
+  --bg-drawer: #f4f5f7;
+  --scrim-overlay: radial-gradient(circle at 50% 15%, rgba(255, 255, 255, 0.14) 0%, rgba(210, 215, 224, 0.24) 100%);
+  --border-hairline: rgba(15, 23, 42, 0.09);
+  --border-bezel: rgba(15, 23, 42, 0.14);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --deck-a: #e03e2d;
+  --deck-a-dim: rgba(224, 62, 45, 0.13);
+  --deck-b: #c98500;
+  --deck-b-dim: rgba(201, 133, 0, 0.14);
+
+  --studio-chassis-bg: linear-gradient(180deg, #f8f9fb 0%, #eceff3 100%);
+  --studio-chassis-shadow:
+    0 14px 32px rgba(15, 23, 42, 0.1),
+    0 2px 6px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --studio-well-bg: #dde1e8;
+  --studio-well-shadow:
+    inset 0 3px 9px rgba(15, 23, 42, 0.14),
+    inset 0 1px 2px rgba(15, 23, 42, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+  --studio-keycap-bg: linear-gradient(180deg, #ffffff 0%, #eef1f5 100%);
+  --studio-keycap-lip: #bcc4d0;
+  --studio-keycap-highlight: rgba(255, 255, 255, 0.96);
+  --studio-platter-bg: radial-gradient(circle at 50% 40%, #ffffff 0%, #e7ebf0 65%, #dce1e8 100%);
+  --studio-white-key: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%);
+  --studio-white-lip: #b8c0cc;
+  --studio-white-text: #111827;
+  --studio-black-key: linear-gradient(180deg, #2d333f 0%, #191d24 100%);
+  --studio-black-lip: #0c0e12;
+}
+
+[data-theme='vinyl'] {
+  --bg-canvas: #13100e;
+  --bg-sidebar: #191512;
+  --bg-surface: #1f1a16;
+  --bg-raised: #29221d;
+  --bg-recess: #120f0d;
+  --bg-drawer: #1b1713;
+  --scrim-overlay: radial-gradient(circle at 50% 18%, rgba(255, 235, 210, 0.02) 0%, rgba(12, 9, 7, 0.36) 100%);
+  --deck-a: #e87d2e;
+  --deck-b: #e6b647;
+
+  --studio-chassis-bg: linear-gradient(180deg, #231d19 0%, #1a1512 100%);
+  --studio-chassis-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.48),
+    0 3px 8px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(246, 224, 196, 0.08);
+  --studio-well-bg: #110e0c;
+  --studio-well-shadow:
+    inset 0 4px 12px rgba(0, 0, 0, 0.64),
+    0 1px 0 rgba(246, 224, 196, 0.05);
+  --studio-keycap-bg: linear-gradient(180deg, #2f2722 0%, #231d18 100%);
+  --studio-keycap-lip: #100d0b;
+  --studio-keycap-highlight: rgba(246, 224, 196, 0.1);
+  --studio-platter-bg: radial-gradient(circle at 50% 42%, #2c241e 0%, #1c1713 64%, #14100d 100%);
+  --studio-white-key: linear-gradient(180deg, #f5efe6 0%, #e5dbcd 100%);
+  --studio-white-lip: #a59887;
+  --studio-white-text: #1c1612;
+  --studio-black-key: linear-gradient(180deg, #322a24 0%, #191512 100%);
+  --studio-black-lip: #0a0807;
+}
+
+[data-theme='glacier'] {
+  --bg-canvas: #0c1218;
+  --bg-sidebar: #111922;
+  --bg-surface: #151f29;
+  --bg-raised: #1c2835;
+  --bg-recess: #0b1117;
+  --bg-drawer: #121c26;
+  --scrim-overlay: radial-gradient(circle at 50% 18%, rgba(196, 228, 250, 0.02) 0%, rgba(7, 12, 18, 0.38) 100%);
+  --deck-a: #36b6e8;
+  --deck-b: #8da2fb;
+
+  --studio-chassis-bg: linear-gradient(180deg, #18232f 0%, #121b24 100%);
+  --studio-chassis-shadow:
+    0 18px 40px rgba(2, 8, 16, 0.48),
+    0 3px 8px rgba(2, 8, 16, 0.36),
+    inset 0 1px 0 rgba(196, 228, 250, 0.08);
+  --studio-well-bg: #0a1016;
+  --studio-well-shadow:
+    inset 0 4px 12px rgba(2, 8, 16, 0.64),
+    0 1px 0 rgba(196, 228, 250, 0.05);
+  --studio-keycap-bg: linear-gradient(180deg, #213040 0%, #182430 100%);
+  --studio-keycap-lip: #090f15;
+  --studio-keycap-highlight: rgba(196, 228, 250, 0.1);
+  --studio-platter-bg: radial-gradient(circle at 50% 42%, #202f3e 0%, #141e28 64%, #0e161e 100%);
+  --studio-white-key: linear-gradient(180deg, #eef5fc 0%, #dce7f2 100%);
+  --studio-white-lip: #97acc0;
+  --studio-white-text: #0f1a24;
+  --studio-black-key: linear-gradient(180deg, #253445 0%, #121a24 100%);
+  --studio-black-lip: #060a0f;
+}
+
+/* Strip costly GPU backdrop-filter blurs over WebGL for locked 120 FPS */
+.sc-minimal-topbar,
+.sc-minimal-deck,
+.sc-mixer-panel--minimal,
+.sc-dual-wave-header--minimal,
+.sc-tune-drawer,
+.sc-synth-core-bar,
+.sc-studio-deck,
+.sc-sidebar--podium {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Elevated Matte Hardware Chassis Blocks */
+.sc-sidebar--podium {
+  background: var(--bg-sidebar) !important;
+  border-right: 1px solid var(--border-hairline) !important;
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.18);
+}
+
+.sc-minimal-topbar--edjing,
+.sc-studio-deck,
+.sc-mixer-panel--minimal,
+.sc-synth-core-bar--studio,
+.sc-synth-keys-section--studio,
+.sc-seq-grid--edjing,
+.sc-sampler-minimal-bar--edjing,
+.sc-drive-grid--minimal .sc-drive-crate-panel,
+.sc-drive-grid--minimal .sc-studio-card {
+  background: var(--studio-chassis-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--studio-chassis-shadow) !important;
+  background-image: var(--studio-chassis-bg) !important;
+}
+
+/* Recessed Waveform & Instrument Display Wells */
+.sc-dual-wave-header--minimal {
+  background: var(--studio-well-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--studio-well-shadow) !important;
+}
+
+.sc-recess-well,
+.sc-optical-meter-window {
+  background: var(--studio-well-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--studio-well-shadow) !important;
+}
+
+/* ============================================================================
+   STUDIO DECKS: PRECISION PLATTER + INTEGRATED PITCH RAIL + 3D KEYCAPS
+   ============================================================================ */
+.sc-control-layout--minimal {
+  padding: 12px 14px;
+  gap: 12px;
+}
+
+.sc-studio-deck {
+  border-radius: 16px !important;
+  padding: 14px 16px !important;
+  gap: 12px !important;
+}
+
+.sc-studio-deck-head {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.sc-studio-deck-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  align-items: center;
+  gap: 12px;
+}
+
+.sc-studio-deck-stage--a {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+
+.sc-studio-deck-stage--b {
+  grid-template-columns: minmax(0, 1fr) 48px;
+}
+
+/* Precision Machined Matte Platter (Zero DJ Art / Zero Neon Halo) */
+.sc-jog--studio {
+  position: relative;
+  width: clamp(180px, min(33vh, 25vw), 268px);
+  height: clamp(180px, min(33vh, 25vw), 268px);
+  border-radius: 50%;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--studio-well-shadow);
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.sc-jog--studio:active {
+  cursor: grabbing;
+}
+
+.sc-jog--studio .sc-jog-led-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.sc-jog-platter--studio {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--studio-platter-bg);
+  border: 1px solid var(--border-bezel);
+  box-shadow:
+    0 10px 22px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  will-change: transform;
+  overflow: hidden;
+}
+
+[data-theme='daylight'] .sc-jog-platter--studio {
+  box-shadow:
+    0 8px 18px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.sc-studio-disc-rings {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: repeating-radial-gradient(
+    circle at center,
+    transparent 0px,
+    transparent 5px,
+    rgba(128, 138, 154, 0.075) 5.5px,
+    transparent 6.2px
+  );
+}
+
+.sc-studio-disc-needle {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 3px;
+  height: 22%;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--text-primary);
+  box-shadow: none !important;
+}
+
+.sc-deck-panel--a .sc-studio-disc-needle {
+  background: var(--deck-a);
+}
+
+.sc-deck-panel--b .sc-studio-disc-needle {
+  background: var(--deck-b);
+}
+
+.sc-jog-core--studio {
+  position: absolute;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-bezel);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    inset 0 2px 6px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+[data-theme='daylight'] .sc-jog-core--studio {
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.1),
+    inset 0 2px 5px rgba(15, 23, 42, 0.08);
+}
+
+.sc-jog-core--studio .sc-jog-oled-bpm {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.sc-jog-core--studio .sc-jog-oled-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+/* Integrated Tactile Vertical Pitch / Tempo Rail */
+.sc-studio-pitch-col {
+  height: 100%;
+  max-height: 256px;
+  min-height: 164px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sc-studio-pitch-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-studio-pitch-lbl {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.sc-studio-pitch-track {
+  position: relative;
+  flex: 1 1 auto;
+  width: 36px;
+  border-radius: 10px;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--studio-well-shadow);
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.sc-studio-pitch-groove {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 3px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: rgba(128, 138, 154, 0.25);
+  pointer-events: none;
+}
+
+.sc-studio-pitch-detent {
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  right: 5px;
+  height: 1.5px;
+  transform: translateY(-50%);
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.sc-studio-pitch-cap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  border-radius: 5px;
+  background: var(--studio-keycap-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 2px 0 var(--studio-keycap-lip),
+    0 4px 8px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 var(--studio-keycap-highlight);
+  pointer-events: none;
+}
+
+.sc-studio-pitch-cap::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: 1px;
+  background: var(--text-primary);
+}
+
+/* Sculpted 3D Physical Hardware Transport Keycaps (CUE / PLAY / SYNC) */
+.sc-transport-row--studio {
+  display: grid;
+  grid-template-columns: 1fr 1.65fr 1fr;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.sc-hw-keycap {
+  appearance: none;
+  position: relative;
+  min-height: 54px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-bezel);
+  background: var(--studio-keycap-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow:
+    0 4px 0 var(--studio-keycap-lip),
+    0 7px 14px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 var(--studio-keycap-highlight);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 50ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    box-shadow 50ms ease,
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease;
+}
+
+.sc-hw-keycap:hover {
+  border-color: var(--border-strong);
+}
+
+.sc-hw-keycap:active {
+  transform: translate3d(0, 3px, 0);
+  box-shadow:
+    0 1px 0 var(--studio-keycap-lip),
+    0 2px 5px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 var(--studio-keycap-highlight);
+}
+
+.sc-hw-keycap--play.sc-hw-keycap--a.is-playing {
+  background: var(--deck-a);
+  color: #ffffff;
+  border-color: var(--deck-a);
+  box-shadow:
+    0 4px 0 rgba(130, 22, 18, 0.85),
+    0 8px 18px rgba(240, 68, 56, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.sc-hw-keycap--play.sc-hw-keycap--b.is-playing {
+  background: var(--deck-b);
+  color: #14110a;
+  border-color: var(--deck-b);
+  box-shadow:
+    0 4px 0 rgba(138, 90, 8, 0.85),
+    0 8px 18px rgba(245, 166, 35, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.sc-hw-keycap--play.is-braking {
+  background: var(--signal-red);
+  color: #ffffff;
+  border-color: var(--signal-red);
+}
+
+.sc-hw-keycap--sync.is-synced {
+  background: var(--mono-active-bg);
+  color: var(--mono-active-fg);
+  border-color: var(--mono-active-bg);
+}
+
+/* Mixer Fader Wells & Sculpted Studio Button */
+.sc-mixer-panel--minimal .sc-fader-lane--hw {
+  background: var(--studio-well-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--studio-well-shadow) !important;
+}
+
+.sc-mixer-panel--minimal .sc-studio-open-btn--hw {
+  min-height: 48px;
+  border-radius: 11px;
+  background: var(--studio-keycap-bg) !important;
+  border: 1px solid var(--border-bezel) !important;
+  box-shadow:
+    0 3px 0 var(--studio-keycap-lip),
+    0 6px 12px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 var(--studio-keycap-highlight) !important;
+  transition: transform 50ms ease, box-shadow 50ms ease;
+}
+
+.sc-mixer-panel--minimal .sc-studio-open-btn--hw:active {
+  transform: translate3d(0, 2px, 0) !important;
+  box-shadow: 0 1px 0 var(--studio-keycap-lip) !important;
+}
+
+.sc-xf-track--magvel {
+  background: var(--studio-well-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--studio-well-shadow) !important;
+}
+
+/* ============================================================================
+   SYNTH: NUMBERED PRESET KEYS + OCTAVE BAR + SCULPTED PIANO KEYBOARD
+   ============================================================================ */
+.sc-synth-oct-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--studio-well-shadow);
+}
+
+.sc-oct-key {
+  appearance: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border-bezel);
+  background: var(--studio-keycap-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 0 var(--studio-keycap-lip);
+  transition: transform 50ms ease, box-shadow 50ms ease;
+}
+
+.sc-oct-key:active {
+  transform: translate3d(0, 2px, 0);
+  box-shadow: none;
+}
+
+.sc-oct-readout {
+  min-width: 38px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--deck-b);
+}
+
+/* Clean Typographic Hardware Preset Switch Strip (Zero Photos) */
+.sc-studio-preset-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sc-studio-preset-key {
+  appearance: none;
+  position: relative;
+  min-height: 54px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-bezel);
+  background: var(--studio-keycap-bg);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  text-align: left;
+  box-shadow:
+    0 3px 0 var(--studio-keycap-lip),
+    0 6px 12px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 var(--studio-keycap-highlight);
+  transition:
+    transform 50ms ease,
+    box-shadow 50ms ease,
+    border-color 110ms ease,
+    color 110ms ease,
+    background-color 110ms ease;
+}
+
+.sc-studio-preset-key:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.sc-studio-preset-key:active {
+  transform: translate3d(0, 2px, 0);
+  box-shadow: 0 1px 0 var(--studio-keycap-lip);
+}
+
+.sc-studio-preset-key.is-active {
+  background: var(--mono-active-bg);
+  color: var(--mono-active-fg);
+  border-color: var(--mono-active-bg);
+}
+
+.sc-studio-preset-key.is-active::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--deck-a);
+}
+
+.sc-studio-preset-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  opacity: 0.6;
+}
+
+.sc-studio-preset-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.sc-synth-core-bar--studio {
+  padding: 12px 16px;
+  border-radius: 16px;
+  gap: 16px;
+}
+
+.sc-synth-core-bar--studio .sc-synth-scope-box {
+  height: 74px;
+  border-radius: 11px;
+}
+
+.sc-synth-core-bar--studio .sc-synth-macro-knobs {
+  gap: 18px;
+}
+
+/* True Sculpted Physical Piano Keyboard with Raised Black Sharp Keys */
+.sc-synth-keys-section--studio {
+  flex: 1 1 auto;
+  min-height: 240px;
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-piano-bed {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 214px;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--studio-well-shadow);
+  padding: 8px 8px 12px;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.sc-piano-bed--chromatic {
+  display: block;
+}
+
+.sc-piano-whites {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+}
+
+.sc-piano-blacks {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  height: 58%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.sc-piano-key {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition:
+    transform 45ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    box-shadow 45ms ease,
+    background-color 70ms ease,
+    color 70ms ease;
+}
+
+.sc-piano-key--white {
+  height: 100%;
+  padding: 8px 4px 14px;
+  border-radius: 4px 4px 12px 12px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: var(--studio-white-key);
+  color: var(--studio-white-text);
+  box-shadow:
+    0 6px 0 var(--studio-white-lip),
+    0 10px 16px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.sc-piano-key--white .sc-synth-key-hint {
+  font-size: 10px;
+  opacity: 0.45;
+}
+
+.sc-piano-key--white .sc-synth-key-name {
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+
+.sc-piano-key--white.is-active {
+  background: var(--deck-b);
+  color: #14110a;
+  border-color: var(--deck-b);
+  transform: translate3d(0, 4px, 0);
+  box-shadow:
+    0 2px 0 rgba(138, 90, 8, 0.85),
+    0 3px 8px rgba(0, 0, 0, 0.2);
+}
+
+.sc-piano-key--black {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  transform: translate3d(-50%, 0, 0);
+  pointer-events: auto;
+  padding: 6px 2px 10px;
+  border-radius: 3px 3px 10px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--studio-black-key);
+  color: rgba(241, 245, 249, 0.82);
+  box-shadow:
+    0 6px 0 var(--studio-black-lip),
+    0 10px 18px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.sc-piano-key--black .sc-synth-key-hint {
+  font-size: 9px;
+  opacity: 0.48;
+}
+
+.sc-piano-key--black .sc-synth-key-name {
+  font-size: 11px;
+}
+
+.sc-piano-key--black.is-active {
+  background: var(--deck-a);
+  color: #ffffff;
+  border-color: var(--deck-a);
+  transform: translate3d(-50%, 4px, 0);
+  box-shadow:
+    0 2px 0 rgba(120, 20, 16, 0.9),
+    0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+.sc-piano-bed--scale {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.sc-piano-key--scale {
+  height: 100%;
+  padding: 10px 4px 14px;
+  border-radius: 8px 8px 12px 12px;
+  border: 1px solid var(--border-bezel);
+  background: var(--studio-white-key);
+  color: var(--studio-white-text);
+  box-shadow:
+    0 6px 0 var(--studio-white-lip),
+    0 8px 14px rgba(0, 0, 0, 0.22);
+}
+
+.sc-piano-key--scale.is-active {
+  background: var(--deck-b);
+  color: #14110a;
+  border-color: var(--deck-b);
+  transform: translate3d(0, 4px, 0);
+  box-shadow: 0 2px 0 rgba(138, 90, 8, 0.85);
+}
+
+/* ============================================================================
+   GROOVE: PUSH SILICONE PADS & TALL SWIPE-PAINT SEQUENCER
+   ============================================================================ */
+.sc-drum-pad--edjing {
+  background: var(--studio-keycap-bg) !important;
+  border: 1px solid var(--border-bezel) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    0 4px 0 var(--studio-keycap-lip),
+    0 8px 16px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 var(--studio-keycap-highlight) !important;
+  transition: transform 45ms ease, box-shadow 45ms ease, border-color 90ms ease !important;
+}
+
+.sc-drum-pad--edjing:active,
+.sc-drum-pad--edjing.is-hit {
+  transform: translate3d(0, 3px, 0) !important;
+  box-shadow:
+    0 1px 0 var(--studio-keycap-lip),
+    0 0 0 2px var(--pad-col, var(--deck-a)) !important;
+}
+
+.sc-seq-grid--edjing {
+  touch-action: none;
+  gap: 8px;
+}
+
+.sc-seq-grid--edjing .sc-step-cell {
+  height: 50px;
+  border-radius: 9px;
+  background: var(--studio-well-bg);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.36);
+  touch-action: none;
+  transition: transform 45ms ease, background-color 70ms ease, border-color 70ms ease;
+}
+
+[data-theme='daylight'] .sc-seq-grid--edjing .sc-step-cell {
+  box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.1);
+}
+
+.sc-seq-grid--edjing .sc-step-cell.is-bar:not(.is-on) {
+  border-color: var(--border-bezel);
+}
+
+.sc-seq-grid--edjing .sc-step-cell.is-on {
+  background: var(--lane-col, var(--deck-a));
+  border-color: var(--lane-col, var(--deck-a));
+  box-shadow:
+    0 3px 0 rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.sc-seq-grid--edjing .sc-step-cell.is-playhead {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+/* ============================================================================
+   CLEAN STUDIO CRATE (ZERO THUMBNAILS · LARGE SCULPTED [A] / [B] KEYS)
+   ============================================================================ */
+.sc-studio-crate-row {
+  background: var(--studio-well-bg) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 12px !important;
+  min-height: 66px;
+  padding: 10px 14px !important;
+  gap: 12px !important;
+}
+
+.sc-crate-kind-bar {
+  width: 4px;
+  height: 36px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  background: var(--border-strong);
+}
+
+.sc-crate-kind-bar--track {
+  background: var(--deck-a);
+}
+
+.sc-crate-kind-bar--mix {
+  background: var(--signal-green);
+}
+
+.sc-crate-kind-bar--pattern {
+  background: var(--deck-b);
+}
+
+.sc-crate-kind-bar--session {
+  background: var(--mixauto);
+}
+
+.sc-drive-layout.sc-edjing-workspace .sc-fbtn {
+  min-width: 50px;
+  min-height: 46px;
+  border-radius: 10px;
+  background: var(--studio-keycap-bg);
+  border: 1px solid var(--border-bezel);
+  box-shadow: 0 3px 0 var(--studio-keycap-lip);
+  transition: transform 45ms ease, box-shadow 45ms ease, border-color 90ms ease;
+}
+
+.sc-drive-layout.sc-edjing-workspace .sc-fbtn:active {
+  transform: translate3d(0, 2px, 0);
+  box-shadow: 0 1px 0 var(--studio-keycap-lip);
+}
+
+.sc-drive-layout.sc-edjing-workspace .sc-fbtn--a {
+  color: var(--deck-a);
+  border-color: var(--deck-a-dim);
+}
+
+.sc-drive-layout.sc-edjing-workspace .sc-fbtn--b {
+  color: var(--deck-b);
+  border-color: var(--deck-b-dim);
+}
+
+/* ============================================================================
+   RESPONSIVE STUDIO BREAKPOINTS
+   ============================================================================ */
+@media (max-width: 1024px) {
+  .sc-studio-preset-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .sc-studio-deck-stage--a {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .sc-studio-deck-stage--b {
+    grid-template-columns: minmax(0, 1fr) 40px;
+    gap: 8px;
+  }
+
+  .sc-jog--studio {
+    width: clamp(160px, 50vw, 224px);
+    height: clamp(160px, 50vw, 224px);
+  }
+
+  .sc-hw-keycap {
+    min-height: 50px;
+    font-size: 12px;
+  }
+
+  .sc-studio-preset-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sc-synth-keys-section--studio {
+    min-height: 204px;
+    padding: 8px;
+  }
+
+  .sc-piano-bed {
+    min-height: 184px;
+  }
+
+  .sc-piano-key--white .sc-synth-key-hint,
+  .sc-piano-key--black .sc-synth-key-hint {
+    display: none;
+  }
+
+  .sc-piano-key--white .sc-synth-key-name {
+    font-size: 11px;
+  }
+
+  .sc-seq-grid--edjing .sc-step-cell {
+    height: 44px;
+  }
+}
+
+/* ============================================================================
+   FLAGSHIP EDJING-FLUID MINIMALISM × CDJ-3000 MACHINED HARDWARE LAYER
+   Per-Page Architectural Backdrops · Zero backdrop-filter over WebGL · 120 FPS
+   ============================================================================ */
+
+/* 1. Strict Zero-Blur Compositing Stack Over Active WebGL */
+.sc-ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+}
+
+.sc-ambient-backdrop .sc-bg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transform: none;
+  will-change: opacity;
+  transition: opacity 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sc-ambient-backdrop .sc-bg-layer.is-active {
+  opacity: 0.46;
+  mix-blend-mode: normal;
+  filter: none;
+}
+
+[data-theme='vinyl'] .sc-ambient-backdrop .sc-bg-layer.is-active {
+  opacity: 0.44;
+  filter: sepia(0.22) saturate(1.1);
+}
+
+[data-theme='glacier'] .sc-ambient-backdrop .sc-bg-layer.is-active {
+  opacity: 0.44;
+  filter: hue-rotate(-6deg) saturate(1.08);
+}
+
+[data-theme='daylight'] .sc-ambient-backdrop .sc-bg-layer.is-active {
+  opacity: 0.26;
+  mix-blend-mode: multiply;
+  filter: contrast(0.92) brightness(1.08);
+}
+
+.sc-ambient-backdrop .sc-webgl-stage-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.sc-ambient-backdrop .sc-bg-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--scrim-overlay);
+  opacity: var(--page-scrim-opacity, 0.58);
+  transition: opacity 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+
+/* Reduced-motion / WebGL context-loss calm 2D studio fallback */
+.sc-ambient-backdrop[data-webgl-fallback='1'] .sc-bg-layer.is-active {
+  opacity: 0.54;
+}
+
+[data-theme='daylight'] .sc-ambient-backdrop[data-webgl-fallback='1'] .sc-bg-layer.is-active {
+  opacity: 0.3;
+}
+
+.sc-ambient-backdrop[data-webgl-fallback='1'] .sc-bg-scrim {
+  background:
+    radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.04) 0%, transparent 56%),
+    var(--scrim-overlay);
+}
+
+/* Guarantee zero GPU-stalling backdrop-filter anywhere above WebGL */
+.sc-shell,
+.sc-sidebar,
+.sc-sidebar--podium,
+.sc-stage,
+.sc-minimal-topbar,
+.sc-minimal-topbar--edjing,
+.sc-studio-deck,
+.sc-minimal-deck,
+.sc-mixer-panel,
+.sc-mixer-panel--minimal,
+.sc-dual-wave-header,
+.sc-dual-wave-header--minimal,
+.sc-jog-core,
+.sc-jog-core--studio,
+.sc-jog-core--cdj3000,
+.sc-studio-drawer-wrap,
+.sc-studio-drawer,
+.sc-tune-drawer,
+.sc-synth-core-bar,
+.sc-synth-core-bar--studio,
+.sc-synth-keys-section--studio,
+.sc-seq-grid--edjing,
+.sc-sampler-minimal-bar--edjing,
+.sc-drive-crate-panel,
+.sc-studio-card,
+.sc-drive-card,
+.sc-toast {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 2. Whisper Sidebar + WAAPI 135ms GPU Glide Rail (62px desktop stride) */
+.sc-sidebar.sc-sidebar--podium {
+  width: 64px;
+  padding: 12px 6px;
+}
+
+.sc-sidebar--podium .sc-side-tabs-track {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.sc-sidebar--podium .sc-tab {
+  flex: 0 0 54px;
+  width: 48px;
+  height: 54px;
+  min-width: 44px;
+  min-height: 54px;
+  max-height: 54px;
+  margin: 0 auto;
+  border-radius: 13px;
+  padding: 0;
+  gap: 0;
+}
+
+.sc-tab-glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: 48px;
+  height: 54px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 16px rgba(0, 0, 0, 0.36);
+  transform: translate3d(0, calc(var(--tab-idx, 0) * 62px), 0);
+  transition: none;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 0;
+}
+
+.sc-tab-glide::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--deck-a);
+  box-shadow: 0 0 10px var(--deck-a);
+}
+
+/* 3. Decks (CONTROL): CDJ-3000 Machined Jog Platter & 74px Illuminated Rings */
+.sc-jog--cdj3000 {
+  position: relative;
+  width: clamp(190px, min(34vh, 26vw), 278px);
+  height: clamp(190px, min(34vh, 26vw), 278px);
+  padding: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, #12151b 0%, #090b0f 75%, #050608 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 4px 14px rgba(0, 0, 0, 0.85),
+    0 14px 30px rgba(0, 0, 0, 0.44),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  contain: layout style;
+}
+
+[data-theme='daylight'] .sc-jog--cdj3000 {
+  background: radial-gradient(circle at 50% 42%, #dfe4ec 0%, #cfd6e2 76%, #c1cad8 100%);
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow:
+    inset 0 4px 12px rgba(15, 23, 42, 0.14),
+    0 10px 24px rgba(15, 23, 42, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.sc-jog-platter--cdj3000 {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background-color: #141820;
+  background-image:
+    conic-gradient(
+      from 25deg,
+      rgba(255, 255, 255, 0.09) 0deg,
+      rgba(255, 255, 255, 0.01) 58deg,
+      rgba(255, 255, 255, 0.07) 142deg,
+      rgba(0, 0, 0, 0.24) 220deg,
+      rgba(255, 255, 255, 0.09) 360deg
+    ),
+    var(--hw-vinyl-url),
+    var(--studio-platter-bg);
+  background-size: cover, cover, cover;
+  background-position: center;
+  background-blend-mode: screen, soft-light, normal;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.48),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.55);
+  will-change: transform;
+  backface-visibility: hidden;
+  overflow: hidden;
+}
+
+[data-theme='daylight'] .sc-jog-platter--cdj3000 {
+  background-color: #e6ebf2;
+  background-image:
+    conic-gradient(
+      from 25deg,
+      rgba(255, 255, 255, 0.65) 0deg,
+      rgba(15, 23, 42, 0.04) 75deg,
+      rgba(255, 255, 255, 0.55) 165deg,
+      rgba(15, 23, 42, 0.07) 250deg,
+      rgba(255, 255, 255, 0.65) 360deg
+    ),
+    var(--studio-platter-bg);
+  border-color: rgba(15, 23, 42, 0.2);
+  box-shadow:
+    0 8px 20px rgba(15, 23, 42, 0.15),
+    inset 0 1px 1px rgba(255, 255, 255, 0.96);
+}
+
+/* Machined Knurled Perimeter Rim on CDJ-3000 Platter */
+.sc-cdj-knurled-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 7px solid transparent;
+  background:
+    repeating-conic-gradient(
+      from 0deg,
+      rgba(255, 255, 255, 0.18) 0deg 1.5deg,
+      rgba(0, 0, 0, 0.35) 1.5deg 3deg
+    )
+    border-box;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.72;
+}
+
+[data-theme='daylight'] .sc-cdj-knurled-rim {
+  opacity: 0.45;
+}
+
+.sc-jog-core--cdj3000 {
+  position: absolute;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 34%, #10141c 0%, #06080c 82%);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.64),
+    inset 0 2px 8px rgba(0, 0, 0, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  color: #f4f6fa;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+[data-theme='daylight'] .sc-jog-core--cdj3000 {
+  background: radial-gradient(circle at 50% 34%, #171e2b 0%, #0c111a 85%);
+  border-color: rgba(15, 23, 42, 0.3);
+  color: #f8fafc;
+}
+
+.sc-jog-core--cdj3000 .sc-jog-oled-bpm {
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+  letter-spacing: -0.02em;
+}
+
+.sc-jog-core--cdj3000 .sc-jog-oled-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(203, 213, 225, 0.76);
+  letter-spacing: 0.05em;
+}
+
+/* CDJ-3000 Transport Row: 74px Circular Illuminated CUE & PLAY Rings + SYNC */
+.sc-transport-row--cdj {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 4px 0 2px;
+}
+
+.sc-transport-row--cdj .sc-cdj-ring-btn {
+  position: relative;
+  flex: 0 0 74px;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border-style: solid;
+  border-width: 2.5px;
+  background: radial-gradient(circle at 36% 28%, #272d38 0%, #141820 68%, #0b0d12 100%);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  will-change: transform;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.52),
+    inset 0 2px 3px rgba(255, 255, 255, 0.14),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.74);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.sc-transport-row--cdj .sc-cdj-ring-btn--cue {
+  border-color: rgba(245, 166, 35, 0.82);
+  color: #f9d17a;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.52),
+    0 0 16px rgba(245, 166, 35, 0.25),
+    inset 0 0 10px rgba(245, 166, 35, 0.14);
+}
+
+.sc-transport-row--cdj .sc-cdj-ring-btn--play {
+  border-color: rgba(52, 211, 153, 0.68);
+  color: #a7f3d0;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.52),
+    0 0 14px rgba(52, 211, 153, 0.18),
+    inset 0 0 10px rgba(52, 211, 153, 0.12);
+}
+
+.sc-transport-row--cdj .sc-cdj-ring-btn--play.is-playing {
+  border-color: #34d399;
+  color: #ffffff;
+  background: radial-gradient(circle at 38% 28%, rgba(52, 211, 153, 0.42) 0%, #0f2b22 68%, #081813 100%);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.58),
+    0 0 24px rgba(52, 211, 153, 0.55),
+    inset 0 0 14px rgba(52, 211, 153, 0.36);
+}
+
+.sc-transport-row--cdj .sc-cdj-ring-btn--play.is-braking {
+  border-color: var(--signal-red);
+  color: #ffffff;
+  background: radial-gradient(circle at 38% 28%, rgba(239, 68, 68, 0.46) 0%, #2a1013 70%, #17080a 100%);
+  box-shadow:
+    0 0 22px rgba(239, 68, 68, 0.58),
+    inset 0 0 14px rgba(239, 68, 68, 0.34);
+}
+
+[data-theme='daylight'] .sc-transport-row--cdj .sc-cdj-ring-btn {
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #e7ecf4 68%, #d4dce8 100%);
+  box-shadow:
+    0 6px 16px rgba(15, 23, 42, 0.14),
+    inset 0 2px 3px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 5px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme='daylight'] .sc-transport-row--cdj .sc-cdj-ring-btn--cue {
+  border-color: #d97706;
+  color: #b45309;
+}
+
+[data-theme='daylight'] .sc-transport-row--cdj .sc-cdj-ring-btn--play {
+  border-color: #059669;
+  color: #047857;
+}
+
+[data-theme='daylight'] .sc-transport-row--cdj .sc-cdj-ring-btn--play.is-playing {
+  background: radial-gradient(circle at 35% 28%, #10b981 0%, #059669 72%, #047857 100%);
+  color: #ffffff;
+  border-color: #059669;
+  box-shadow: 0 8px 20px rgba(5, 150, 105, 0.36);
+}
+
+.sc-transport-row--cdj .sc-cdj-sync-btn {
+  flex: 1 1 auto;
+  min-width: 70px;
+  max-width: 112px;
+  min-height: 50px;
+  border-radius: 13px;
+  font-size: 12px;
+}
+
+/* 4. Wider Channel Faders, Precision Pitch Rail & Thicker Magvel Crossfader */
+.sc-studio-deck-stage--a {
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+
+.sc-studio-deck-stage--b {
+  grid-template-columns: minmax(0, 1fr) 52px;
+}
+
+.sc-studio-pitch-track {
+  width: 44px;
+}
+
+.sc-studio-pitch-cap {
+  width: 34px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.sc-mixer-panel--minimal .sc-fader-lane--hw {
+  min-width: 56px;
+  border-radius: 10px;
+}
+
+.sc-mixer-panel--minimal .sc-fader-cap--hw {
+  left: 3px;
+  right: 3px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.sc-xf-track--magvel {
+  height: 52px !important;
+  border-radius: 12px;
+  padding: 0 10px;
+}
+
+.sc-xf-thumb--magvel {
+  width: 40px !important;
+  height: 42px !important;
+  border-radius: 7px !important;
+}
+
+.sc-optical-meter-window {
+  height: 86px;
+  border-radius: 12px;
+}
+
+/* 5. Universal 44×44px Touch Floor & Streamlined Workspaces */
+.sc-mdeck-add-btn {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+}
+
+.sc-bpm-gesture-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-oct-key {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.sc-seg-group--touch .sc-seg-btn,
+.sc-touch-btn,
+.sc-drawer-tab,
+.sc-drawer-close,
+.sc-drawer-rec-btn,
+.sc-drawer-midi-btn,
+.sc-drive-layout.sc-edjing-workspace .sc-scope-btn,
+.sc-drive-layout.sc-edjing-workspace .sc-cat-btn,
+.sc-drive-layout.sc-edjing-workspace .sc-drive-action-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.sc-drum-pad-grid--edjing {
+  gap: 10px;
+}
+
+.sc-drum-pad--edjing {
+  min-height: 86px;
+  will-change: transform;
+}
+
+.sc-seq-grid--edjing .sc-step-cell {
+  height: 52px;
+  min-height: 44px;
+}
+
+.sc-studio-preset-key {
+  min-height: 56px;
+}
+
+.sc-sampler-pad--edjing {
+  min-height: 100px;
+  will-change: transform;
+}
+
+.sc-studio-crate-row {
+  min-height: 66px;
+}
+
+.sc-drive-layout.sc-edjing-workspace .sc-fbtn {
+  min-width: 48px;
+  min-height: 46px;
+}
+
+.sc-crate-theme-swatches .sc-swatch-btn {
+  width: 34px;
+  height: 34px;
+}
+
+/* Strict Tabular Mono Typography on All Numeric Readouts */
+.sc-bpm,
+.sc-time,
+.sc-master-bpm,
+.sc-jog-oled-bpm,
+.sc-studio-pitch-val,
+.sc-knob-val,
+.sc-optical-meter-badge,
+.sc-oct-readout {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6. Responsive Breakpoints for Flagship CDJ Rings & Mobile Rail */
+@media (max-width: 720px) {
+  .sc-sidebar.sc-sidebar--podium {
+    width: 54px;
+    padding: 8px 4px;
+  }
+
+  .sc-sidebar--podium .sc-tab {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    border-radius: 11px;
+  }
+
+  .sc-tab-glide {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    transform: translate3d(0, calc(var(--tab-idx, 0) * 52px), 0);
+    transition: transform 135ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .sc-jog--cdj3000 {
+    width: clamp(164px, 50vw, 226px);
+    height: clamp(164px, 50vw, 226px);
+    padding: 9px;
+  }
+
+  .sc-jog-core--cdj3000 {
+    width: 72px;
+    height: 72px;
+  }
+
+  .sc-transport-row--cdj {
+    gap: 12px;
+  }
+
+  .sc-transport-row--cdj .sc-cdj-ring-btn {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 64px;
+    font-size: 11px;
+  }
+
+  .sc-transport-row--cdj .sc-cdj-sync-btn {
+    min-height: 46px;
+    min-width: 62px;
+  }
+
+  .sc-studio-deck-stage--a {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .sc-studio-deck-stage--b {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+
+  .sc-studio-pitch-track {
+    width: 38px;
+  }
+
+  .sc-drum-pad--edjing {
+    min-height: 68px;
+  }
+
+  .sc-sampler-pad--edjing {
+    min-height: 82px;
+  }
+}
+
+@media (max-width: 480px) {
+  .sc-transport-row--cdj .sc-cdj-ring-btn {
+    flex: 0 0 58px;
+    width: 58px;
+    height: 58px;
+    font-size: 10.5px;
+  }
+}
+
+/* 7. Full Reduced-Motion Compliance */
+@media (prefers-reduced-motion: reduce) {
+  .sc-ambient-backdrop .sc-bg-layer,
+  .sc-ambient-backdrop .sc-bg-scrim,
+  .sc-tab-glide,
+  .sc-cdj-ring-btn,
+  .sc-hw-keycap,
+  .sc-drum-pad--edjing,
+  .sc-sampler-pad--edjing,
+  .sc-piano-key,
+  .sc-studio-preset-key,
+  .sc-studio-drawer-wrap,
+  .sc-studio-drawer {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+
 
 
 

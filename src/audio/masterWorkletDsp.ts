@@ -1,12 +1,13 @@
 /**
  * Realtime-Safe Master Bus AudioWorklet DSP & Studio 16-bit PCM WAV Encoder
  *
- * AudioWorkletProcessor features:
- * - Zero heap allocations inside process() when idle
+ * AudioWorkletProcessor guardrails:
+ * - Strict zero heap allocation inside process() (even during active WAV capture via recycled buffer pool)
+ * - Dynamic render-quantum handling (reads outputs[0][0].length; never hardcodes 128)
  * - Denormal protection (flush-to-zero threshold 1e-24)
- * - Smoothed analog soft-clip saturation (tanh-style rational curve)
- * - True-peak stereo ceiling guard (+/- 0.995)
- * - Lock-free transferable Float32 stereo block capture for lossless PCM WAV export
+ * - Smoothed analog soft-clip saturation (rational tanh curve) + 20Hz DC blocker
+ * - True-peak stereo ceiling guard (+/- 0.992)
+ * - MessagePort-only control signaling & transferable stereo chunk recycling
  */
 
 const WORKLET_PROCESSOR_NAME = 'artss-master-dsp-processor';
@@ -48,26 +49,48 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
     this._dcPrevOutL = 0;
     this._dcPrevInR = 0;
     this._dcPrevOutR = 0;
+
+    // Pre-allocated transferable buffer pool (zero allocations inside process())
     this._chunkSize = 4096;
-    this._capL = new Float32Array(this._chunkSize);
-    this._capR = new Float32Array(this._chunkSize);
+    this._poolL = [];
+    this._poolR = [];
+    for (let p = 0; p < 6; p++) {
+      this._poolL.push(new Float32Array(this._chunkSize));
+      this._poolR.push(new Float32Array(this._chunkSize));
+    }
+    this._capL = this._poolL.pop();
+    this._capR = this._poolR.pop();
     this._capPos = 0;
 
     this.port.onmessage = (e) => {
       const msg = e.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'startCapture') {
+      if (msg.type === 'recycleChunk') {
+        if (msg.left && msg.right && msg.left.length === this._chunkSize) {
+          if (!this._capL) {
+            this._capL = msg.left;
+            this._capR = msg.right;
+            this._capPos = 0;
+          } else {
+            this._poolL.push(msg.left);
+            this._poolR.push(msg.right);
+          }
+        }
+      } else if (msg.type === 'startCapture') {
         this._capPos = 0;
         this._recording = true;
       } else if (msg.type === 'stopCapture') {
         this._recording = false;
-        if (this._capPos > 0) {
-          const outL = this._capL.slice(0, this._capPos);
-          const outR = this._capR.slice(0, this._capPos);
+        if (this._capPos > 0 && this._capL && this._capR) {
+          const flushL = this._capL;
+          const flushR = this._capR;
+          const validLen = this._capPos;
+          this._capL = this._poolL.length > 0 ? this._poolL.pop() : null;
+          this._capR = this._poolR.length > 0 ? this._poolR.pop() : null;
           this._capPos = 0;
           this.port.postMessage(
-            { type: 'pcmChunk', left: outL, right: outR },
-            [outL.buffer, outR.buffer]
+            { type: 'pcmChunk', left: flushL, right: flushR, length: validLen },
+            [flushL.buffer, flushR.buffer]
           );
         }
         this.port.postMessage({ type: 'captureStopped' });
@@ -76,14 +99,11 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
   }
 
   _softClip(x, preGain, invComp, ceiling, asymBias) {
-    // Flush denormals
     if (x > -1e-24 && x < 1e-24) return 0;
     let y = x;
     if (preGain > 1.001) {
-      // Subtle asymmetric 2nd-harmonic analog transformer warmth
       const warm = x + asymBias * x * x;
       const driven = warm * preGain;
-      // Smooth rational tanh approximation: x * (27 + x^2) / (27 + 9 * x^2)
       const x2 = driven * driven;
       if (driven > 3.0) y = 1.0;
       else if (driven < -3.0) y = -1.0;
@@ -101,16 +121,20 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
     if (!output || output.length === 0) return true;
 
     const outL = output[0];
+    if (!outL) return true;
     const outR = output.length > 1 ? output[1] : null;
     const inL = input && input.length > 0 ? input[0] : null;
     const inR = input && input.length > 1 ? input[1] : inL;
 
+    // Dynamic render quantum length (never hardcode 128)
+    const len = outL.length;
+    const inLLen = inL ? inL.length : 0;
+    const inRLen = inR ? inR.length : 0;
+
     const targetDrive = parameters.drive[0];
     const ceiling = parameters.ceiling[0];
     const targetWidth = parameters.stereoWidth[0];
-    const len = outL.length;
 
-    // One-pole smooth parameters per block
     this._smoothedDrive += (targetDrive - this._smoothedDrive) * 0.12;
     this._smoothedWidth += (targetWidth - this._smoothedWidth) * 0.12;
     const d = this._smoothedDrive;
@@ -125,9 +149,15 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
     let pInR = this._dcPrevInR;
     let pOutR = this._dcPrevOutR;
 
+    const isRec = this._recording;
+    let capL = this._capL;
+    let capR = this._capR;
+    let capPos = this._capPos;
+    const chunkSize = this._chunkSize;
+
     for (let i = 0; i < len; i++) {
-      const rawL = inL ? inL[i] : 0;
-      const rawR = inR ? inR[i] : 0;
+      const rawL = i < inLLen ? inL[i] : 0;
+      const rawR = i < inRLen ? inR[i] : 0;
 
       // Mid/Side Stereo Field Processing
       const mid = 0.5 * (rawL + rawR);
@@ -139,7 +169,7 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
       const satL = this._softClip(msL, preGain, invComp, ceiling, asymBias);
       const satR = this._softClip(msR, preGain, invComp, ceiling, asymBias);
 
-      // 20Hz DC-blocker to strip any asymmetric even-harmonic DC offset
+      // 20Hz DC-blocker + denormal flush
       let sL = satL - pInL + dcR * pOutL;
       let sR = satR - pInR + dcR * pOutR;
       if (sL > -1e-24 && sL < 1e-24) sL = 0;
@@ -157,24 +187,27 @@ class ArtssMasterDspProcessor extends AudioWorkletProcessor {
       outL[i] = sL;
       if (outR) outR[i] = sR;
 
-      if (this._recording) {
-        this._capL[this._capPos] = sL;
-        this._capR[this._capPos] = sR;
-        this._capPos++;
-        if (this._capPos >= this._chunkSize) {
-          const flushL = this._capL;
-          const flushR = this._capR;
-          this._capL = new Float32Array(this._chunkSize);
-          this._capR = new Float32Array(this._chunkSize);
-          this._capPos = 0;
+      if (isRec && capL && capR) {
+        capL[capPos] = sL;
+        capR[capPos] = sR;
+        capPos++;
+        if (capPos >= chunkSize) {
+          const flushL = capL;
+          const flushR = capR;
+          capL = this._poolL.length > 0 ? this._poolL.pop() : null;
+          capR = this._poolR.length > 0 ? this._poolR.pop() : null;
+          capPos = 0;
           this.port.postMessage(
-            { type: 'pcmChunk', left: flushL, right: flushR },
+            { type: 'pcmChunk', left: flushL, right: flushR, length: chunkSize },
             [flushL.buffer, flushR.buffer]
           );
         }
       }
     }
 
+    this._capL = capL;
+    this._capR = capR;
+    this._capPos = capPos;
     this._dcPrevInL = pInL;
     this._dcPrevOutL = pOutL;
     this._dcPrevInR = pInR;
@@ -230,8 +263,23 @@ export async function createMasterWorkletDsp(
       const msg = e.data;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'pcmChunk') {
-        chunksL.push(msg.left as Float32Array);
-        chunksR.push(msg.right as Float32Array);
+        const left = msg.left as Float32Array;
+        const right = msg.right as Float32Array;
+        const validLen =
+          typeof msg.length === 'number'
+            ? Math.min(msg.length, left.length)
+            : left.length;
+        // Copy off the audio thread and immediately recycle original buffers back to worklet pool
+        chunksL.push(left.slice(0, validLen));
+        chunksR.push(right.slice(0, validLen));
+        try {
+          node.port.postMessage(
+            { type: 'recycleChunk', left, right },
+            [left.buffer, right.buffer]
+          );
+        } catch {
+          // ignore if context closed
+        }
       } else if (msg.type === 'captureStopped' && stopResolver) {
         const res = stopResolver;
         stopResolver = null;
@@ -340,8 +388,8 @@ export function encodeStereoPcmToWav(
   view.setUint32(4, 36 + dataSize, true);
   writeAscii(view, 8, 'WAVE');
   writeAscii(view, 12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);

@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { PageBackdropId, THEMES, ThemeId } from '../theme/themeRegistry';
+import {
+  PAGE_BACKDROPS,
+  PageBackdropId,
+  THEMES,
+  ThemeId,
+} from '../theme/themeRegistry';
 
 export interface StudioStageTelemetry {
   bass: number;
@@ -19,6 +24,9 @@ const VERTEX_SHADER = `
   }
 `;
 
+// Branch-free, single-pass architectural lighting wash composited over per-page backdrops.
+// Uses transparent alpha output so the 4 architectural stage layers remain crisp beneath
+// without requiring expensive CSS backdrop-filter over WebGL.
 const FRAGMENT_SHADER = `
   precision highp float;
 
@@ -31,6 +39,9 @@ const FRAGMENT_SHADER = `
   uniform vec3 uAccentA;
   uniform vec3 uAccentB;
   uniform float uIntensity;
+  uniform float uAmbientGain;
+  uniform float uAccentWash;
+  uniform float uBeamStrength;
   uniform float uBass;
   uniform float uMid;
   uniform float uHigh;
@@ -46,98 +57,78 @@ const FRAGMENT_SHADER = `
     return fract((p3.x + p3.y) * p3.z);
   }
 
-  float smoothNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash12(i);
-    float b = hash12(i + vec2(1.0, 0.0));
-    float c = hash12(i + vec2(0.0, 1.0));
-    float d = hash12(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-  }
-
   void main() {
     vec2 uv = vUv;
     float aspect = uResolution.x / max(1.0, uResolution.y);
     vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
-    // Base architectural studio gradient
-    float radial = length(p * vec2(0.75, 1.05));
-    vec3 col = mix(uBgMid, uBgDeep, smoothstep(0.0, 1.15, radial));
-
-    // Soft studio acoustic caustic wave field driven by live FFT mid/high
-    float t = uTime * 0.22;
-    float n1 = smoothNoise(p * 2.4 + vec2(t, -t * 0.65));
-    float n2 = smoothNoise(p * 4.8 - vec2(t * 0.8, t * 0.5) + n1 * 0.75);
-    float caustic = pow(clamp(n1 * 0.55 + n2 * 0.45, 0.0, 1.0), 2.2);
-
-    // Deck A & Deck B volumetric softbox light pools (reacting to deck VU + crossfader)
-    vec2 posA = vec2(-0.48 * aspect, 0.04 + sin(t * 1.1) * 0.04);
-    vec2 posB = vec2(0.48 * aspect, 0.04 + cos(t * 0.95) * 0.04);
-
-    float weightA = mix(1.0, 0.36, smoothstep(0.45, 1.0, uCrossfader));
-    float weightB = mix(0.36, 1.0, smoothstep(0.0, 0.55, uCrossfader));
-
-    float radiusA = 0.58 + uDeckA * 0.34 + uBass * 0.22;
-    float radiusB = 0.58 + uDeckB * 0.34 + uBass * 0.22;
-
-    float glowA = exp(-dot(p - posA, p - posA) / (radiusA * radiusA));
-    float glowB = exp(-dot(p - posB, p - posB) / (radiusB * radiusB));
-
-    // Overhead console softbox rim beam
-    float beamY = exp(-pow((uv.y - 0.92) * 3.2, 2.0));
-    float beamWave = 0.5 + 0.5 * sin(p.x * 3.8 + t * 1.4 + n1 * 2.0);
-    float studioBeam = beamY * (0.28 + 0.72 * beamWave) * (0.16 + uHigh * 0.42);
-
-    // Center mixer harmonic bass aura
-    float centerAura = exp(-dot(p * vec2(1.15, 0.9), p * vec2(1.15, 0.9)) / (0.28 + uBass * 0.28));
-    vec3 mixedAccent = mix(uAccentA, uAccentB, uCrossfader);
-
-    // Page-specific architectural lighting geometries (Decks / Groove / Synth / Crate)
     float wDecks = uPageWeights.x;
     float wGroove = uPageWeights.y;
     float wSynth = uPageWeights.z;
     float wCrate = uPageWeights.w;
 
-    // Groove: grounded bottom percussion pulse pool
-    float groovePool = exp(-dot(p - vec2(0.0, -0.34), p - vec2(0.0, -0.34)) / (0.48 + uBass * 0.34));
-    // Synth: calm diagonal frosted-glass monolith refraction beam
-    float synthDiag = exp(-pow((p.x * 0.65 - p.y * 0.85 - 0.08 + sin(t * 0.6) * 0.06) * 2.8, 2.0));
-    // Crate: serene left side-window gallery daylight falloff
-    float crateWindow = smoothstep(0.65, -0.85, p.x) * (0.45 + 0.55 * (1.0 - abs(p.y)));
+    float t = uTime * 0.24;
 
-    float energyA = (0.12 + uDeckA * 0.36 + uBass * 0.16) * weightA * uIntensity;
-    float energyB = (0.12 + uDeckB * 0.36 + uBass * 0.16) * weightB * uIntensity;
+    // 1. Overhead architectural studio softbox falloff (strongest on Decks)
+    float overheadY = exp(-pow((uv.y - 0.96) * 2.6, 2.0));
+    float overheadX = exp(-pow(p.x * 0.72, 2.0));
+    float deckBeam = overheadY * overheadX * (0.28 + uHigh * 0.32) * wDecks;
 
-    if (uIsLight > 0.5) {
-      // Daylight Ceramic: ultra-clean sunlit architectural wash
-      float deckWash = wDecks * 0.62 + wGroove * 0.32 + wSynth * 0.35 + wCrate * 0.16;
-      col = mix(col, mix(col, uAccentA, 0.2), glowA * energyA * deckWash);
-      col = mix(col, mix(col, uAccentB, 0.2), glowB * energyB * deckWash);
-      col += vec3(1.0) * (studioBeam * 0.12 * wDecks + synthDiag * 0.16 * wSynth + crateWindow * 0.1 * wCrate);
-      col = mix(col, col * 0.97, caustic * 0.14);
-    } else {
-      // Dark Architectural Studio: calm page-tailored light pools without clutter
-      float deckScale = wDecks * 0.78 + wGroove * 0.34 + wSynth * 0.42 + wCrate * 0.18;
-      col += uAccentA * glowA * energyA * deckScale * (0.76 + caustic * 0.42);
-      col += uAccentB * glowB * energyB * deckScale * (0.76 + caustic * 0.42);
-      col += mixedAccent * centerAura * (0.04 + uBass * 0.22) * uIntensity * wDecks;
-      col += mix(uAccentA, uAccentB, 0.5) * groovePool * (0.11 + uBass * 0.32) * uIntensity * wGroove;
-      col += mix(vec3(0.82, 0.89, 1.0), mixedAccent, 0.45) * synthDiag * (0.12 + uMid * 0.24 + uHigh * 0.18) * uIntensity * wSynth;
-      col += mix(vec3(0.75, 0.8, 0.88), mixedAccent, 0.2) * crateWindow * 0.12 * uIntensity * wCrate;
-      col += mix(vec3(0.85, 0.9, 1.0), mixedAccent, 0.3) * studioBeam * (0.28 + uMid * 0.36) * uIntensity * (wDecks + wSynth * 0.5);
+    // 2. Stereo Deck A / Deck B ambient lighting pools modulated by VU + crossfader
+    vec2 posA = vec2(-0.46 * aspect, 0.02 + sin(t * 0.85) * 0.03);
+    vec2 posB = vec2(0.46 * aspect, 0.02 + cos(t * 0.75) * 0.03);
+    float weightA = mix(1.0, 0.34, smoothstep(0.42, 1.0, uCrossfader));
+    float weightB = mix(0.34, 1.0, smoothstep(0.0, 0.58, uCrossfader));
+    float radA = 0.52 + uDeckA * 0.28 + uBass * 0.16;
+    float radB = 0.52 + uDeckB * 0.28 + uBass * 0.16;
+    float poolA = exp(-dot(p - posA, p - posA) / (radA * radA)) * weightA;
+    float poolB = exp(-dot(p - posB, p - posB) / (radB * radB)) * weightB;
 
-      // Subtle architectural horizon highlight on Decks
-      float horizon = exp(-abs(uv.y - 0.86) * 38.0) * (0.1 + uHigh * 0.26) * wDecks;
-      col += mixedAccent * horizon * 0.4 * uIntensity;
-    }
+    // 3. Groove: grounded bottom-center elastomer percussion pulse
+    float grooveDist = dot(p - vec2(0.0, -0.36), p - vec2(0.0, -0.36));
+    float groovePool = exp(-grooveDist / (0.44 + uBass * 0.32)) * wGroove;
 
-    // Subtle filmic grain dither to eliminate 8-bit gradient banding
-    float grain = (hash12(gl_FragCoord.xy + fract(uTime) * 17.0) - 0.5) / 140.0;
-    col += grain;
+    // 4. Synth: serene diagonal monolithic glass refraction beam
+    float diagDist = p.x * 0.68 + p.y * 0.82 - 0.04 + sin(t * 0.5) * 0.035;
+    float synthBeam = exp(-pow(diagDist * 3.1, 2.0)) * (0.24 + uMid * 0.32) * wSynth;
 
-    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    // 5. Crate: calm gallery left side-window indirect daylight gradient
+    float crateWindow = smoothstep(0.55, -0.82, p.x) * (0.42 + 0.58 * (1.0 - abs(p.y))) * wCrate;
+
+    // Combine deck/audio accent field
+    vec3 mixedAccent = mix(uAccentA, uAccentB, uCrossfader);
+    float energyA = (0.07 + uDeckA * 0.28 + uBass * 0.12) * uIntensity * uAccentWash;
+    float energyB = (0.07 + uDeckB * 0.28 + uBass * 0.12) * uIntensity * uAccentWash;
+    float pageAccentScale = wDecks * 0.92 + wGroove * 0.62 + wSynth * 0.56 + wCrate * 0.24;
+
+    // Branch-free light/dark architectural balance
+    float lightMask = smoothstep(0.15, 0.85, uIsLight);
+
+    vec3 darkLight =
+      uAccentA * (poolA * energyA * pageAccentScale) +
+      uAccentB * (poolB * energyB * pageAccentScale) +
+      mixedAccent * (groovePool * (0.12 + uBass * 0.28) * uIntensity) +
+      mix(uBgMid, vec3(0.88, 0.92, 0.98), 0.35) * ((deckBeam + synthBeam * 0.72 + crateWindow * 0.26) * uBeamStrength);
+
+    vec3 lightWash =
+      mix(uBgMid, uAccentA, 0.32) * (poolA * energyA * 0.45 * pageAccentScale) +
+      mix(uBgMid, uAccentB, 0.32) * (poolB * energyB * 0.45 * pageAccentScale) +
+      vec3(1.0) * ((deckBeam * 0.36 + synthBeam * 0.44 + crateWindow * 0.32) * uBeamStrength);
+
+    vec3 lightColor = mix(darkLight, lightWash, lightMask) * uAmbientGain;
+
+    // Subtle edge vignette grounding
+    float vignette = smoothstep(0.35, 1.35, length(p * vec2(0.82, 1.04)));
+    vec3 baseTint = mix(uBgDeep, uBgMid, 0.25) * vignette * mix(0.46, 0.18, lightMask);
+
+    // Micro anti-banding dither (1/255)
+    float dither = (hash12(gl_FragCoord.xy) - 0.5) * 0.004;
+
+    vec3 finalRgb = clamp(baseTint + lightColor + dither, 0.0, 1.0);
+    float lightLum = dot(lightColor, vec3(0.299, 0.587, 0.114));
+    float finalAlpha = clamp(vignette * mix(0.42, 0.22, lightMask) + lightLum * mix(0.85, 0.55, lightMask), 0.0, 0.78);
+
+    gl_FragColor = vec4(finalRgb, finalAlpha);
   }
 `;
 
@@ -164,13 +155,19 @@ export class WebGLStudioStage {
   private material: THREE.ShaderMaterial | null = null;
   private mesh: THREE.Mesh | null = null;
   private isSoftwareGl = false;
+  private contextLost = false;
+  private reducedMotion = false;
   private disposed = false;
   private pendingSoftwareDraw = false;
   private swTimerId = 0;
 
   private elapsed = 0;
   private lastRenderMs = 0;
-  private targetTheme: ThemeId;
+  private idleFrames = 0;
+  private dirty = true;
+  private currentPage: PageBackdropId = 'CONTROL';
+  private slowFrameStreak = 0;
+  private thermalDprCap = 2;
 
   // Pre-allocated zero-GC target vectors
   private targetBgDeep = new THREE.Vector3();
@@ -178,8 +175,28 @@ export class WebGLStudioStage {
   private targetAccentA = new THREE.Vector3();
   private targetAccentB = new THREE.Vector3();
   private targetPageWeights = new THREE.Vector4(1, 0, 0, 0);
-  private targetIntensity = 0.9;
+  private targetIntensity = 0.78;
+  private targetAmbientGain = 0.92;
+  private targetAccentWash = 0.95;
+  private targetBeamStrength = 0.85;
   private targetIsLight = 0;
+
+  private reducedMotionQuery: MediaQueryList | null = null;
+  private onReducedMotionChange = (e: MediaQueryListEvent) => {
+    this.reducedMotion = e.matches;
+    this.syncFallbackState();
+  };
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.host.dataset.webglFallback = '1';
+  };
+  private onContextRestored = () => {
+    this.contextLost = false;
+    this.dirty = true;
+    this.idleFrames = 0;
+    this.syncFallbackState();
+  };
 
   private telemetry: StudioStageTelemetry = {
     bass: 0,
@@ -191,28 +208,50 @@ export class WebGLStudioStage {
     playing: false,
   };
 
-  constructor(host: HTMLElement, initialTheme: ThemeId) {
+  constructor(host: HTMLElement, initialTheme: ThemeId, initialPage: PageBackdropId = 'CONTROL') {
     this.host = host;
-    this.targetTheme = initialTheme;
+    this.currentPage = initialPage;
     this.isSoftwareGl = detectSoftwareWebGL();
-    this.init(initialTheme);
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.reducedMotion = this.reducedMotionQuery.matches;
+      this.reducedMotionQuery.addEventListener?.('change', this.onReducedMotionChange);
+    }
+    this.init(initialTheme, initialPage);
+    this.syncFallbackState();
   }
 
-  private init(themeId: ThemeId): void {
+  private syncFallbackState(): void {
+    const useFallback = this.reducedMotion || this.contextLost || !this.renderer;
+    this.host.dataset.webglFallback = useFallback ? '1' : '0';
+    if (this.renderer) {
+      this.renderer.domElement.style.display = useFallback ? 'none' : '';
+    }
+  }
+
+  private init(themeId: ThemeId, pageId: PageBackdropId): void {
+    if (this.reducedMotion) {
+      this.renderer = null;
+      return;
+    }
+
     try {
       const renderer = new THREE.WebGLRenderer({
         antialias: false,
-        alpha: false,
+        alpha: true,
         depth: false,
         stencil: false,
         powerPreference: 'high-performance',
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setClearColor(0x000000, 0);
       renderer.setPixelRatio(
-        this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5)
+        this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 2)
       );
       renderer.domElement.className = 'sc-webgl-stage-canvas';
       renderer.domElement.setAttribute('aria-hidden', 'true');
+      renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+      renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
 
       const w = Math.max(1, this.host.clientWidth || window.innerWidth);
       const h = Math.max(1, this.host.clientHeight || window.innerHeight);
@@ -223,17 +262,28 @@ export class WebGLStudioStage {
 
       const def = THEMES[themeId];
       const wg = def.webgl;
+      const pageProfile = PAGE_BACKDROPS[pageId].lighting;
 
       this.targetBgDeep.set(wg.bgDeep[0], wg.bgDeep[1], wg.bgDeep[2]);
       this.targetBgMid.set(wg.bgMid[0], wg.bgMid[1], wg.bgMid[2]);
       this.targetAccentA.set(wg.accentA[0], wg.accentA[1], wg.accentA[2]);
       this.targetAccentB.set(wg.accentB[0], wg.accentB[1], wg.accentB[2]);
+      this.targetPageWeights.set(
+        pageProfile.pageWeights[0],
+        pageProfile.pageWeights[1],
+        pageProfile.pageWeights[2],
+        pageProfile.pageWeights[3]
+      );
       this.targetIntensity = wg.intensity;
+      this.targetAmbientGain = pageProfile.ambientGain;
+      this.targetAccentWash = pageProfile.accentWash;
+      this.targetBeamStrength = pageProfile.beamStrength;
       this.targetIsLight = def.isLight ? 1 : 0;
 
       const material = new THREE.ShaderMaterial({
         vertexShader: VERTEX_SHADER,
         fragmentShader: FRAGMENT_SHADER,
+        transparent: true,
         depthTest: false,
         depthWrite: false,
         uniforms: {
@@ -244,6 +294,9 @@ export class WebGLStudioStage {
           uAccentA: { value: this.targetAccentA.clone() },
           uAccentB: { value: this.targetAccentB.clone() },
           uIntensity: { value: this.targetIntensity },
+          uAmbientGain: { value: this.targetAmbientGain },
+          uAccentWash: { value: this.targetAccentWash },
+          uBeamStrength: { value: this.targetBeamStrength },
           uBass: { value: 0 },
           uMid: { value: 0 },
           uHigh: { value: 0 },
@@ -259,7 +312,12 @@ export class WebGLStudioStage {
       const mesh = new THREE.Mesh(geometry, material);
       scene.add(mesh);
 
-      this.host.prepend(renderer.domElement);
+      const scrim = this.host.querySelector('.sc-bg-scrim');
+      if (scrim) {
+        this.host.insertBefore(renderer.domElement, scrim);
+      } else {
+        this.host.appendChild(renderer.domElement);
+      }
 
       this.renderer = renderer;
       this.scene = scene;
@@ -267,16 +325,16 @@ export class WebGLStudioStage {
       this.material = material;
       this.mesh = mesh;
       this.lastRenderMs = performance.now();
+      this.dirty = true;
 
       renderer.render(scene, camera);
     } catch (err) {
-      console.warn('WebGL studio stage fallback:', err);
+      console.warn('WebGL studio stage 2D fallback activated:', err);
       this.renderer = null;
     }
   }
 
   public setTheme(themeId: ThemeId): void {
-    this.targetTheme = themeId;
     const def = THEMES[themeId];
     const wg = def.webgl;
     this.targetBgDeep.set(wg.bgDeep[0], wg.bgDeep[1], wg.bgDeep[2]);
@@ -285,27 +343,53 @@ export class WebGLStudioStage {
     this.targetAccentB.set(wg.accentB[0], wg.accentB[1], wg.accentB[2]);
     this.targetIntensity = wg.intensity;
     this.targetIsLight = def.isLight ? 1 : 0;
+    this.dirty = true;
+    this.idleFrames = 0;
   }
 
   public setPage(page: PageBackdropId): void {
+    this.currentPage = page;
+    const profile = PAGE_BACKDROPS[page].lighting;
     this.targetPageWeights.set(
-      page === 'CONTROL' ? 1 : 0,
-      page === 'BUILDER' ? 1 : 0,
-      page === 'SYNTH' ? 1 : 0,
-      page === 'DRIVE' ? 1 : 0
+      profile.pageWeights[0],
+      profile.pageWeights[1],
+      profile.pageWeights[2],
+      profile.pageWeights[3]
     );
+    this.targetAmbientGain = profile.ambientGain;
+    this.targetAccentWash = profile.accentWash;
+    this.targetBeamStrength = profile.beamStrength;
+    this.dirty = true;
+    this.idleFrames = 0;
+  }
+
+  public getPage(): PageBackdropId {
+    return this.currentPage;
   }
 
   public resize(): void {
     if (!this.renderer || !this.material) return;
     const w = Math.max(1, this.host.clientWidth || window.innerWidth);
     const h = Math.max(1, this.host.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, this.thermalDprCap)
+    );
     this.renderer.setSize(w, h, false);
     (this.material.uniforms.uResolution.value as THREE.Vector2).set(w, h);
+    this.dirty = true;
+    this.idleFrames = 0;
   }
 
   public update(telemetry: StudioStageTelemetry): void {
-    if (this.disposed || !this.renderer || !this.scene || !this.camera || !this.material) {
+    if (
+      this.disposed ||
+      this.reducedMotion ||
+      this.contextLost ||
+      !this.renderer ||
+      !this.scene ||
+      !this.camera ||
+      !this.material
+    ) {
       return;
     }
     this.telemetry = telemetry;
@@ -313,34 +397,90 @@ export class WebGLStudioStage {
     if (this.isSoftwareGl) {
       if (this.pendingSoftwareDraw) return;
       this.pendingSoftwareDraw = true;
-      this.renderStep();
-      this.scheduleSoftwareCooldown();
+      const didDraw = this.renderStep();
+      if (didDraw) {
+        this.scheduleSoftwareCooldown();
+      } else {
+        this.pendingSoftwareDraw = false;
+      }
       return;
     }
 
     this.renderStep();
   }
 
-  private renderStep(): void {
-    if (!this.renderer || !this.scene || !this.camera || !this.material) return;
+  private renderStep(): boolean {
+    if (!this.renderer || !this.scene || !this.camera || !this.material) return false;
+
     const now = performance.now();
     const dt = Math.min(0.08, Math.max(0.001, (now - this.lastRenderMs) / 1000));
     this.lastRenderMs = now;
 
-    this.elapsed += dt * (this.telemetry.playing ? 1.0 + this.telemetry.bass * 0.65 : 0.45);
-
     const u = this.material.uniforms;
-    const themeRate = 1 - Math.exp(-dt * 7.5);
-    const audioRate = 1 - Math.exp(-dt * 14.0);
+    const bgDeepVal = u.uBgDeep.value as THREE.Vector3;
+    const bgMidVal = u.uBgMid.value as THREE.Vector3;
+    const accAVal = u.uAccentA.value as THREE.Vector3;
+    const accBVal = u.uAccentB.value as THREE.Vector3;
+    const pageVal = u.uPageWeights.value as THREE.Vector4;
 
-    (u.uBgDeep.value as THREE.Vector3).lerp(this.targetBgDeep, themeRate);
-    (u.uBgMid.value as THREE.Vector3).lerp(this.targetBgMid, themeRate);
-    (u.uAccentA.value as THREE.Vector3).lerp(this.targetAccentA, themeRate);
-    (u.uAccentB.value as THREE.Vector3).lerp(this.targetAccentB, themeRate);
-    (u.uPageWeights.value as THREE.Vector4).lerp(this.targetPageWeights, themeRate);
+    const hasAudio =
+      this.telemetry.playing ||
+      this.telemetry.bass > 0.004 ||
+      this.telemetry.mid > 0.004 ||
+      this.telemetry.deckA > 0.004 ||
+      this.telemetry.deckB > 0.004 ||
+      u.uBass.value > 0.003 ||
+      u.uDeckA.value > 0.003 ||
+      u.uDeckB.value > 0.003;
+
+    const pageDelta =
+      Math.abs(pageVal.x - this.targetPageWeights.x) +
+      Math.abs(pageVal.y - this.targetPageWeights.y) +
+      Math.abs(pageVal.z - this.targetPageWeights.z) +
+      Math.abs(pageVal.w - this.targetPageWeights.w);
+
+    const themeDelta =
+      bgDeepVal.distanceToSquared(this.targetBgDeep) +
+      bgMidVal.distanceToSquared(this.targetBgMid) +
+      accAVal.distanceToSquared(this.targetAccentA) +
+      accBVal.distanceToSquared(this.targetAccentB) +
+      pageDelta +
+      Math.abs(this.targetIsLight - u.uIsLight.value) +
+      Math.abs(this.targetIntensity - u.uIntensity.value) +
+      Math.abs(this.targetAmbientGain - u.uAmbientGain.value) +
+      Math.abs(this.targetAccentWash - u.uAccentWash.value) +
+      Math.abs(this.targetBeamStrength - u.uBeamStrength.value) +
+      Math.abs(this.telemetry.crossfader - u.uCrossfader.value);
+
+    // Zero-GPU idle sleep once transitions settle and audio is quiet
+    if (!this.dirty && !hasAudio && themeDelta < 0.0005) {
+      if (this.idleFrames >= 3) {
+        return false;
+      }
+      this.idleFrames += 1;
+    } else {
+      this.idleFrames = 0;
+    }
+    this.dirty = false;
+
+    if (hasAudio) {
+      this.elapsed += dt * (0.75 + this.telemetry.bass * 0.45);
+    }
+
+    const themeRate = 1 - Math.exp(-dt * 10.0);
+    const audioRate = 1 - Math.exp(-dt * 14.5);
+
+    bgDeepVal.lerp(this.targetBgDeep, themeRate);
+    bgMidVal.lerp(this.targetBgMid, themeRate);
+    accAVal.lerp(this.targetAccentA, themeRate);
+    accBVal.lerp(this.targetAccentB, themeRate);
+    pageVal.lerp(this.targetPageWeights, themeRate);
 
     u.uTime.value = this.elapsed;
     u.uIntensity.value += (this.targetIntensity - u.uIntensity.value) * themeRate;
+    u.uAmbientGain.value += (this.targetAmbientGain - u.uAmbientGain.value) * themeRate;
+    u.uAccentWash.value += (this.targetAccentWash - u.uAccentWash.value) * themeRate;
+    u.uBeamStrength.value += (this.targetBeamStrength - u.uBeamStrength.value) * themeRate;
     u.uIsLight.value += (this.targetIsLight - u.uIsLight.value) * themeRate;
     u.uBass.value += (this.telemetry.bass - u.uBass.value) * audioRate;
     u.uMid.value += (this.telemetry.mid - u.uMid.value) * audioRate;
@@ -349,7 +489,24 @@ export class WebGLStudioStage {
     u.uDeckB.value += (this.telemetry.deckB - u.uDeckB.value) * audioRate;
     u.uCrossfader.value += (this.telemetry.crossfader - u.uCrossfader.value) * audioRate;
 
+    const renderStart = performance.now();
     this.renderer.render(this.scene, this.camera);
+    const frameCostMs = performance.now() - renderStart;
+
+    // Sustained-load thermal guardrail: step down DPR if GPU frame cost stays high
+    if (!this.isSoftwareGl && this.thermalDprCap > 1) {
+      if (frameCostMs > 12 || dt > 0.032) {
+        this.slowFrameStreak += 1;
+        if (this.slowFrameStreak >= 45) {
+          this.thermalDprCap = 1;
+          this.slowFrameStreak = 0;
+          this.resize();
+        }
+      } else if (this.slowFrameStreak > 0) {
+        this.slowFrameStreak -= 1;
+      }
+    }
+    return true;
   }
 
   private scheduleSoftwareCooldown(): void {
@@ -381,21 +538,21 @@ export class WebGLStudioStage {
     }
   }
 
-  public getTheme(): ThemeId {
-    return this.targetTheme;
-  }
-
   public dispose(): void {
     this.disposed = true;
-    if (this.swTimerId) window.clearTimeout(this.swTimerId);
-    if (this.mesh) {
-      this.mesh.geometry.dispose();
+    if (this.swTimerId) {
+      window.clearTimeout(this.swTimerId);
+      this.swTimerId = 0;
     }
-    this.material?.dispose();
+    this.reducedMotionQuery?.removeEventListener?.('change', this.onReducedMotionChange);
     if (this.renderer) {
-      this.renderer.domElement.remove();
-      this.renderer.dispose();
+      this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     }
+    this.mesh?.geometry.dispose();
+    this.material?.dispose();
+    this.renderer?.domElement.remove();
+    this.renderer?.dispose();
     this.renderer = null;
     this.scene = null;
     this.camera = null;

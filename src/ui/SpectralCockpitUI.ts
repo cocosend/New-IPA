@@ -10,7 +10,7 @@ import {
   getKeyboardNotes,
 } from '../audio/polySynthSampler';
 import { GoogleDriveService } from '../services/googleDriveService';
-import { LocalCrateService } from '../services/localCrateService';
+import { CrateLoadToken, LocalCrateService } from '../services/localCrateService';
 import { MIDI_LEARN_TARGETS, MidiService } from '../services/midiService';
 import {
   ActiveFxName,
@@ -39,19 +39,24 @@ import {
 } from '../types';
 
 import {
-  DECK_ARTWORKS,
   HARDWARE_TEXTURES,
+  PAGE_BACKDROPS,
   PAGE_BACKDROP_LIST,
-  PRESET_ARTWORKS,
   PageBackdropId,
   THEMES,
   THEME_LIST,
   ThemeId,
-  getTrackArtworkUrl,
   loadSavedTheme,
   saveTheme,
 } from '../theme/themeRegistry';
 import { WebGLStudioStage } from '../visuals/WebGLStudioStage';
+import {
+  bindCachedPointerDrag,
+  glideSidebarRail,
+  releaseTactilePress,
+  runDirectionalPageTransition,
+  triggerTactilePress,
+} from './motionControllers';
 
 interface NavTabItem {
   id: CockpitView;
@@ -230,6 +235,12 @@ export class SpectralCockpitUI {
   private sideTabsHost!: HTMLDivElement;
   private webglStage: WebGLStudioStage | null = null;
   private activeViewAnim: Animation | null = null;
+  private sidebarRailAnim: Animation | null = null;
+  private lastRailY = 0;
+  private deckCrateLoadToken: Record<DeckId, CrateLoadToken | null> = {
+    A: null,
+    B: null,
+  };
   private tabsMounted = false;
   private masterBpmEl: HTMLSpanElement | null = null;
   private clipBadgeEl: HTMLSpanElement | null = null;
@@ -447,28 +458,64 @@ export class SpectralCockpitUI {
     }
   }
 
+  private getActivePageBackdropId(): PageBackdropId {
+    return this.activeView === 'CONTROL' ||
+      this.activeView === 'BUILDER' ||
+      this.activeView === 'SYNTH' ||
+      this.activeView === 'DRIVE'
+      ? this.activeView
+      : 'CONTROL';
+  }
+
+  private syncBackdropScrim(): void {
+    const pageId = this.getActivePageBackdropId();
+    const profile = PAGE_BACKDROPS[pageId].lighting;
+    const isLight = THEMES[this.activeTheme].isLight;
+    const scrimOpacity = isLight
+      ? profile.scrimOpacityLight
+      : profile.scrimOpacityDark;
+    this.container.style.setProperty('--page-scrim-opacity', scrimOpacity.toFixed(2));
+  }
+
   private mountShell(): void {
     const root = document.getElementById('root') ?? document.body;
     const currentTheme = THEMES[this.activeTheme];
-    const backdropLayers = PAGE_BACKDROP_LIST.map(
-      (p) =>
-        `<div class="sc-bg-layer ${p.id === this.activeView ? 'is-active' : ''}" data-bg-page="${p.id}" style="background-image:url('${p.url}')"></div>`
-    ).join('');
+    const initialPage = this.getActivePageBackdropId();
 
     this.container.dataset.page = this.activeView;
-    this.container.style.setProperty('--hw-titanium-url', `url('${HARDWARE_TEXTURES.brushedTitanium}')`);
-    this.container.style.setProperty('--hw-vinyl-url', `url('${HARDWARE_TEXTURES.vinylGrooves}')`);
-    this.container.style.setProperty('--hw-chrome-url', `url('${HARDWARE_TEXTURES.knurledChrome}')`);
+    this.container.style.setProperty(
+      '--hw-titanium-url',
+      `url("${HARDWARE_TEXTURES.brushedTitanium}")`
+    );
+    this.container.style.setProperty(
+      '--hw-vinyl-url',
+      `url("${HARDWARE_TEXTURES.vinylGrooves}")`
+    );
+    this.container.style.setProperty(
+      '--hw-knurled-url',
+      `url("${HARDWARE_TEXTURES.knurledChrome}")`
+    );
+    this.syncBackdropScrim();
+
+    const backdropLayersHTML = PAGE_BACKDROP_LIST.map(
+      (bg) => `
+        <div
+          class="sc-bg-layer ${bg.id === initialPage ? 'is-active' : ''}"
+          data-bg-page="${bg.id}"
+          style="background-image:url('${bg.url}')"
+        ></div>
+      `
+    ).join('');
 
     this.container.innerHTML = `
       <div class="sc-ambient-backdrop" data-el="webgl-backdrop" aria-hidden="true">
-        ${backdropLayers}
+        ${backdropLayersHTML}
         <div class="sc-bg-scrim"></div>
       </div>
 
       <aside class="sc-sidebar sc-sidebar--podium" aria-label="Studio navigation">
         <div class="sc-side-top">
-          <div class="sc-brand-mark" title="ARTSS DJ CREATOR">
+          <div class="sc-brand-mark" title="ARTSS Studio">
             <span class="sc-brand-bars" aria-hidden="true"><i></i><i></i><i></i></span>
           </div>
         </div>
@@ -498,7 +545,7 @@ export class SpectralCockpitUI {
 
     const backdropHost = this.container.querySelector<HTMLElement>('[data-el="webgl-backdrop"]');
     if (backdropHost) {
-      this.webglStage = new WebGLStudioStage(backdropHost, this.activeTheme);
+      this.webglStage = new WebGLStudioStage(backdropHost, this.activeTheme, initialPage);
       window.addEventListener('resize', () => this.webglStage?.resize());
     }
 
@@ -817,6 +864,21 @@ export class SpectralCockpitUI {
 
     const track = this.sideTabsHost.querySelector<HTMLElement>('.sc-side-tabs-track');
     if (track) track.style.setProperty('--tab-idx', String(activeIdx));
+
+    // WAAPI 135ms GPU translate3d glide for the single active hardware rail indicator
+    const railEl = this.sideTabsHost.querySelector<HTMLElement>('.sc-tab-glide');
+    const isDesktopVertical = window.innerWidth > 720;
+    if (railEl && isDesktopVertical) {
+      const targetY = activeIdx * 62;
+      this.sidebarRailAnim = glideSidebarRail(
+        railEl,
+        this.lastRailY,
+        targetY,
+        this.sidebarRailAnim
+      );
+      this.lastRailY = targetY;
+    }
+
     this.sideTabsHost.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((btn) => {
       const id = btn.dataset.view as CockpitView;
       btn.classList.toggle('is-active', id === this.activeView);
@@ -832,6 +894,7 @@ export class SpectralCockpitUI {
     document.documentElement.dataset.theme = themeId;
     const def = THEMES[themeId];
 
+    this.syncBackdropScrim();
     this.webglStage?.setTheme(themeId);
     if (this.themeDotEl) this.themeDotEl.style.borderColor = def.swatchAccentA;
     if (this.themeNameEl) this.themeNameEl.textContent = def.name;
@@ -898,43 +961,27 @@ export class SpectralCockpitUI {
       this.drawerHost.innerHTML = '';
     }
 
-    // Crossfade per-page minimalist studio backdrop & morph WebGL room lighting
-    const pageId = (
-      view === 'CONTROL' || view === 'BUILDER' || view === 'SYNTH' || view === 'DRIVE'
-        ? view
-        : 'CONTROL'
-    ) as PageBackdropId;
-    this.webglStage?.setPage(pageId);
-    this.container.querySelectorAll<HTMLElement>('.sc-bg-layer[data-bg-page]').forEach((layer) => {
+    // 1. Crossfade per-page architectural backdrop purely via compositor opacity
+    const pageId = this.getActivePageBackdropId();
+    this.container.querySelectorAll<HTMLElement>('[data-bg-page]').forEach((layer) => {
       layer.classList.toggle('is-active', layer.dataset.bgPage === pageId);
     });
+    this.syncBackdropScrim();
 
+    // 2. Smoothly damp WebGL architectural lighting profile to match workspace
+    this.webglStage?.setPage(pageId);
+
+    // 3. Glide Whisper Sidebar hardware rail & mount workspace
     this.renderTabs();
     this.renderActiveView();
 
-    // Instant zero-reflow 120 FPS GPU compositor entrance via Web Animations API
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    // 4. Instant 130ms directional GPU compositor entrance via WAAPI (zero offsetWidth reflow)
     const enteringEl = this.viewHost.firstElementChild as HTMLElement | null;
-    if (enteringEl && !reducedMotion && typeof enteringEl.animate === 'function') {
-      this.activeViewAnim?.cancel();
-      this.activeViewAnim = enteringEl.animate(
-        [
-          {
-            opacity: 0.25,
-            transform: `translate3d(${dir * 16}px, 0, 0) scale(0.992)`,
-          },
-          {
-            opacity: 1,
-            transform: 'translate3d(0, 0, 0) scale(1)',
-          },
-        ],
-        {
-          duration: 135,
-          easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)',
-          fill: 'none',
-        }
-      );
-    }
+    this.activeViewAnim = runDirectionalPageTransition(
+      enteringEl,
+      dir >= 0 ? 1 : -1,
+      this.activeViewAnim
+    );
   }
 
   private renderActiveView(): void {
@@ -1210,7 +1257,7 @@ export class SpectralCockpitUI {
   }
 
   private syncCanvasMetrics(item: CachedCanvas): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(10, Math.floor(item.canvas.clientWidth));
     const h = Math.max(10, Math.floor(item.canvas.clientHeight));
     if (item.w === w && item.h === h && item.dpr === dpr) return;
@@ -1232,7 +1279,7 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // VIEW 1: DECKS — Ultra-Minimal Tactile Dual Console + Bespoke Vinyl Art
+  // VIEW 1: DECKS — Precision Studio Instrument Console (Zero DJ Art / Gimmicks)
   // =========================================================================
   private renderControlView(): void {
     const s = this.engine.state;
@@ -1242,12 +1289,24 @@ export class SpectralCockpitUI {
     const jogRingCirc = (2 * Math.PI * 33).toFixed(1);
 
     const renderDeckCard = (deckId: DeckId, d: DeckRuntimeState) => {
-      const art = DECK_ARTWORKS[deckId];
       const accent = deckId === 'A' ? pal.deckA : pal.deckB;
       const lower = deckId.toLowerCase();
+      const pitchPctStr = `${d.pitchOffsetPercent >= 0 ? '+' : ''}${d.pitchOffsetPercent.toFixed(1)}%`;
+      const pitchRailHTML = `
+        <div class="sc-studio-pitch-col" aria-label="Deck ${deckId} tempo pitch control">
+          <span class="sc-studio-pitch-val" data-el="pitch-val-${deckId}">${pitchPctStr}</span>
+          <div class="sc-studio-pitch-track" data-pitch-deck="${deckId}" title="Drag to adjust tempo · Double-tap to reset 0%">
+            <span class="sc-studio-pitch-detent" aria-hidden="true"></span>
+            <span class="sc-studio-pitch-groove" aria-hidden="true"></span>
+            <span class="sc-studio-pitch-cap" data-el="pitch-thumb-${deckId}"></span>
+          </div>
+          <span class="sc-studio-pitch-lbl">PITCH</span>
+        </div>
+      `;
+
       return `
-        <article class="sc-deck-panel sc-deck-panel--${lower} sc-minimal-deck sc-hw-chassis">
-          <header class="sc-mdeck-head">
+        <article class="sc-deck-panel sc-deck-panel--${lower} sc-minimal-deck sc-studio-deck">
+          <header class="sc-mdeck-head sc-studio-deck-head">
             <div class="sc-mdeck-title-group">
               <span class="sc-deck-dot sc-deck-dot--${lower}">${deckId}</span>
               <button type="button" class="sc-track-btn" data-load-deck="${deckId}" title="Tap to load audio/video file into Deck ${deckId}">
@@ -1255,50 +1314,47 @@ export class SpectralCockpitUI {
               </button>
             </div>
             <div class="sc-mdeck-meta">
-              <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--${lower} ${d.isSync ? 'is-synced' : ''}" data-bpm-sync="${deckId}" data-el="sync-${deckId}" title="Double-tap BPM to Sync Deck ${deckId}">
+              <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--${lower} ${d.isSync ? 'is-synced' : ''}" data-bpm-sync="${deckId}" title="Double-tap BPM to Sync Deck ${deckId}">
                 <span data-el="bpm-${deckId}">${d.bpm.toFixed(1)}</span>
               </button>
               <span class="sc-time" data-el="rem-${deckId}">${formatTime(d.duration - d.currentTime, true)}</span>
             </div>
           </header>
 
-          <div class="sc-mdeck-jog-wrap">
-            <div class="sc-jog sc-jog--${lower} sc-jog--art sc-jog--cdj" data-jog="${deckId}" data-el="jog-wrap-${deckId}" title="Drag to scratch · Tap center to Play · Double-tap for Vinyl Brake">
-              <div class="sc-jog-knurl-bezel" aria-hidden="true"></div>
-              <canvas class="sc-jog-led-canvas" data-canvas="ctrl-jog-ring-${lower}" aria-hidden="true"></canvas>
-              <div class="sc-jog-platter sc-jog-platter--art" data-el="jog-platter-${deckId}">
-                <span class="sc-jog-metal-rim" aria-hidden="true"></span>
-                <span class="sc-jog-vinyl-photo" aria-hidden="true"></span>
-                <img
-                  src="${art.src}"
-                  alt="${art.alt}"
-                  class="sc-jog-art-img"
-                  referrerpolicy="no-referrer"
-                  draggable="false"
-                />
-                <span class="sc-jog-vinyl-grooves" aria-hidden="true"></span>
-                <span class="sc-jog-marker"></span>
-              </div>
-              <span class="sc-jog-specular-glass" aria-hidden="true"></span>
-              <div class="sc-jog-core sc-jog-core--minimal sc-jog-core--sapphire">
-                <svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 76 76" class="sc-jog-oled-svg" aria-hidden="true">
-                  <circle cx="38" cy="38" r="33" fill="none" stroke="rgba(255, 255, 255, 0.14)" stroke-width="2" />
-                  <circle cx="38" cy="38" r="33" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round"
-                    stroke-dasharray="${jogRingCirc}" stroke-dashoffset="${jogRingCirc}"
-                    transform="rotate(-90 38 38)" data-el="jog-arc-${deckId}" />
-                </svg>
-                <span class="sc-jog-oled-bpm" data-el="jog-bpm-${deckId}">${d.bpm.toFixed(1)}</span>
-                <span class="sc-jog-oled-sub" data-el="jog-sub-${deckId}">${d.key}</span>
+          <div class="sc-studio-deck-stage sc-studio-deck-stage--${lower}">
+            ${deckId === 'A' ? pitchRailHTML : ''}
+            <div class="sc-mdeck-jog-wrap">
+              <div class="sc-jog sc-jog--${lower} sc-jog--studio sc-jog--cdj3000" data-jog="${deckId}" data-el="jog-wrap-${deckId}" title="Drag to scratch · Tap center to Play · Double-tap for Brake">
+                <canvas class="sc-jog-led-canvas" data-canvas="ctrl-jog-ring-${lower}" aria-hidden="true"></canvas>
+                <div class="sc-jog-platter sc-jog-platter--studio sc-jog-platter--cdj3000" data-el="jog-platter-${deckId}">
+                  <span class="sc-cdj-knurled-rim" aria-hidden="true"></span>
+                  <span class="sc-studio-disc-rings" aria-hidden="true"></span>
+                  <span class="sc-jog-marker sc-studio-disc-needle"></span>
+                </div>
+                <div class="sc-jog-core sc-jog-core--studio sc-jog-core--cdj3000">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 76 76" class="sc-jog-oled-svg" aria-hidden="true">
+                    <circle cx="38" cy="38" r="33" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="2.2" />
+                    <circle cx="38" cy="38" r="33" fill="none" stroke="${accent}" stroke-width="2.8" stroke-linecap="round"
+                      stroke-dasharray="${jogRingCirc}" stroke-dashoffset="${jogRingCirc}"
+                      transform="rotate(-90 38 38)" data-el="jog-arc-${deckId}" />
+                  </svg>
+                  <span class="sc-jog-oled-bpm" data-el="jog-bpm-${deckId}">${d.bpm.toFixed(1)}</span>
+                  <span class="sc-jog-oled-sub" data-el="jog-sub-${deckId}">${d.key}</span>
+                </div>
               </div>
             </div>
+            ${deckId === 'B' ? pitchRailHTML : ''}
           </div>
 
           <footer class="sc-transport-row sc-transport-row--cdj">
-            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--cue sc-cdj-ring-btn--${lower}" data-action="cue-${deckId}" title="Cue">
+            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--cue" data-tactile-press="1" data-action="cue-${deckId}" title="Cue">
               <span>CUE</span>
             </button>
-            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--play sc-cdj-ring-btn--play-${lower}" data-action="play-${deckId}" data-el="play-${deckId}" data-brake-hold="${deckId}" title="Tap to Play/Pause · Hold for Vinyl Brake">
-              <span>PLAY</span>
+            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--play sc-cdj-ring-btn--${lower} ${d.isPlaying ? 'is-playing' : ''}" data-tactile-press="1" data-action="play-${deckId}" data-el="play-${deckId}" data-brake-hold="${deckId}" title="Tap to Play/Pause · Hold for Tape Brake">
+              ${d.isPlaying ? 'PAUSE' : 'PLAY'}
+            </button>
+            <button type="button" class="sc-hw-keycap sc-hw-keycap--sync sc-cdj-sync-btn ${d.isSync ? 'is-synced' : ''}" data-tactile-press="1" data-action="sync-${deckId}" data-el="sync-${deckId}" title="Sync Deck ${deckId} BPM">
+              <span>SYNC</span>
             </button>
           </footer>
         </article>
@@ -2011,32 +2067,89 @@ export class SpectralCockpitUI {
       `
       : '';
 
+    const buildPianoHTML = (): string => {
+      if (sy.scaleLock === 'CHROMATIC') {
+        const whites: Array<{ midi: number; label: string; hint: string }> = [];
+        const blacks: Array<{ midi: number; label: string; hint: string; seamIndex: number }> = [];
+        keyNotes.forEach((n, idx) => {
+          const hint = qwertyHints[idx] ?? '';
+          if (n.isSharp) {
+            blacks.push({ midi: n.midi, label: n.label, hint, seamIndex: whites.length });
+          } else {
+            whites.push({ midi: n.midi, label: n.label, hint });
+          }
+        });
+        const totalWhites = Math.max(1, whites.length);
+        return `
+          <div class="sc-piano-bed sc-piano-bed--chromatic" data-el="synth-keyboard" role="group" aria-label="Playable synthesizer keyboard">
+            <div class="sc-piano-whites">
+              ${whites
+                .map((w) => {
+                  const isActive = sy.activeNotes.includes(w.midi);
+                  return `
+                    <button type="button"
+                      class="sc-synth-key sc-piano-key sc-piano-key--white ${isActive ? 'is-active' : ''}"
+                      data-synth-note="${w.midi}">
+                      ${w.hint ? `<span class="sc-synth-key-hint">${w.hint}</span>` : ''}
+                      <span class="sc-synth-key-name">${w.label}</span>
+                    </button>`;
+                })
+                .join('')}
+            </div>
+            <div class="sc-piano-blacks" aria-hidden="false">
+              ${blacks
+                .map((bk) => {
+                  const isActive = sy.activeNotes.includes(bk.midi);
+                  const leftPct = ((bk.seamIndex / totalWhites) * 100).toFixed(4);
+                  const widthPct = ((0.64 / totalWhites) * 100).toFixed(4);
+                  return `
+                    <button type="button"
+                      class="sc-synth-key sc-piano-key sc-piano-key--black ${isActive ? 'is-active' : ''}"
+                      data-synth-note="${bk.midi}"
+                      style="left:${leftPct}%;width:${widthPct}%">
+                      ${bk.hint ? `<span class="sc-synth-key-hint">${bk.hint}</span>` : ''}
+                      <span class="sc-synth-key-name">${bk.label.replace(/\d+$/, '')}</span>
+                    </button>`;
+                })
+                .join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="sc-piano-bed sc-piano-bed--scale" data-el="synth-keyboard" role="group" aria-label="Playable scale-locked keyboard">
+          ${keyNotes
+            .map((n, idx) => {
+              const isActive = sy.activeNotes.includes(n.midi);
+              const hint = qwertyHints[idx] ?? '';
+              return `
+                <button type="button"
+                  class="sc-synth-key sc-piano-key sc-piano-key--scale ${isActive ? 'is-active' : ''}"
+                  data-synth-note="${n.midi}">
+                  ${hint ? `<span class="sc-synth-key-hint">${hint}</span>` : ''}
+                  <span class="sc-synth-key-name">${n.label}</span>
+                </button>`;
+            })
+            .join('')}
+        </div>
+      `;
+    };
+
     const polySynthHTML = `
-      <section class="sc-art-preset-strip" aria-label="Synthesizer sound presets">
-        ${SYNTH_PRESETS.map((p, i) => {
-          const presetArts = Object.values(PRESET_ARTWORKS);
-          const art = presetArts[i % presetArts.length] ?? { src: DECK_ARTWORKS.A.src, alt: p.name };
-          return `
-            <button type="button" class="sc-art-card ${sy.presetIndex === i ? 'is-active' : ''}" data-synth-preset="${i}">
-              <img
-                src="${art.src}"
-                alt="${escapeHtml(p.name)}"
-                class="sc-art-card-img"
-                style="object-position:${art.pos ?? '50% 50%'}"
-                referrerpolicy="no-referrer"
-                draggable="false"
-              />
-              <span class="sc-art-card-scrim" aria-hidden="true"></span>
-              <span class="sc-art-card-name">${escapeHtml(p.name)}</span>
-            </button>
-          `;
-        }).join('')}
+      <section class="sc-studio-preset-strip" aria-label="Synthesizer sound presets">
+        ${SYNTH_PRESETS.map((p, i) => `
+          <button type="button" class="sc-studio-preset-key ${sy.presetIndex === i ? 'is-active' : ''}" data-synth-preset="${i}">
+            <span class="sc-studio-preset-num">0${i + 1}</span>
+            <span class="sc-studio-preset-name">${escapeHtml(p.name)}</span>
+          </button>
+        `).join('')}
       </section>
 
       ${synthTuneHTML}
 
-      <section class="sc-synth-core-bar sc-synth-core-bar--edjing">
-        <div class="sc-synth-scope-box">
+      <section class="sc-synth-core-bar sc-synth-core-bar--studio">
+        <div class="sc-synth-scope-box sc-recess-well">
           <canvas class="sc-synth-scope" data-canvas="synth-scope"></canvas>
         </div>
         <div class="sc-synth-macro-knobs">
@@ -2047,22 +2160,8 @@ export class SpectralCockpitUI {
         </div>
       </section>
 
-      <section class="sc-synth-keys-section sc-synth-keys-section--minimal sc-synth-keys-section--edjing">
-        <div class="sc-synth-keyboard" data-el="synth-keyboard" role="group" aria-label="Playable synthesizer keyboard">
-          ${keyNotes
-            .map((n, idx) => {
-              const isActive = sy.activeNotes.includes(n.midi);
-              const hint = qwertyHints[idx] ?? '';
-              return `
-                <button type="button"
-                  class="sc-synth-key ${n.isSharp ? 'is-sharp' : 'is-natural'} ${isActive ? 'is-active' : ''}"
-                  data-synth-note="${n.midi}">
-                  ${hint ? `<span class="sc-synth-key-hint">${hint}</span>` : ''}
-                  <span class="sc-synth-key-name">${n.label}</span>
-                </button>`;
-            })
-            .join('')}
-        </div>
+      <section class="sc-synth-keys-section sc-synth-keys-section--studio">
+        ${buildPianoHTML()}
       </section>
     `;
 
@@ -2107,7 +2206,7 @@ export class SpectralCockpitUI {
         <div class="sc-sampler-source-group">
           <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-sampler-grab="A">Deck A</button>
           <button type="button" class="sc-mono-btn sc-mono-btn--b sc-touch-btn" data-sampler-grab="B">Deck B</button>
-          <button type="button" class="sc-mono-btn sc-touch-btn" data-sampler-load="1">+ Audio</button>
+          <button type="button" class="sc-mono-btn sc-touch-btn" data-sampler-load="1">+ File</button>
         </div>
         <span class="sc-sampler-src-label" data-el="sampler-src-label">${escapeHtml(sm.sourceName)}</span>
       </section>
@@ -2131,12 +2230,23 @@ export class SpectralCockpitUI {
     `;
 
     this.viewHost.innerHTML = `
-      <div class="sc-synth-layout sc-minimal-workspace sc-edjing-workspace">
+      <div class="sc-synth-layout sc-minimal-workspace sc-edjing-workspace sc-studio-workspace">
         <header class="sc-minimal-topbar sc-minimal-topbar--edjing">
           <div class="sc-seg-group sc-seg-group--touch" aria-label="Instrument engine selector">
             <button type="button" class="sc-seg-btn ${!isSampler ? 'is-active' : ''}" data-synth-mode="SYNTH">Synth</button>
             <button type="button" class="sc-seg-btn ${isSampler ? 'is-active' : ''}" data-synth-mode="SAMPLER">Sampler</button>
           </div>
+          ${
+            !isSampler
+              ? `
+            <div class="sc-synth-oct-bar" role="group" aria-label="Keyboard octave">
+              <button type="button" class="sc-oct-key" data-synth-oct="-1" aria-label="Octave down">OCT −</button>
+              <span class="sc-oct-readout" data-el="synth-oct-val">C${sy.octave}</span>
+              <button type="button" class="sc-oct-key" data-synth-oct="1" aria-label="Octave up">OCT +</button>
+            </div>
+          `
+              : ''
+          }
           <div class="sc-minimal-topbar-right">
             <button type="button" class="sc-tune-toggle-btn sc-touch-btn ${this.synthTuneOpen ? 'is-active' : ''}" data-toggle-synth-tune="1">
               Tune
@@ -2369,19 +2479,16 @@ export class SpectralCockpitUI {
     `;
   }
 
-  private renderLocalCrateRowHTML(item: LocalCrateItemMeta, idx = 0): string {
+  private renderLocalCrateRowHTML(item: LocalCrateItemMeta, _idx = 0): string {
     const kindLabel = this.localCrate.getItemKindLabel(item.kind, item);
     const metaParts: string[] = [kindLabel];
     if (item.bpm) metaParts.push(`${item.bpm.toFixed(0)} BPM`);
     if (item.key) metaParts.push(item.key);
     if (item.duration && item.duration > 0) metaParts.push(formatTime(item.duration));
-    const thumb = getTrackArtworkUrl(item.id || item.name, idx);
 
     return `
-      <div class="sc-drive-file-row">
-        <div class="sc-crate-thumb-wrap">
-          <img src="${thumb}" alt="" class="sc-crate-thumb" referrerpolicy="no-referrer" draggable="false" />
-        </div>
+      <div class="sc-drive-file-row sc-studio-crate-row">
+        <span class="sc-crate-kind-bar sc-crate-kind-bar--${item.kind}" aria-hidden="true"></span>
         <div class="sc-drive-file-info">
           <strong class="sc-drive-file-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
           <span class="sc-drive-file-sub">${escapeHtml(metaParts.join(' · '))}</span>
@@ -2409,7 +2516,7 @@ export class SpectralCockpitUI {
     `;
   }
 
-  private renderDriveFileRowHTML(item: DriveFileItem, idx = 0): string {
+  private renderDriveFileRowHTML(item: DriveFileItem, _idx = 0): string {
     const cType = item.appProperties?.cockpitType;
     const isPreset =
       cType === 'builder_preset' || item.name.endsWith('.pattern.json');
@@ -2420,13 +2527,11 @@ export class SpectralCockpitUI {
 
     const sizeStr = formatBytes(item.size);
     const kindStr = isPreset ? 'Pattern' : isSession ? 'Session' : isRecording ? 'Mix WAV' : 'Audio';
-    const thumb = getTrackArtworkUrl(item.id || item.name, idx + 2);
+    const kindKey = isPreset ? 'pattern' : isSession ? 'session' : isRecording ? 'mix' : 'track';
 
     return `
-      <div class="sc-drive-file-row">
-        <div class="sc-crate-thumb-wrap">
-          <img src="${thumb}" alt="" class="sc-crate-thumb" referrerpolicy="no-referrer" draggable="false" />
-        </div>
+      <div class="sc-drive-file-row sc-studio-crate-row">
+        <span class="sc-crate-kind-bar sc-crate-kind-bar--${kindKey}" aria-hidden="true"></span>
         <div class="sc-drive-file-info">
           <strong class="sc-drive-file-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
           <span class="sc-drive-file-sub">${escapeHtml([kindStr, sizeStr].filter(Boolean).join(' · '))}</span>
@@ -2806,12 +2911,22 @@ export class SpectralCockpitUI {
   ): Promise<void> {
     const item = this.drive.state.files.find((f) => f.id === fileId);
     if (!item) return;
+
+    // Cancel any in-flight track load for this deck to prevent race overwrites
+    const prevToken = this.deckCrateLoadToken[deckId];
+    if (prevToken) prevToken.cancelled = true;
+    const token: CrateLoadToken = { cancelled: false };
+    this.deckCrateLoadToken[deckId] = token;
+
     try {
       const file = await this.drive.downloadFileAsFileObject(item);
-      await this.engine.loadCustomTrack(deckId, file, item.id);
+      if (token.cancelled) return;
+      const committed = await this.engine.loadCustomTrack(deckId, file, item.id);
+      if (token.cancelled || !committed) return;
       this.drive.state.errorMessage = null;
       this.drive.state.statusMessage = `Loaded "${item.name}" into Deck ${deckId} (${this.engine.state.decks[deckId].bpm.toFixed(1)} BPM).`;
     } catch (err) {
+      if (token.cancelled) return;
       this.drive.state.errorMessage =
         err instanceof Error
           ? err.message
@@ -3158,7 +3273,24 @@ export class SpectralCockpitUI {
       });
     });
 
-    // Jog Wheels (angular atan2 vinyl scratch + tap play/pause + double-tap vinyl brake)
+    // Tactile Press Physics (60ms compress / 115ms release strictly via GPU transform)
+    root.querySelectorAll<HTMLElement>('[data-tactile-press]').forEach((btn) => {
+      let pressed = false;
+      btn.addEventListener('pointerdown', () => {
+        pressed = true;
+        triggerTactilePress(btn, 0.95);
+      });
+      const up = () => {
+        if (!pressed) return;
+        pressed = false;
+        releaseTactilePress(btn, 0.95);
+      };
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('pointerleave', up);
+    });
+
+    // Jog Wheels — Zero-Reflow Cached DOMRect angular vinyl scratch + tap play/pause + double-tap brake
     root.querySelectorAll<HTMLElement>('[data-jog]').forEach((el) => {
       const deckId = el.dataset.jog as DeckId;
       let lastAngle = 0;
@@ -3168,152 +3300,89 @@ export class SpectralCockpitUI {
       let lastTapMs = 0;
       let singleTapTimer = 0;
 
-      const calcAngle = (e: PointerEvent) =>
-        Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+      const calcAngle = (clientX: number, clientY: number) =>
+        Math.atan2(clientY - cy, clientX - cx) * (180 / Math.PI);
 
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        el.setPointerCapture(e.pointerId);
-        el.classList.add('is-touching');
-        const rect = el.getBoundingClientRect();
-        cx = rect.left + rect.width / 2;
-        cy = rect.top + rect.height / 2;
-        lastAngle = calcAngle(e);
-        totalMove = 0;
-      });
-
-      el.addEventListener('pointermove', (e) => {
-        if (!el.hasPointerCapture(e.pointerId)) return;
-        const nextAngle = calcAngle(e);
-        let diff = nextAngle - lastAngle;
-        if (diff > 180) diff -= 360;
-        if (diff < -180) diff += 360;
-        lastAngle = nextAngle;
-        totalMove += Math.abs(diff);
-        if (Math.abs(diff) > 0.15) {
-          this.engine.rotateJog(deckId, diff);
-        }
-      });
-
-      const finishJogTouch = (e: PointerEvent) => {
-        el.classList.remove('is-touching');
-        if (el.hasPointerCapture(e.pointerId)) {
-          el.releasePointerCapture(e.pointerId);
-        }
-        this.engine.releaseJog(deckId);
-        if (totalMove < 4) {
-          const now = performance.now();
-          if (now - lastTapMs < 300) {
-            lastTapMs = 0;
-            if (singleTapTimer) {
-              window.clearTimeout(singleTapTimer);
-              singleTapTimer = 0;
-            }
-            this.engine.triggerVinylBrake(deckId);
-          } else {
-            lastTapMs = now;
-            if (this.engine.state.decks[deckId].isPlaying) {
-              singleTapTimer = window.setTimeout(() => {
+      bindCachedPointerDrag(el, {
+        onStart: (s) => {
+          el.classList.add('is-touching');
+          cx = s.rect.left + s.rect.width / 2;
+          cy = s.rect.top + s.rect.height / 2;
+          lastAngle = calcAngle(s.clientX, s.clientY);
+          totalMove = 0;
+        },
+        onMove: (s) => {
+          const nextAngle = calcAngle(s.clientX, s.clientY);
+          let diff = nextAngle - lastAngle;
+          if (diff > 180) diff -= 360;
+          if (diff < -180) diff += 360;
+          lastAngle = nextAngle;
+          totalMove += Math.abs(diff);
+          if (Math.abs(diff) > 0.15) {
+            this.engine.rotateJog(deckId, diff);
+          }
+        },
+        onEnd: () => {
+          el.classList.remove('is-touching');
+          this.engine.releaseJog(deckId);
+          if (totalMove < 4) {
+            const now = performance.now();
+            if (now - lastTapMs < 300) {
+              lastTapMs = 0;
+              if (singleTapTimer) {
+                window.clearTimeout(singleTapTimer);
                 singleTapTimer = 0;
-                this.engine.togglePlay(deckId);
-              }, 220);
+              }
+              this.engine.triggerVinylBrake(deckId);
             } else {
-              void this.engine.playDeck(deckId);
+              lastTapMs = now;
+              if (this.engine.state.decks[deckId].isPlaying) {
+                singleTapTimer = window.setTimeout(() => {
+                  singleTapTimer = 0;
+                  this.engine.togglePlay(deckId);
+                }, 220);
+              } else {
+                void this.engine.playDeck(deckId);
+              }
             }
           }
-        }
-      };
-
-      el.addEventListener('pointerup', finishJogTouch);
-      el.addEventListener('pointercancel', finishJogTouch);
+        },
+      });
     });
 
-    // Crossfader horizontal drag (cache rect on pointerdown to avoid layout reflows on move)
+    // Crossfader — Zero-Reflow Cached DOMRect horizontal drag
     root.querySelectorAll<HTMLElement>('[data-crossfader]').forEach((track) => {
-      let trackLeft = 0;
-      let trackWidth = 1;
-      const applyXf = (clientX: number) => {
-        const norm = (clientX - trackLeft) / trackWidth;
-        this.engine.setCrossfader(norm, true);
-      };
-      track.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        track.setPointerCapture(e.pointerId);
-        const rect = track.getBoundingClientRect();
-        trackLeft = rect.left;
-        trackWidth = Math.max(1, rect.width);
-        applyXf(e.clientX);
-      });
-      track.addEventListener('pointermove', (e) => {
-        if (track.hasPointerCapture(e.pointerId)) applyXf(e.clientX);
+      bindCachedPointerDrag(track, {
+        onStart: (s) => this.engine.setCrossfader(s.nx, true),
+        onMove: (s) => this.engine.setCrossfader(s.nx, true),
       });
     });
 
-    // Vertical Tempo pitch faders
+    // Vertical Tempo Pitch Faders — Zero-Reflow Cached DOMRect
     root.querySelectorAll<HTMLElement>('[data-pitch-deck]').forEach((track) => {
       const deckId = track.dataset.pitchDeck as DeckId;
-      let trackTop = 0;
-      let trackHeight = 1;
-      const applyPitch = (clientY: number) => {
-        const norm = Math.max(0, Math.min(1, (clientY - trackTop) / trackHeight));
-        const pct = (norm - 0.5) * 24;
-        this.engine.setPitch(deckId, pct);
-      };
-      track.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        track.setPointerCapture(e.pointerId);
-        const rect = track.getBoundingClientRect();
-        trackTop = rect.top;
-        trackHeight = Math.max(1, rect.height);
-        applyPitch(e.clientY);
-      });
-      track.addEventListener('pointermove', (e) => {
-        if (track.hasPointerCapture(e.pointerId)) applyPitch(e.clientY);
+      bindCachedPointerDrag(track, {
+        onStart: (s) => this.engine.setPitch(deckId, (s.ny - 0.5) * 24),
+        onMove: (s) => this.engine.setPitch(deckId, (s.ny - 0.5) * 24),
       });
       track.addEventListener('dblclick', () => this.engine.setPitch(deckId, 0));
     });
 
-    // Vertical Channel Volume faders
+    // Vertical Channel Volume Faders — Zero-Reflow Cached DOMRect
     root.querySelectorAll<HTMLElement>('[data-vol-deck]').forEach((lane) => {
       const deckId = lane.dataset.volDeck as DeckId;
-      let laneTop = 0;
-      let laneHeight = 1;
-      const applyVol = (clientY: number) => {
-        const norm = 1 - Math.max(0, Math.min(1, (clientY - laneTop) / laneHeight));
-        this.engine.setDeckVolume(deckId, norm * 1.15);
-      };
-      lane.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        lane.setPointerCapture(e.pointerId);
-        const rect = lane.getBoundingClientRect();
-        laneTop = rect.top;
-        laneHeight = Math.max(1, rect.height);
-        applyVol(e.clientY);
-      });
-      lane.addEventListener('pointermove', (e) => {
-        if (lane.hasPointerCapture(e.pointerId)) applyVol(e.clientY);
+      bindCachedPointerDrag(lane, {
+        onStart: (s) => this.engine.setDeckVolume(deckId, s.nyInv * 1.15),
+        onMove: (s) => this.engine.setDeckVolume(deckId, s.nyInv * 1.15),
       });
     });
 
-    // Horizontal Waveform Needle-Drop Scrubbing
+    // Horizontal Waveform Needle-Drop Scrubbing — Zero-Reflow Cached DOMRect
     root.querySelectorAll<HTMLElement>('[data-scrub-deck]').forEach((strip) => {
       const deckId = strip.dataset.scrubDeck as DeckId;
-      let stripLeft = 0;
-      let stripWidth = 1;
-      const scrub = (clientX: number) => {
-        const norm = (clientX - stripLeft) / stripWidth;
-        this.engine.needleDrop(deckId, norm);
-      };
-      strip.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        strip.setPointerCapture(e.pointerId);
-        const rect = strip.getBoundingClientRect();
-        stripLeft = rect.left;
-        stripWidth = Math.max(1, rect.width);
-        scrub(e.clientX);
-      });
-      strip.addEventListener('pointermove', (e) => {
-        if (strip.hasPointerCapture(e.pointerId)) scrub(e.clientX);
+      bindCachedPointerDrag(strip, {
+        onStart: (s) => this.engine.needleDrop(deckId, s.nx),
+        onMove: (s) => this.engine.needleDrop(deckId, s.nx),
       });
     });
 
@@ -3322,27 +3391,20 @@ export class SpectralCockpitUI {
     if (vscrub) {
       let activeDeck: DeckId = 'A';
       let lastY = 0;
-      vscrub.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        vscrub.setPointerCapture(e.pointerId);
-        const rect = vscrub.getBoundingClientRect();
-        activeDeck = e.clientX - rect.left < rect.width / 2 ? 'A' : 'B';
-        lastY = e.clientY;
+      bindCachedPointerDrag(vscrub, {
+        onStart: (s) => {
+          activeDeck = s.nx < 0.5 ? 'A' : 'B';
+          lastY = s.clientY;
+        },
+        onMove: (s) => {
+          const dy = s.clientY - lastY;
+          lastY = s.clientY;
+          this.engine.rotateJog(activeDeck, dy * 1.8);
+        },
+        onEnd: () => {
+          this.engine.releaseJog(activeDeck);
+        },
       });
-      vscrub.addEventListener('pointermove', (e) => {
-        if (!vscrub.hasPointerCapture(e.pointerId)) return;
-        const dy = e.clientY - lastY;
-        lastY = e.clientY;
-        this.engine.rotateJog(activeDeck, dy * 1.8);
-      });
-      const endVScrub = (e: PointerEvent) => {
-        if (vscrub.hasPointerCapture(e.pointerId)) {
-          vscrub.releasePointerCapture(e.pointerId);
-        }
-        this.engine.releaseJog(activeDeck);
-      };
-      vscrub.addEventListener('pointerup', endVScrub);
-      vscrub.addEventListener('pointercancel', endVScrub);
     }
 
     // FX Controls
@@ -3365,36 +3427,13 @@ export class SpectralCockpitUI {
     }
     const xyPad = root.querySelector<HTMLElement>('[data-xy-pad]');
     if (xyPad) {
-      let padLeft = 0;
-      let padTop = 0;
-      let padWidth = 1;
-      let padHeight = 1;
-      const updateXY = (clientX: number, clientY: number, active: boolean) => {
-        const x = (clientX - padLeft) / padWidth;
-        const y = 1 - (clientY - padTop) / padHeight;
-        this.engine.setXYPad(x, y, active);
-      };
-      xyPad.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        xyPad.setPointerCapture(e.pointerId);
-        const rect = xyPad.getBoundingClientRect();
-        padLeft = rect.left;
-        padTop = rect.top;
-        padWidth = Math.max(1, rect.width);
-        padHeight = Math.max(1, rect.height);
-        updateXY(e.clientX, e.clientY, true);
-      });
-      xyPad.addEventListener('pointermove', (e) => {
-        if (xyPad.hasPointerCapture(e.pointerId)) {
-          updateXY(e.clientX, e.clientY, true);
-        }
-      });
-      xyPad.addEventListener('pointerup', (e) => {
-        if (xyPad.hasPointerCapture(e.pointerId)) {
-          xyPad.releasePointerCapture(e.pointerId);
-        }
-        const cur = this.engine.state.xyPad;
-        this.engine.setXYPad(cur.x, cur.y, false);
+      bindCachedPointerDrag(xyPad, {
+        onStart: (s) => this.engine.setXYPad(s.nx, s.nyInv, true),
+        onMove: (s) => this.engine.setXYPad(s.nx, s.nyInv, true),
+        onEnd: () => {
+          const cur = this.engine.state.xyPad;
+          this.engine.setXYPad(cur.x, cur.y, false);
+        },
       });
     }
 
@@ -3539,6 +3578,55 @@ export class SpectralCockpitUI {
         this.engine.setBuilderPage(Number(btn.dataset.builderPage));
       });
     });
+    // Groove Step Sequencer with smooth Swipe-to-Paint + Double-tap Accent
+    const seqGrid = root.querySelector<HTMLElement>('.sc-seq-grid');
+    if (seqGrid) {
+      let paintPointerId: number | null = null;
+      let paintTargetOn = true;
+
+      const syncCell = (cell: HTMLElement, lane: number, step: number) => {
+        const vel = this.engine.state.builder.pattern[lane]?.[step] ?? 0;
+        cell.classList.toggle('is-on', vel > 0);
+        cell.classList.toggle('is-accent', vel >= 0.98);
+      };
+
+      seqGrid.addEventListener('pointerdown', (e) => {
+        if (e.button === 2) return;
+        const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-lane][data-step]');
+        if (!cell) return;
+        e.preventDefault();
+        const lane = Number(cell.dataset.lane);
+        const step = Number(cell.dataset.step);
+        const curVel = this.engine.state.builder.pattern[lane]?.[step] ?? 0;
+        paintTargetOn = !(curVel > 0);
+        paintPointerId = e.pointerId;
+        seqGrid.setPointerCapture(e.pointerId);
+        this.engine.setBuilderStep(lane, step, paintTargetOn, true);
+        syncCell(cell, lane, step);
+      });
+
+      seqGrid.addEventListener('pointermove', (e) => {
+        if (paintPointerId !== e.pointerId) return;
+        const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-lane][data-step]');
+        if (!hit) return;
+        const lane = Number(hit.dataset.lane);
+        const step = Number(hit.dataset.step);
+        if (this.engine.setBuilderStep(lane, step, paintTargetOn, false)) {
+          syncCell(hit, lane, step);
+        }
+      });
+
+      const endPaint = (e: PointerEvent) => {
+        if (paintPointerId !== e.pointerId) return;
+        if (seqGrid.hasPointerCapture(e.pointerId)) {
+          seqGrid.releasePointerCapture(e.pointerId);
+        }
+        paintPointerId = null;
+      };
+      seqGrid.addEventListener('pointerup', endPaint);
+      seqGrid.addEventListener('pointercancel', endPaint);
+    }
+
     root.querySelectorAll<HTMLElement>('[data-lane][data-step]').forEach((cell) => {
       const lane = Number(cell.dataset.lane);
       const step = Number(cell.dataset.step);
@@ -3547,12 +3635,6 @@ export class SpectralCockpitUI {
         cell.classList.toggle('is-on', vel > 0);
         cell.classList.toggle('is-accent', vel >= 0.98);
       };
-      cell.addEventListener('pointerdown', (e) => {
-        if (e.button === 2) return;
-        e.preventDefault();
-        this.engine.toggleBuilderStep(lane, step);
-        syncCellVisual();
-      });
       cell.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         this.engine.setBuilderStepAccent(lane, step);
@@ -3726,33 +3808,26 @@ export class SpectralCockpitUI {
     });
     root.querySelectorAll<HTMLElement>('[data-drum-pad]').forEach((padEl) => {
       const idx = Number(padEl.dataset.drumPad);
-      const calcVelocity = (e: PointerEvent): number => {
-        const rect = padEl.getBoundingClientRect();
-        const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-        const posVel = 0.25 + (1 - relY) * 0.75; // Top = 1.0 hard, bottom = 0.25 ghost
-        if (e.pressure > 0 && e.pressure !== 0.5) {
-          return Math.max(0.25, Math.min(1.0, e.pressure * 0.65 + posVel * 0.35));
+      const velocityFromSample = (nyInv: number, pressure: number): number => {
+        const posVel = 0.25 + nyInv * 0.75; // Top = 1.0 hard, bottom = 0.25 ghost
+        if (pressure > 0 && pressure !== 0.5) {
+          return Math.max(0.25, Math.min(1.0, pressure * 0.65 + posVel * 0.35));
         }
         return posVel;
       };
-      padEl.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        padEl.setPointerCapture(e.pointerId);
-        this.engine.startPadHold(idx, calcVelocity(e));
+      bindCachedPointerDrag(padEl, {
+        onStart: (s) => {
+          triggerTactilePress(padEl, 0.95);
+          this.engine.startPadHold(idx, velocityFromSample(s.nyInv, s.event.pressure));
+        },
+        onMove: (s) => {
+          this.engine.updatePadHoldVelocity(idx, velocityFromSample(s.nyInv, s.event.pressure));
+        },
+        onEnd: () => {
+          releaseTactilePress(padEl, 0.95);
+          this.engine.endPadHold(idx);
+        },
       });
-      padEl.addEventListener('pointermove', (e) => {
-        if (padEl.hasPointerCapture(e.pointerId)) {
-          this.engine.updatePadHoldVelocity(idx, calcVelocity(e));
-        }
-      });
-      const finishPad = (e: PointerEvent) => {
-        if (padEl.hasPointerCapture(e.pointerId)) {
-          padEl.releasePointerCapture(e.pointerId);
-        }
-        this.engine.endPadHold(idx);
-      };
-      padEl.addEventListener('pointerup', finishPad);
-      padEl.addEventListener('pointercancel', finishPad);
     });
 
     // Offline IndexedDB Crate Controls
@@ -3927,28 +4002,113 @@ export class SpectralCockpitUI {
       });
     });
 
-    // Multi-touch Playable Keyboard Keys (vertical Y position maps to velocity)
-    root.querySelectorAll<HTMLElement>('[data-synth-note]').forEach((keyEl) => {
-      const midi = Number(keyEl.dataset.synthNote);
-      const releaseKey = (e: PointerEvent) => {
-        if (keyEl.hasPointerCapture(e.pointerId)) {
-          keyEl.releasePointerCapture(e.pointerId);
-        }
-        keyEl.classList.remove('is-active');
-        this.engine.synthNoteOff(midi);
+    // Polyphonic Multi-Touch Piano Keyboard with Strictly Zero-Reflow Glissando
+    const keyboardEl = root.querySelector<HTMLElement>('[data-el="synth-keyboard"]');
+    if (keyboardEl) {
+      interface CachedPianoKey {
+        midi: number;
+        el: HTMLElement;
+        isBlack: boolean;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        height: number;
+      }
+
+      const activePointers = new Map<number, { midi: number; el: HTMLElement }>();
+      let cachedKeys: CachedPianoKey[] = [];
+
+      const refreshKeyCache = (): void => {
+        const blacks: CachedPianoKey[] = [];
+        const whites: CachedPianoKey[] = [];
+        keyboardEl.querySelectorAll<HTMLElement>('[data-synth-note]').forEach((el) => {
+          const r = el.getBoundingClientRect();
+          const entry: CachedPianoKey = {
+            midi: Number(el.dataset.synthNote),
+            el,
+            isBlack: el.classList.contains('sc-piano-key--black'),
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+            height: Math.max(1, r.height),
+          };
+          if (entry.isBlack) blacks.push(entry);
+          else whites.push(entry);
+        });
+        // Check raised black keys first so overlapping seams hit accurately
+        cachedKeys = [...blacks, ...whites];
       };
-      keyEl.addEventListener('pointerdown', (e) => {
+
+      const findKeyAtPoint = (x: number, y: number): CachedPianoKey | null => {
+        for (let i = 0; i < cachedKeys.length; i++) {
+          const k = cachedKeys[i];
+          if (x >= k.left && x <= k.right && y >= k.top && y <= k.bottom) {
+            return k;
+          }
+        }
+        return null;
+      };
+
+      const isMidiHeldByOther = (midi: number, ignorePointerId: number): boolean => {
+        for (const [pid, entry] of activePointers.entries()) {
+          if (pid !== ignorePointerId && entry.midi === midi) return true;
+        }
+        return false;
+      };
+
+      const computeVelocityFromCached = (key: CachedPianoKey, clientY: number): number => {
+        const relY = Math.max(0.2, Math.min(1, (clientY - key.top) / key.height));
+        return 0.45 + relY * 0.55;
+      };
+
+      keyboardEl.addEventListener('pointerdown', (e) => {
+        if (activePointers.size === 0) {
+          refreshKeyCache();
+        }
+        const hit = findKeyAtPoint(e.clientX, e.clientY);
+        if (!hit) return;
         e.preventDefault();
-        keyEl.setPointerCapture(e.pointerId);
-        const rect = keyEl.getBoundingClientRect();
-        const relY = Math.max(0.2, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-        const vel = 0.45 + relY * 0.55;
-        keyEl.classList.add('is-active');
-        void this.engine.synthNoteOn(midi, vel);
+        keyboardEl.setPointerCapture(e.pointerId);
+        activePointers.set(e.pointerId, { midi: hit.midi, el: hit.el });
+        hit.el.classList.add('is-active');
+        void this.engine.synthNoteOn(hit.midi, computeVelocityFromCached(hit, e.clientY));
       });
-      keyEl.addEventListener('pointerup', releaseKey);
-      keyEl.addEventListener('pointercancel', releaseKey);
-    });
+
+      keyboardEl.addEventListener('pointermove', (e) => {
+        const prev = activePointers.get(e.pointerId);
+        if (!prev) return;
+        const hit = findKeyAtPoint(e.clientX, e.clientY);
+        if (!hit || hit.el === prev.el) return;
+        if (!isMidiHeldByOther(prev.midi, e.pointerId)) {
+          prev.el.classList.remove('is-active');
+          this.engine.synthNoteOff(prev.midi);
+        }
+        activePointers.set(e.pointerId, { midi: hit.midi, el: hit.el });
+        hit.el.classList.add('is-active');
+        void this.engine.synthNoteOn(hit.midi, computeVelocityFromCached(hit, e.clientY));
+      });
+
+      const releasePointer = (e: PointerEvent) => {
+        const entry = activePointers.get(e.pointerId);
+        if (!entry) return;
+        activePointers.delete(e.pointerId);
+        if (keyboardEl.hasPointerCapture(e.pointerId)) {
+          keyboardEl.releasePointerCapture(e.pointerId);
+        }
+        if (!isMidiHeldByOther(entry.midi, e.pointerId)) {
+          entry.el.classList.remove('is-active');
+          this.engine.synthNoteOff(entry.midi);
+        }
+        if (activePointers.size === 0) {
+          cachedKeys = [];
+        }
+      };
+
+      keyboardEl.addEventListener('pointerup', releasePointer);
+      keyboardEl.addEventListener('pointercancel', releasePointer);
+    }
 
     // 8-Slice Sampler Controls & Tactile Pads
     root.querySelectorAll<HTMLElement>('[data-sampler-grab]').forEach((btn) => {
@@ -3987,35 +4147,39 @@ export class SpectralCockpitUI {
     });
     root.querySelectorAll<HTMLElement>('[data-sampler-slice]').forEach((padEl) => {
       const sliceIdx = Number(padEl.dataset.samplerSlice);
-      const releasePad = (e: PointerEvent) => {
-        if (padEl.hasPointerCapture(e.pointerId)) {
-          padEl.releasePointerCapture(e.pointerId);
-        }
-        padEl.classList.remove('is-active');
-        this.engine.releaseSamplerSlice(sliceIdx);
-      };
-      padEl.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        padEl.setPointerCapture(e.pointerId);
-        const rect = padEl.getBoundingClientRect();
-        const relY = Math.max(0.25, Math.min(1, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
-        padEl.classList.add('is-active');
-        void this.engine.triggerSamplerSlice(sliceIdx, 0.4 + relY * 0.6);
+      bindCachedPointerDrag(padEl, {
+        onStart: (s) => {
+          const relY = Math.max(0.25, Math.min(1, s.nyInv));
+          padEl.classList.add('is-active');
+          triggerTactilePress(padEl, 0.95);
+          void this.engine.triggerSamplerSlice(sliceIdx, 0.4 + relY * 0.6);
+        },
+        onEnd: () => {
+          padEl.classList.remove('is-active');
+          releaseTactilePress(padEl, 0.95);
+          this.engine.releaseSamplerSlice(sliceIdx);
+        },
       });
-      padEl.addEventListener('pointerup', releasePad);
-      padEl.addEventListener('pointercancel', releasePad);
     });
   }
 
   private async handleLoadLocalCrateItem(id: string, deckId: DeckId): Promise<void> {
-    const res = await this.localCrate.getItemWithBlob(id);
+    // Race-safe cancellation token so rapid track taps never overwrite newer deck loads
+    const prevToken = this.deckCrateLoadToken[deckId];
+    if (prevToken) prevToken.cancelled = true;
+    const token: CrateLoadToken = { cancelled: false };
+    this.deckCrateLoadToken[deckId] = token;
+
+    const res = await this.localCrate.getItemWithBlob(id, token);
+    if (token.cancelled) return;
     if (!res) {
       this.showToast('Could not read offline audio blob from IndexedDB', 'red');
       return;
     }
     const file = new File([res.blob], res.meta.name, { type: res.meta.mimeType });
     this.showToast(`Loading offline track into Deck ${deckId}…`, deckId === 'A' ? 'cyan' : 'orange');
-    await this.engine.loadCustomTrack(deckId, file);
+    const committed = await this.engine.loadCustomTrack(deckId, file);
+    if (token.cancelled || !committed) return;
     const d = this.engine.state.decks[deckId];
     this.showToast(
       `Deck ${deckId}: ${d.title} · ${d.bpm.toFixed(1)} BPM · ${d.key}`,
@@ -4699,14 +4863,42 @@ export class SpectralCockpitUI {
     if (key === 'ctrl-jog-ring-b') {
       return `${this.activeTheme}:${(dB.jogAngle * 180) | 0}:${(dB.beatPhase * 60) | 0}:${dB.isPlaying ? 1 : 0}:${dB.isBraking ? 1 : 0}:${dB.slipMode ? 1 : 0}:${(dB.slipAnchorTime * 20) | 0}`;
     }
+    const hasAudioActivity =
+      dA.isPlaying ||
+      dB.isPlaying ||
+      s.builder.playing ||
+      s.synth.activeNotes.length > 0 ||
+      s.vuMasterLeft > 0.004 ||
+      s.vuMasterRight > 0.004 ||
+      s.master.bassEnergy > 0.004;
+
     if (key === 'ctrl-optical-meter') {
+      let peakTail = 0;
+      for (let i = 0; i < this.fftPeakHold.length; i++) {
+        if (this.fftPeakHold[i] > peakTail) peakTail = this.fftPeakHold[i];
+      }
+      if (!hasAudioActivity && peakTail < 0.015) {
+        return `idle:${this.activeTheme}:${this.opticalMeterMode}`;
+      }
       return `${this.activeTheme}:${this.opticalMeterMode}:${(performance.now() * 0.06) | 0}`;
     }
-    if (key === 'sampler-wave') {
-      return `${s.sampler.sourceName}:${s.sampler.activeSliceIndex}:${s.sampler.playbackMode}`;
+    if (key === 'synth-scope') {
+      if (s.synth.activeNotes.length === 0 && s.vuMasterLeft <= 0.004 && s.vuMasterRight <= 0.004) {
+        return `idle:${this.activeTheme}`;
+      }
+      return `${this.activeTheme}:${(performance.now() * 0.06) | 0}`;
     }
-    // FX & live synth oscilloscope canvases animate continuously on active views
-    return `${(performance.now() * 0.06) | 0}`;
+    if (key === 'sampler-wave') {
+      return `${this.activeTheme}:${s.sampler.sourceName}:${s.sampler.activeSliceIndex}:${s.sampler.playbackMode}`;
+    }
+    if (key === 'fx-xy') {
+      return `${this.activeTheme}:${(s.xyPad.x * 120) | 0}:${(s.xyPad.y * 120) | 0}:${s.xyPad.active ? 1 : 0}`;
+    }
+    // FX canvases idle-sleep when no FX or audio is running
+    if (!hasAudioActivity && !s.activeFx) {
+      return `idle:${this.activeTheme}:${key}:${(s.riserIntensity * 2) | 0}`;
+    }
+    return `${this.activeTheme}:${s.activeFx ?? 'none'}:${(performance.now() * 0.06) | 0}`;
   }
 
   private paintAllVisibleCanvases(): void {
@@ -5496,9 +5688,8 @@ export class SpectralCockpitUI {
   }
 
   /**
-   * Flagship 60-segment Pioneer CDJ-3000 LED Jog Halo Ring.
-   * Renders outer phase ticks, glowing cue needle, beat-phase downbeat shimmer,
-   * slip-mode ghost needle, and braking torque sweep.
+   * Minimalist Studio Precision Platter Dial Ring (Teenage Engineering / Ableton).
+   * Clean anodized 48-tick outer index, sharp rotational needle, and slip-mode reference mark.
    */
   private drawCdjJogRing(
     ctx: CanvasRenderingContext2D,
@@ -5513,73 +5704,58 @@ export class SpectralCockpitUI {
     const cx = w * 0.5;
     const cy = h * 0.5;
     const outerR = Math.min(cx, cy) - 2;
-    const innerR = outerR - Math.max(4.5, outerR * 0.062);
+    const innerR = outerR - Math.max(4.5, outerR * 0.056);
 
     const segments = 60;
     const needleRad = ((deck.jogAngle - 90) * Math.PI) / 180;
-    const activeIdx = ((Math.round((deck.jogAngle / 360) * segments) % segments) + segments) % segments;
-    const beatPulse = deck.isPlaying ? Math.pow(1 - deck.beatPhase, 3) : 0;
 
-    // 60 Precision Machined LED Ring Segments
+    // 60 precision CDJ-3000 anodized perimeter ticks (batched into 2 fast paths)
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
     for (let i = 0; i < segments; i++) {
+      if (i % 15 === 0) continue;
       const a = (i / segments) * Math.PI * 2 - Math.PI * 0.5;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
-
-      // Angular distance from needle
-      let dist = Math.abs(i - activeIdx);
-      if (dist > segments / 2) dist = segments - dist;
-
-      const isQuarter = i % 15 === 0;
-      const isActiveArc = deck.isPlaying && dist <= 7;
-      const isNeedle = dist === 0;
-
-      ctx.beginPath();
-      const segInner = isQuarter ? innerR - 2.2 : innerR;
-      ctx.moveTo(cx + cos * segInner, cy + sin * segInner);
+      ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
       ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
-
-      if (isNeedle) {
-        ctx.strokeStyle = deck.isBraking ? '#ff5555' : pal.playhead;
-        ctx.lineWidth = 2.6;
-        ctx.globalAlpha = 1;
-      } else if (isActiveArc) {
-        const falloff = 1 - dist / 8;
-        ctx.strokeStyle = deck.isBraking ? '#ff5555' : accent;
-        ctx.lineWidth = 1.6 + falloff * 0.9;
-        ctx.globalAlpha = 0.25 + falloff * 0.72;
-      } else {
-        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.26)' : 'rgba(255, 255, 255, 0.22)';
-        ctx.lineWidth = isQuarter ? 1.5 : 1.0;
-        ctx.globalAlpha = isQuarter ? 0.52 + beatPulse * 0.3 : 0.24 + beatPulse * 0.14;
-      }
-      ctx.stroke();
     }
+    ctx.stroke();
 
-    // Subtle glowing cue needle halo on the outer ring
-    if (deck.isPlaying || deck.motorSpeed > 0.05) {
-      ctx.globalAlpha = 0.75 + beatPulse * 0.25;
-      ctx.strokeStyle = deck.isBraking ? '#ff4d4d' : accent;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, outerR - 1, needleRad - 0.18, needleRad + 0.18);
-      ctx.stroke();
+    // 4 cardinal machined reference ticks
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.48)' : 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    for (let q = 0; q < 4; q++) {
+      const a = (q / 4) * Math.PI * 2 - Math.PI * 0.5;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      ctx.moveTo(cx + cos * (innerR - 2.5), cy + sin * (innerR - 2.5));
+      ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
     }
+    ctx.stroke();
+
+    // CDJ-3000 illuminated rotational LED halo & trailing arc
+    const arcSpan = deck.isPlaying ? 0.34 + Math.min(0.22, deck.vuLevel * 0.25) : 0.14;
+    ctx.strokeStyle = deck.isBraking ? '#ef4444' : accent;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR - 1.2, needleRad - arcSpan, needleRad + arcSpan);
+    ctx.stroke();
 
     // Slip-mode virtual timeline ghost marker
     if (deck.slipMode && deck.isPlaying) {
-      const slipDeg = ((deck.slipAnchorTime * (deck.bpm / 60) * 360 * 0.55) % 360);
+      const slipDeg = (deck.slipAnchorTime * (deck.bpm / 60) * 360 * 0.55) % 360;
       const slipRad = ((slipDeg - 90) * Math.PI) / 180;
-      ctx.globalAlpha = 0.85;
       ctx.strokeStyle = pal.phaseGood;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(slipRad) * (innerR - 4), cy + Math.sin(slipRad) * (innerR - 4));
       ctx.lineTo(cx + Math.cos(slipRad) * outerR, cy + Math.sin(slipRad) * outerR);
       ctx.stroke();
     }
-
-    ctx.globalAlpha = 1;
   }
 
   /**
