@@ -402,7 +402,7 @@ export interface MasterBusState {
 }
 
 export type PadViewMode = 'GRID' | 'PADS' | 'SPLIT';
-export type NoteRepeatRate = 0 | 8 | 16;
+export type NoteRepeatRate = 0 | 4 | 8 | 16 | 32;
 
 export interface PadGridState {
   viewMode: PadViewMode;

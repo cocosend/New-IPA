@@ -117,7 +117,9 @@ const VIEWS: NavTabItem[] = [
 ];
 
 type StudioDrawerTab = 'PADS' | 'MIX' | 'FX' | 'STEMS' | 'AUTO' | 'PRO';
-type DeckInlineTab = 'FX' | 'LOOP' | 'EQ' | 'CUES' | null;
+type DeckInlineTab = 'LOOP' | 'FX' | 'STEMS' | 'EQ' | 'CUES' | null;
+type GrooveSubTab = 'LOOP' | 'STYLE' | 'BANK' | null;
+type SynthSubTab = 'LOOP' | 'FILTER' | 'SOUND' | 'SCALE' | null;
 type MobileControlMode = 'DUAL' | 'A' | 'B';
 type OpticalMeterMode = 'SPECTRUM' | 'GONIOMETER' | 'LOUDNESS';
 
@@ -301,7 +303,14 @@ export class SpectralCockpitUI {
   private studioDrawerOpen = false;
   private studioDrawerTab: StudioDrawerTab = 'MIX';
   private grooveTuneOpen = false;
+  private grooveSubTab: GrooveSubTab = 'LOOP';
   private synthTuneOpen = false;
+  private synthSubTab: SynthSubTab = 'LOOP';
+  private synthHoldLatch = false;
+  private synthArpLoopRate: 0 | 4 | 8 | 16 = 0;
+  private synthArpTimer = 0;
+  private synthLatchedMidis: number[] = [];
+  private synthLatchedPadIdx = -1;
   private synthVoicingMode: 'MONO' | 'CHORD' | 'POWER' = 'CHORD';
   private sidebarCollapsed = false;
   private mobileControlMode: MobileControlMode = 'DUAL';
@@ -417,13 +426,13 @@ export class SpectralCockpitUI {
       this.lastRecordingUrl = state.recorder.lastRecordingUrl;
 
       if (this.activeView === 'BUILDER') {
-        const key = `${state.builder.styleIndex}-${state.builder.stepCount}-${state.builder.activePage}-${state.builder.activeBank}-${state.builder.chainEnabled}-${state.pads.viewMode}-${state.pads.fullVelocity}-${state.pads.overdubRecording}-${state.pads.noteRepeatRate}-${this.grooveTuneOpen}`;
+        const key = `${state.builder.styleIndex}-${state.builder.stepCount}-${state.builder.activePage}-${state.builder.activeBank}-${state.builder.chainEnabled}-${state.builder.swingPercent}-${state.pads.viewMode}-${state.pads.fullVelocity}-${state.pads.overdubRecording}-${state.pads.noteRepeatRate}-${this.grooveSubTab}`;
         if (key !== this.lastBuilderPageKey) {
           this.lastBuilderPageKey = key;
           this.renderActiveView();
         }
       } else if (this.activeView === 'SYNTH') {
-        const skey = `${state.synth.mode}-${state.synth.presetIndex}-${state.synth.waveform}-${state.synth.lfoTarget}-${state.synth.lfoRateDiv}-${state.synth.octave}-${state.synth.scaleLock}-${state.sampler.sourceName}-${state.sampler.playbackMode}-${state.sampler.chokeEnabled}-${state.sampler.pitchSemitones}-${this.synthTuneOpen}-${this.synthVoicingMode}`;
+        const skey = `${state.synth.mode}-${state.synth.presetIndex}-${state.synth.waveform}-${state.synth.lfoTarget}-${state.synth.lfoRateDiv}-${state.synth.octave}-${state.synth.scaleLock}-${state.sampler.sourceName}-${state.sampler.playbackMode}-${state.sampler.chokeEnabled}-${state.sampler.pitchSemitones}-${this.synthSubTab}-${this.synthVoicingMode}-${this.synthHoldLatch}-${this.synthArpLoopRate}`;
         if (skey !== this.lastSynthViewKey) {
           this.lastSynthViewKey = skey;
           this.renderActiveView();
@@ -542,6 +551,7 @@ export class SpectralCockpitUI {
     const initialPage = this.getActivePageBackdropId();
 
     this.container.dataset.page = this.activeView;
+    document.documentElement.dataset.page = this.activeView.toLowerCase();
     this.container.style.setProperty(
       '--hw-titanium-url',
       `url("${HARDWARE_TEXTURES.brushedTitanium}")`
@@ -1478,6 +1488,7 @@ export class SpectralCockpitUI {
 
     this.activeView = view;
     this.container.dataset.page = view;
+    document.documentElement.dataset.page = view.toLowerCase();
     if (this.studioDrawerOpen) {
       this.studioDrawerOpen = false;
       this.drawerHost.innerHTML = '';
@@ -1512,7 +1523,7 @@ export class SpectralCockpitUI {
     this.lastFxCat = s.fxCategory;
     const ma = s.mixAuto;
     this.lastMixAutoStyle = `${ma.style}-${ma.transitionBars}-${ma.continuousMode ? 1 : 0}-${ma.autoRemixPreset}`;
-    this.lastBuilderPageKey = `${s.builder.styleIndex}-${s.builder.stepCount}-${s.builder.activePage}-${s.builder.activeBank}-${s.builder.chainEnabled}-${s.pads.viewMode}-${s.pads.fullVelocity}-${s.pads.overdubRecording}-${s.pads.noteRepeatRate}-${this.grooveTuneOpen}`;
+    this.lastBuilderPageKey = `${s.builder.styleIndex}-${s.builder.stepCount}-${s.builder.activePage}-${s.builder.activeBank}-${s.builder.chainEnabled}-${s.builder.swingPercent}-${s.pads.viewMode}-${s.pads.fullVelocity}-${s.pads.overdubRecording}-${s.pads.noteRepeatRate}-${this.grooveSubTab}`;
 
     switch (this.activeView) {
       case 'CONTROL':
@@ -1796,107 +1807,158 @@ export class SpectralCockpitUI {
     if (!tab) return '';
     const s = this.engine.state;
     const d = s.decks[deckId];
+    const stemsState = s.stems[deckId];
     const lower = deckId.toLowerCase();
-    const pal = THEMES[this.activeTheme].canvas;
-    const accent =
-      deckId === 'A'
-        ? (this.visualConfig.colors.deckAccentA ?? pal.deckA)
-        : (this.visualConfig.colors.deckAccentB ?? pal.deckB);
 
     let bodyHTML = '';
-    if (tab === 'FX') {
+    let hintText = 'TAP OR HOLD';
+
+    if (tab === 'LOOP') {
+      hintText = 'TAP = LATCH LOOP · HOLD = SLIP ROLL';
+      const beatsList = [0.25, 0.5, 1, 2, 4, 8];
+      bodyHTML = `
+        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--3">
+          ${beatsList
+            .map((beats) => {
+              const lbl = beats === 0.25 ? '¼' : beats === 0.5 ? '½' : `${beats}`;
+              const isActive = d.loopBeats === beats;
+              const isRoll = d.loopRollBeats === beats;
+              return `
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${isActive ? 'is-active' : ''} ${isRoll ? 'is-roll' : ''}" data-tactile-press="1" data-deck-loop="${deckId}:${beats}" data-el="rpad-loop-${deckId}-${beats}" title="Tap for ${lbl}B Loop · Hold for Slip Roll">
+                  <strong class="sc-wedj-pad-main">${lbl}B</strong>
+                  <small class="sc-wedj-pad-sub">${isRoll ? 'ROLLING' : isActive ? 'LOOP ON' : 'TAP / HOLD'}</small>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+        <div class="sc-wedj-sheet-actions">
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="loop-half-${deckId}">÷2 HALF</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="loop-double-${deckId}">×2 DBL</button>
+          <button type="button" class="sc-wedj-mini-act sc-wedj-mini-act--exit" data-tactile-press="1" data-action="loop-exit-${deckId}">EXIT LOOP</button>
+        </div>
+      `;
+    } else if (tab === 'FX') {
+      hintText = 'TAP = TOGGLE FX · HOLD = MOMENTARY BLAST';
       const fxDefs: Array<{ id: ActiveFxName; label: string }> = [
         { id: 'echo', label: 'ECHO' },
-        { id: 'flanger', label: 'FLANG' },
+        { id: 'flanger', label: 'FLANGER' },
         { id: 'gate', label: 'GATE' },
         { id: 'crush', label: 'CRUSH' },
       ];
       const delta = d.filter - 0.5;
       const fltLeft = delta >= 0 ? 50 : 50 + delta * 100;
       const fltWidth = Math.abs(delta) * 100;
+      const isLpfActive = d.filter < 0.35;
+      const isHpfActive = d.filter > 0.65;
       bodyHTML = `
-        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--4">
+        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--2">
           ${fxDefs
             .map(
               ({ id, label }) => `
-              <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${s.activeFx === id ? 'is-active' : ''}" data-deck-fx="${id}" data-el="rpad-fx-${deckId}-${id}" title="Hold for momentary ${label}">
-                <span>${label}</span>
+              <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${s.activeFx === id ? 'is-active' : ''}" data-tactile-press="1" data-deck-fx="${id}" data-el="rpad-fx-${deckId}-${id}" title="Tap to toggle ${label} · Hold for momentary FX">
+                <strong class="sc-wedj-pad-main">${label}</strong>
+                <small class="sc-wedj-pad-sub">${s.activeFx === id ? 'ACTIVE' : 'TAP / HOLD'}</small>
               </button>
             `
             )
             .join('')}
         </div>
+        <div class="sc-wedj-sheet-actions">
+          <button type="button" class="sc-wedj-mini-act ${isLpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.16" title="Hold for deep Low-Pass Filter drop">LPF HOLD</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-deck-flt-reset="${deckId}" title="Reset filter to 0%">FLAT 0%</button>
+          <button type="button" class="sc-wedj-mini-act ${isHpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.84" title="Hold for High-Pass Filter riser">HPF HOLD</button>
+        </div>
         <div class="sc-wedj-flt-row">
           <span class="sc-wedj-flt-lbl">LPF</span>
-          <div class="sc-flt-bar sc-flt-bar--${lower} sc-wedj-flt-bar" data-deck-filter-bar="${deckId}" title="Drag Color Filter · Double-tap to reset">
+          <div class="sc-flt-bar sc-flt-bar--${lower} sc-wedj-flt-bar" data-deck-filter-bar="${deckId}" title="Slide Color Filter · Double-tap to reset">
             <span class="sc-flt-center" aria-hidden="true"></span>
             <span class="sc-flt-fill" data-el="flt-fill-${deckId}" style="left:${fltLeft.toFixed(1)}%;width:${fltWidth.toFixed(1)}%"></span>
           </div>
           <span class="sc-wedj-flt-lbl">HPF</span>
         </div>
       `;
-    } else if (tab === 'LOOP') {
-      const beatsList = [0.5, 1, 2, 4, 8];
+    } else if (tab === 'STEMS') {
+      hintText = 'TAP = MUTE STEM · HOLD = SOLO STEM';
+      const stemDefs: Array<{ key: StemKey; label: string }> = [
+        { key: 'vocals', label: 'VOCALS' },
+        { key: 'drums', label: 'DRUMS' },
+        { key: 'bass', label: 'BASS' },
+        { key: 'music', label: 'SYNTH' },
+      ];
       bodyHTML = `
-        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--5">
-          ${beatsList
-            .map((beats) => {
-              const lbl = beats === 0.5 ? '½' : `${beats}`;
-              const isActive = d.loopBeats === beats;
-              const isRoll = d.loopRollBeats === beats;
+        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--2">
+          ${stemDefs
+            .map(({ key, label }) => {
+              const st = stemsState[key];
+              const muted = st.mute || st.gainDb <= -23.5;
               return `
-                <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${isActive ? 'is-active' : ''} ${isRoll ? 'is-roll' : ''}" data-deck-loop="${deckId}:${beats}" data-el="rpad-loop-${deckId}-${beats}" title="Tap for ${lbl}B Loop · Hold for Slip Roll">
-                  <span>${lbl}B</span>
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--stem sc-wedj-pad--${lower} ${muted ? 'is-muted' : 'is-on'} ${st.solo ? 'is-solo' : ''}" data-tactile-press="1" data-deck-stem="${deckId}:${key}" data-el="rpad-stem-${deckId}-${key}" title="Tap to Mute ${label} · Hold to Solo">
+                  <strong class="sc-wedj-pad-main">${label}</strong>
+                  <small class="sc-wedj-pad-sub">${st.solo ? 'SOLO HOLD' : muted ? 'MUTED' : 'ON · HOLD SOLO'}</small>
                 </button>
               `;
             })
             .join('')}
         </div>
         <div class="sc-wedj-sheet-actions">
-          <button type="button" class="sc-wedj-mini-act" data-action="loop-half-${deckId}">÷2</button>
-          <button type="button" class="sc-wedj-mini-act" data-action="loop-double-${deckId}">×2</button>
-          <button type="button" class="sc-wedj-mini-act sc-wedj-mini-act--exit" data-action="loop-exit-${deckId}">EXIT LOOP</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-bass-swap="1">BASS SWAP A⇄B</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-stems-reset="${deckId}">ALL STEMS ON</button>
         </div>
       `;
     } else if (tab === 'EQ') {
+      hintText = 'TAP = KILL BAND · HOLD = MOMENTARY CUT';
+      const isBassBoost = d.eqLow >= 4.5 && !d.killLow;
+      const isVocalAir = d.eqMid >= 3.0 && d.eqHigh >= 3.0 && !d.killMid && !d.killHigh;
+      const isFlat =
+        !d.killLow &&
+        !d.killMid &&
+        !d.killHigh &&
+        Math.abs(d.eqLow) < 0.5 &&
+        Math.abs(d.eqMid) < 0.5 &&
+        Math.abs(d.eqHigh) < 0.5;
       bodyHTML = `
-        <div class="sc-wedj-eq-row">
-          <div class="sc-wedj-eq-col">
-            ${renderKnobHTML({ id: `eq-high-${deckId}`, label: 'HI', accent, valueNorm: (d.eqHigh + 12) / 24, size: 46, bipolar: true })}
-            <button type="button" class="sc-wedj-kill ${d.killHigh ? 'is-killed' : ''}" data-action="kill-high-${deckId}" data-el="kill-high-${deckId}">KILL</button>
-          </div>
-          <div class="sc-wedj-eq-col">
-            ${renderKnobHTML({ id: `eq-mid-${deckId}`, label: 'MID', accent, valueNorm: (d.eqMid + 12) / 24, size: 46, bipolar: true })}
-            <button type="button" class="sc-wedj-kill ${d.killMid ? 'is-killed' : ''}" data-action="kill-mid-${deckId}" data-el="kill-mid-${deckId}">KILL</button>
-          </div>
-          <div class="sc-wedj-eq-col">
-            ${renderKnobHTML({ id: `eq-low-${deckId}`, label: 'LOW', accent, valueNorm: (d.eqLow + 12) / 24, size: 46, bipolar: true })}
-            <button type="button" class="sc-wedj-kill ${d.killLow ? 'is-killed' : ''}" data-action="kill-low-${deckId}" data-el="kill-low-${deckId}">KILL</button>
-          </div>
-          <div class="sc-wedj-eq-col">
-            ${renderKnobHTML({ id: `filter-${deckId}`, label: 'FLT', accent, valueNorm: d.filter, size: 46, bipolar: true })}
-            <button type="button" class="sc-wedj-kill" data-action="key-${deckId}">0%</button>
-          </div>
+        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--3">
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killLow ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:low" data-el="kill-low-${deckId}" title="Tap to toggle Bass Kill · Hold for momentary Bass Cut">
+            <strong class="sc-wedj-pad-main">LOW KILL</strong>
+            <small class="sc-wedj-pad-sub">${d.killLow ? 'CUT' : 'TAP / HOLD'}</small>
+          </button>
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killMid ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:mid" data-el="kill-mid-${deckId}" title="Tap to toggle Mid Kill · Hold for momentary Mid Cut">
+            <strong class="sc-wedj-pad-main">MID KILL</strong>
+            <small class="sc-wedj-pad-sub">${d.killMid ? 'CUT' : 'TAP / HOLD'}</small>
+          </button>
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killHigh ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:high" data-el="kill-high-${deckId}" title="Tap to toggle High Kill · Hold for momentary High Cut">
+            <strong class="sc-wedj-pad-main">HI KILL</strong>
+            <small class="sc-wedj-pad-sub">${d.killHigh ? 'CUT' : 'TAP / HOLD'}</small>
+          </button>
+        </div>
+        <div class="sc-wedj-sheet-actions">
+          <button type="button" class="sc-wedj-mini-act ${isBassBoost ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:bass">BASS +6dB</button>
+          <button type="button" class="sc-wedj-mini-act ${isVocalAir ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:vocal">VOCAL AIR</button>
+          <button type="button" class="sc-wedj-mini-act ${isFlat ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:flat">FLAT 0dB</button>
         </div>
       `;
     } else if (tab === 'CUES') {
+      hintText = 'TAP = SET / JUMP CUE · HOLD = CLEAR';
       bodyHTML = `
-        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--4">
+        <div class="sc-wedj-pad-grid sc-wedj-pad-grid--2">
           ${[0, 1, 2, 3]
             .map((slot) => {
-              const armed = d.hotCues[slot] !== null;
+              const cueSec = d.hotCues[slot];
+              const armed = cueSec !== null;
               return `
-                <button type="button" class="sc-wedj-pad sc-wedj-pad--cue sc-wedj-pad--${lower} ${armed ? 'is-armed' : ''}" data-deck-cue="${deckId}:${slot}" data-el="rpad-cue-${deckId}-${slot}" title="Tap to set/jump Cue ${slot + 1} · Hold to clear">
-                  <span>CUE ${slot + 1}</span>
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--cue sc-wedj-pad--${lower} ${armed ? 'is-armed' : ''}" data-tactile-press="1" data-deck-cue="${deckId}:${slot}" data-el="rpad-cue-${deckId}-${slot}" title="Tap to set/jump Cue ${slot + 1} · Hold to clear">
+                  <strong class="sc-wedj-pad-main">CUE ${slot + 1}</strong>
+                  <small class="sc-wedj-pad-sub">${armed ? formatTime(cueSec!) : 'TAP SET'}</small>
                 </button>
               `;
             })
             .join('')}
         </div>
         <div class="sc-wedj-sheet-actions">
-          <button type="button" class="sc-wedj-mini-act ${d.slipMode ? 'is-active' : ''}" data-action="slip-${deckId}" data-el="slip-${deckId}">SLIP</button>
-          <button type="button" class="sc-wedj-mini-act" data-action="jump-back-${deckId}">−4B</button>
-          <button type="button" class="sc-wedj-mini-act" data-action="jump-fwd-${deckId}">+4B</button>
+          <button type="button" class="sc-wedj-mini-act ${d.slipMode ? 'is-active' : ''}" data-tactile-press="1" data-action="slip-${deckId}" data-el="slip-${deckId}">SLIP MODE</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="jump-back-${deckId}">−4 BEATS</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="jump-fwd-${deckId}">+4 BEATS</button>
         </div>
       `;
     }
@@ -1904,7 +1966,10 @@ export class SpectralCockpitUI {
     return `
       <div class="sc-wedj-sheet sc-wedj-sheet--${lower} is-open" role="region" aria-label="Deck ${deckId} ${tab} controls">
         <div class="sc-wedj-sheet-head">
-          <span class="sc-wedj-sheet-title">DECK ${deckId} · ${tab}</span>
+          <div class="sc-wedj-sheet-head-left">
+            <span class="sc-wedj-sheet-title">DECK ${deckId} · ${tab}</span>
+            <span class="sc-wedj-sheet-hint">${hintText}</span>
+          </div>
           <button type="button" class="sc-wedj-sheet-close" data-wedj-sheet-close="${deckId}" aria-label="Close ${tab} panel">×</button>
         </div>
         ${bodyHTML}
@@ -1973,6 +2038,16 @@ export class SpectralCockpitUI {
         Math.abs(d.eqLow) > 0.4;
       const hasFx = s.activeFx !== null || Math.abs(d.filter - 0.5) > 0.04;
       const hasLoop = d.loopBeats > 0 || d.loopRollBeats > 0;
+      const stDeck = s.stems[deckId];
+      const hasStemsMod =
+        stDeck.vocals.mute ||
+        stDeck.drums.mute ||
+        stDeck.bass.mute ||
+        stDeck.music.mute ||
+        stDeck.vocals.solo ||
+        stDeck.drums.solo ||
+        stDeck.bass.solo ||
+        stDeck.music.solo;
 
       const pitchRailHTML = `
         <div class="sc-wedj-pitch" aria-label="Deck ${deckId} tempo pitch">
@@ -1986,8 +2061,9 @@ export class SpectralCockpitUI {
       `;
 
       const tabs: Array<{ id: Exclude<DeckInlineTab, null>; label: string; lit: boolean }> = [
-        { id: 'FX', label: 'FX', lit: hasFx },
         { id: 'LOOP', label: 'LOOP', lit: hasLoop },
+        { id: 'FX', label: 'FX', lit: hasFx },
+        { id: 'STEMS', label: 'STEMS', lit: hasStemsMod },
         { id: 'EQ', label: 'EQ', lit: hasEqMod },
         { id: 'CUES', label: 'CUES', lit: hasCue },
       ];
@@ -3304,16 +3380,16 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // VIEW 2: GROOVE — Minimal 16-Pad / Step Sequencer + Collapsible Tune Panel
+  // VIEW 2: GROOVE — Smartphone Tap/Hold Pads & Steps + Clean Sub-Menus
   // =========================================================================
   private renderBuilderView(): void {
     const s = this.engine.state;
     const b = s.builder;
     const p = s.pads;
-    const style = BUILDER_STYLES[b.styleIndex] ?? BUILDER_STYLES[0];
     const pageOffset = b.activePage * 16;
     const totalPages = b.stepCount / 16;
     const activeSurface: PadViewMode = p.viewMode === 'GRID' ? 'GRID' : 'PADS';
+    const subTab = this.grooveSubTab;
 
     const gridHTML = `
       <div class="sc-seq-grid sc-seq-grid--minimal sc-seq-grid--edjing">
@@ -3353,6 +3429,7 @@ export class SpectralCockpitUI {
       </div>
     `;
 
+    const repeatRateLabel = p.noteRepeatRate === 0 ? 'TAP / HOLD' : `HOLD 1/${p.noteRepeatRate}`;
     const padsHTML = `
       <section class="sc-pad-surface sc-pad-surface--minimal sc-pad-surface--edjing" aria-label="16-pad velocity drum grid">
         <div class="sc-drum-pad-grid sc-drum-pad-grid--edjing">
@@ -3370,7 +3447,7 @@ export class SpectralCockpitUI {
                 class="sc-drum-pad sc-drum-pad--edjing ${customName ? 'has-custom-sample' : ''}"
                 data-drum-pad="${pad.index}"
                 aria-label="Drum pad ${pad.label}, key ${pad.keyHint}">
-                <span class="sc-drum-pad-key">${pad.keyHint}</span>
+                <span class="sc-drum-pad-key">${pad.keyHint} · ${repeatRateLabel}</span>
                 <strong class="sc-drum-pad-name">${escapeHtml(customName ? customName.slice(0, 10) : pad.label)}</strong>
                 <span class="sc-drum-pad-vel-track" aria-hidden="true">
                   <span class="sc-drum-pad-vel-fill"></span>
@@ -3382,58 +3459,95 @@ export class SpectralCockpitUI {
       </section>
     `;
 
-    const tunePanelHTML = this.grooveTuneOpen
-      ? `
-        <section class="sc-tune-drawer">
-          <div class="sc-tune-row">
-            <div class="sc-style-picker">
-              <button type="button" class="sc-icon-sq" data-builder-style="-1" aria-label="Previous style">‹</button>
-              <span class="sc-style-name">${escapeHtml(style.name)}</span>
-              <button type="button" class="sc-icon-sq" data-builder-style="1" aria-label="Next style">›</button>
-              <button type="button" class="sc-mono-btn" data-builder-rand="1">Generate</button>
-              <button type="button" class="sc-mono-btn" data-builder-clear="1">Clear</button>
-            </div>
-
-            <div class="sc-swing-ctrl">
-              <span class="sc-swing-lbl">Swing</span>
-              <input type="range" min="0" max="65" step="1" value="${b.swingPercent}" class="sc-swing-slider" data-el="builder-swing-slider" aria-label="Swing percentage" />
-              <span class="sc-swing-val" data-el="builder-swing-val">${b.swingPercent}%</span>
-            </div>
-          </div>
-
-          <div class="sc-tune-row">
-            <div class="sc-tune-group">
-              <button type="button" class="sc-mono-btn ${p.overdubRecording ? 'is-rec' : ''}" data-pad-overdub="1">
-                ${p.overdubRecording ? '● Overdub' : 'Overdub'}
+    let subPanelBodyHTML = '';
+    if (subTab === 'LOOP') {
+      const rates: Array<{ rate: NoteRepeatRate; title: string; sub: string }> = [
+        { rate: 0, title: 'SINGLE HIT', sub: 'NO ROLL' },
+        { rate: 4, title: '1/4 LOOP', sub: 'HOLD PAD' },
+        { rate: 8, title: '1/8 ROLL', sub: 'HOLD PAD' },
+        { rate: 16, title: '1/16 ROLL', sub: 'HOLD PAD' },
+        { rate: 32, title: '1/32 RUSH', sub: 'HOLD PAD' },
+      ];
+      subPanelBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--5">
+          ${rates
+            .map(
+              (r) => `
+              <button type="button" class="sc-sub-btn ${p.noteRepeatRate === r.rate ? 'is-active' : ''}" data-tactile-press="1" data-pad-repeat="${r.rate}">
+                <strong class="sc-sub-btn-main">${r.title}</strong>
+                <small class="sc-sub-btn-sub">${r.sub}</small>
               </button>
-              <button type="button" class="sc-mono-btn ${p.fullVelocity ? 'is-active' : ''}" data-pad-fullvel="1">Full Vel</button>
-              <button type="button" class="sc-mono-btn ${b.chainEnabled ? 'is-active' : ''}" data-builder-chain="1">Chain A–D</button>
-              ${([0, 8, 16] as NoteRepeatRate[])
-                .map(
-                  (rate) => `
-                <button type="button" class="sc-mono-btn ${p.noteRepeatRate === rate ? 'is-active' : ''}" data-pad-repeat="${rate}">
-                  ${rate === 0 ? 'Roll Off' : `1/${rate}`}
-                </button>`
-                )
-                .join('')}
-            </div>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          <button type="button" class="sc-sub-chip ${p.fullVelocity ? 'is-active' : ''}" data-tactile-press="1" data-pad-fullvel="1">FULL VELOCITY</button>
+          <button type="button" class="sc-sub-chip ${p.overdubRecording ? 'is-rec' : ''}" data-tactile-press="1" data-pad-overdub="1">${p.overdubRecording ? '● REC OVERDUB' : 'REC OVERDUB'}</button>
+          <button type="button" class="sc-sub-chip" data-tactile-press="1" data-builder-rand="1">+ GENERATE BEAT</button>
+          <button type="button" class="sc-sub-chip sc-sub-chip--danger" data-tactile-press="1" data-builder-clear="1">CLEAR</button>
+        </div>
+      `;
+    } else if (subTab === 'STYLE') {
+      const swings = [0, 18, 35, 52];
+      subPanelBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--4">
+          ${BUILDER_STYLES.map(
+            (st, idx) => `
+              <button type="button" class="sc-sub-btn ${b.styleIndex === idx ? 'is-active' : ''}" data-tactile-press="1" data-builder-style-idx="${idx}">
+                <strong class="sc-sub-btn-main">${escapeHtml(st.name)}</strong>
+                <small class="sc-sub-btn-sub">TAP LOAD</small>
+              </button>
+            `
+          ).join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          ${swings
+            .map(
+              (sw) => `
+              <button type="button" class="sc-sub-chip ${Math.abs(b.swingPercent - sw) <= 8 ? 'is-active' : ''}" data-tactile-press="1" data-builder-swing-btn="${sw}">
+                SWING ${sw}%
+              </button>
+            `
+            )
+            .join('')}
+          <button type="button" class="sc-sub-chip" data-tactile-press="1" data-builder-rand="1">+ VARIATION</button>
+        </div>
+      `;
+    } else if (subTab === 'BANK') {
+      subPanelBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--4">
+          ${(['A', 'B', 'C', 'D'] as const)
+            .map(
+              (lbl, bankIdx) => `
+              <button type="button" class="sc-sub-btn ${b.activeBank === bankIdx ? 'is-active' : ''}" data-tactile-press="1" data-builder-bank="${bankIdx}">
+                <strong class="sc-sub-btn-main">BANK ${lbl}</strong>
+                <small class="sc-sub-btn-sub">${b.activeBank === bankIdx ? 'ACTIVE' : 'TAP SWITCH'}</small>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          <button type="button" class="sc-sub-chip ${b.chainEnabled ? 'is-active' : ''}" data-tactile-press="1" data-builder-chain="1">CHAIN A→D</button>
+          ${([16, 32, 64] as const)
+            .map(
+              (n) => `
+              <button type="button" class="sc-sub-chip ${b.stepCount === n ? 'is-active' : ''}" data-tactile-press="1" data-builder-len="${n}">${n} STEPS</button>
+            `
+            )
+            .join('')}
+          <button type="button" class="sc-sub-chip ${b.routedToA ? 'is-active' : ''}" data-tactile-press="1" data-builder-route="A">DECK A</button>
+          <button type="button" class="sc-sub-chip ${b.routedToB ? 'is-active' : ''}" data-tactile-press="1" data-builder-route="B">DECK B</button>
+        </div>
+      `;
+    }
 
-            <div class="sc-tune-group">
-              ${([16, 32, 64] as const)
-                .map(
-                  (n) => `
-                <button type="button" class="sc-mono-btn ${b.stepCount === n ? 'is-active' : ''}" data-builder-len="${n}">${n} Stp</button>`
-                )
-                .join('')}
-              <button type="button" class="sc-mono-btn ${b.routedToA ? 'is-active' : ''}" data-builder-route="A">Deck A</button>
-              <button type="button" class="sc-mono-btn ${b.routedToB ? 'is-active' : ''}" data-builder-route="B">Deck B</button>
-              <button type="button" class="sc-mono-btn" data-builder-import="1">Import</button>
-              <button type="button" class="sc-mono-btn" data-builder-export="1">Export</button>
-            </div>
-          </div>
-        </section>
-      `
-      : '';
+    const subTabs: Array<{ id: Exclude<GrooveSubTab, null>; label: string }> = [
+      { id: 'LOOP', label: 'LOOP / ROLL' },
+      { id: 'STYLE', label: 'STYLE / SWING' },
+      { id: 'BANK', label: 'BANK / STEPS' },
+    ];
 
     this.viewHost.innerHTML = `
       <div class="sc-narrow-frame sc-narrow-frame--wide sc-minimal-workspace sc-edjing-workspace">
@@ -3443,28 +3557,34 @@ export class SpectralCockpitUI {
             <button type="button" class="sc-seg-btn ${activeSurface === 'GRID' ? 'is-active' : ''}" data-pad-mode="GRID">Steps</button>
           </div>
 
-          <div class="sc-bank-group sc-seg-group--touch" role="group" aria-label="Pattern banks A through D">
-            ${(['A', 'B', 'C', 'D'] as const)
+          <div class="sc-subtab-strip" role="tablist" aria-label="Groove sub-menus">
+            ${subTabs
               .map(
-                (lbl, bankIdx) => `
-              <button type="button" class="sc-seg-btn ${b.activeBank === bankIdx ? 'is-active' : ''}" data-builder-bank="${bankIdx}">
-                ${lbl}
-              </button>`
+                (t) => `
+                <button type="button" class="sc-subtab-btn ${subTab === t.id ? 'is-active' : ''}" data-tactile-press="1" data-groove-subtab="${t.id}">
+                  <span>${t.label}</span>
+                </button>
+              `
               )
               .join('')}
           </div>
 
           <div class="sc-minimal-topbar-right">
-            <button type="button" class="sc-route-btn sc-route-btn--play sc-touch-btn ${b.playing ? 'is-active' : ''}" data-builder-play="1">
-              ${b.playing ? 'Stop' : 'Play'}
-            </button>
-            <button type="button" class="sc-tune-toggle-btn sc-touch-btn ${this.grooveTuneOpen ? 'is-active' : ''}" data-toggle-groove-tune="1">
-              Tune
+            <button type="button" class="sc-route-btn sc-route-btn--play sc-touch-btn ${b.playing ? 'is-active' : ''}" data-tactile-press="1" data-builder-play="1">
+              ${b.playing ? 'STOP' : 'PLAY'}
             </button>
           </div>
         </header>
 
-        ${tunePanelHTML}
+        ${
+          subTab
+            ? `
+          <section class="sc-sub-panel" role="region" aria-label="Groove ${subTab} controls">
+            ${subPanelBodyHTML}
+          </section>
+        `
+            : ''
+        }
 
         ${
           activeSurface === 'GRID' && totalPages > 1
@@ -3486,285 +3606,324 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // VIEW 3: SYNTH — Visual Artwork Preset Cards + 4 Macro Knobs + Collapsible Tune
+  // VIEW 3: SYNTH & SAMPLER — Smartphone Tap/Hold Pads + Simple Sub-Menus
   // =========================================================================
   private renderSynthView(): void {
     const s = this.engine.state;
     const sy = s.synth;
     const sm = s.sampler;
-    const pal = THEMES[this.activeTheme].canvas;
     const isSampler = sy.mode === 'SAMPLER';
-    this.lastSynthViewKey = `${sy.mode}-${sy.presetIndex}-${sy.waveform}-${sy.lfoTarget}-${sy.lfoRateDiv}-${sy.octave}-${sy.scaleLock}-${sm.sourceName}-${sm.playbackMode}-${sm.chokeEnabled}-${sm.pitchSemitones}-${this.synthTuneOpen}-${this.synthVoicingMode}`;
-
-    const cutNorm = Math.log(Math.max(80, sy.cutoffHz) / 80) / Math.log(14000 / 80);
-    const resNorm = (sy.resonance - 0.5) / 17.5;
-    const atkNorm = Math.max(0, Math.min(1, (sy.attackSec - 0.002) / 1.2));
-    const decNorm = Math.max(0, Math.min(1, (sy.decaySec - 0.02) / 1.8));
-    const relNorm = Math.max(0, Math.min(1, (sy.releaseSec - 0.02) / 2.2));
-
-    const waves: { id: SynthWaveform; label: string }[] = [
-      { id: 'sawtooth', label: 'Saw' },
-      { id: 'square', label: 'Square' },
-      { id: 'triangle', label: 'Tri' },
-      { id: 'sine', label: 'Sine' },
-    ];
-    const lfoTargets: { id: SynthLfoTarget; label: string }[] = [
-      { id: 'cutoff', label: 'Cutoff' },
-      { id: 'pitch', label: 'Pitch' },
-      { id: 'amp', label: 'Amp' },
-    ];
-    const lfoDivs: SynthLfoRateDiv[] = ['1/2', '1/4', '1/8', '1/16'];
-    const scales: { id: SynthScaleMode; label: string }[] = [
-      { id: 'CHROMATIC', label: 'Chrom' },
-      { id: 'MINOR', label: 'Minor' },
-      { id: 'MAJOR', label: 'Major' },
-      { id: 'PENTA', label: 'Penta' },
-    ];
+    const subTab = this.synthSubTab;
+    this.lastSynthViewKey = `${sy.mode}-${sy.presetIndex}-${sy.waveform}-${sy.lfoTarget}-${sy.lfoRateDiv}-${sy.octave}-${sy.scaleLock}-${sm.sourceName}-${sm.playbackMode}-${sm.chokeEnabled}-${sm.pitchSemitones}-${this.synthSubTab}-${this.synthVoicingMode}-${this.synthHoldLatch}-${this.synthArpLoopRate}`;
 
     const keyNotes = getKeyboardNotes(sy.octave, sy.scaleLock);
-    const qwertyHints = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', ',', 'L', '.', '/'];
+    const scaleNotes = keyNotes.slice(0, 8);
+    const padDegrees = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+    const padRoles = ['ROOT', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', 'OCT'];
 
-    const synthTuneHTML = this.synthTuneOpen
-      ? `
-        <section class="sc-tune-drawer">
-          <div class="sc-tune-row">
-            <div class="sc-seg-group">
-              ${waves
-                .map(
-                  (w) => `
-                <button type="button" class="sc-seg-btn ${sy.waveform === w.id ? 'is-active' : ''}" data-synth-wave="${w.id}">${w.label}</button>`
-                )
-                .join('')}
-            </div>
-
-            <div class="sc-seg-group">
-              ${lfoTargets
-                .map(
-                  (t) => `
-                <button type="button" class="sc-seg-btn ${sy.lfoTarget === t.id ? 'is-active' : ''}" data-synth-lfo-target="${t.id}">${t.label}</button>`
-                )
-                .join('')}
-            </div>
-
-            <div class="sc-seg-group">
-              ${lfoDivs
-                .map(
-                  (d) => `
-                <button type="button" class="sc-seg-btn ${sy.lfoRateDiv === d ? 'is-active' : ''}" data-synth-lfo-div="${d}">${d}</button>`
-                )
-                .join('')}
-            </div>
-
-            <div class="sc-seg-group">
-              ${scales
-                .map(
-                  (sc) => `
-                <button type="button" class="sc-seg-btn ${sy.scaleLock === sc.id ? 'is-active' : ''}" data-synth-scale="${sc.id}">${sc.label}</button>`
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <div class="sc-tune-row sc-tune-row--knobs">
-            ${renderKnobHTML({ id: 'synth-sub', label: 'SUB', accent: pal.deckA, valueNorm: sy.subLevel, size: 42, readout: `${Math.round(sy.subLevel * 100)}%` })}
-            ${renderKnobHTML({ id: 'synth-detune', label: 'DETUNE', accent: pal.deckB, valueNorm: sy.detuneCents / 35, size: 42, readout: `${Math.round(sy.detuneCents)}¢` })}
-            ${renderKnobHTML({ id: 'synth-lfo', label: 'LFO', accent: pal.phaseGood, valueNorm: sy.lfoDepth, size: 42, readout: `${Math.round(sy.lfoDepth * 100)}%` })}
-            ${renderKnobHTML({ id: 'synth-atk', label: 'ATK', accent: pal.textPrimary, valueNorm: atkNorm, size: 42, readout: `${Math.round(sy.attackSec * 1000)}ms` })}
-            ${renderKnobHTML({ id: 'synth-dec', label: 'DEC', accent: pal.textPrimary, valueNorm: decNorm, size: 42, readout: `${Math.round(sy.decaySec * 1000)}ms` })}
-            ${renderKnobHTML({ id: 'synth-sus', label: 'SUS', accent: pal.textPrimary, valueNorm: sy.sustain, size: 42, readout: `${Math.round(sy.sustain * 100)}%` })}
-            <div class="sc-synth-oct-ctrl">
-              <button type="button" class="sc-mono-btn" data-synth-oct="-1">−</button>
-              <strong class="sc-synth-oct-val" data-el="synth-oct-val">C${sy.octave}</strong>
-              <button type="button" class="sc-mono-btn" data-synth-oct="1">+</button>
-              <button type="button" class="sc-mono-btn sc-mono-btn--red" data-synth-panic="1">Stop</button>
-            </div>
-          </div>
-        </section>
-      `
-      : '';
-
-    const buildSynthPerformanceSurfaceHTML = (): string => {
-      const scaleNotes = keyNotes.slice(0, 8);
-      const padDegrees = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
-      const voicingModes: Array<{ id: 'MONO' | 'CHORD' | 'POWER'; label: string }> = [
-        { id: 'MONO', label: 'Bass / Mono' },
-        { id: 'CHORD', label: 'Chord' },
-        { id: 'POWER', label: '5th + Oct' },
-      ];
-      const xyNoteList = keyNotes.slice(0, 12).map((n) => `${n.midi}:${n.label}`).join(',');
-
-      const getVoicingOffsets = (padIndex: number): number[] => {
-        if (this.synthVoicingMode === 'MONO') return [0];
-        if (this.synthVoicingMode === 'POWER') return [0, 7, 12];
-        // Diatonic minor/major chord intervals based on scale lock
-        if (sy.scaleLock === 'MAJOR') {
-          const majorTriads: number[][] = [
-            [0, 4, 7],
-            [0, 3, 7],
-            [0, 3, 7],
-            [0, 4, 7],
-            [0, 4, 7],
-            [0, 3, 7],
-            [0, 3, 6],
-            [0, 4, 7],
-          ];
-          return majorTriads[padIndex % majorTriads.length];
-        }
-        const minorTriads: number[][] = [
-          [0, 3, 7],
-          [0, 3, 7],
+    const getVoicingOffsets = (padIndex: number): number[] => {
+      if (this.synthVoicingMode === 'MONO') return [0];
+      if (this.synthVoicingMode === 'POWER') return [0, 7, 12];
+      if (sy.scaleLock === 'MAJOR') {
+        const majorTriads: number[][] = [
           [0, 4, 7],
           [0, 3, 7],
           [0, 3, 7],
           [0, 4, 7],
           [0, 4, 7],
           [0, 3, 7],
+          [0, 3, 6],
+          [0, 4, 7],
         ];
-        return minorTriads[padIndex % minorTriads.length];
-      };
-
-      const suffixLabel =
-        this.synthVoicingMode === 'MONO'
-          ? 'SUB'
-          : this.synthVoicingMode === 'POWER'
-            ? '5TH'
-            : sy.scaleLock === 'MAJOR'
-              ? 'MAJ'
-              : 'MIN';
-
-      return `
-        <div class="sc-synth-perf-deck" role="group" aria-label="Touch X/Y Acid Surface and Chord Pads">
-          <div class="sc-synth-xy-surface" data-synth-xy="1" data-xy-notes="${xyNoteList}" data-xy-voicing="${this.synthVoicingMode}">
-            <div class="sc-synth-xy-grid" aria-hidden="true"></div>
-            <span class="sc-synth-xy-cross-x" data-el="synth-xy-cx" aria-hidden="true"></span>
-            <span class="sc-synth-xy-cross-y" data-el="synth-xy-cy" aria-hidden="true"></span>
-            <span class="sc-synth-xy-puck" data-el="synth-xy-puck" aria-hidden="true"></span>
-            <div class="sc-synth-xy-head">
-              <span class="sc-synth-xy-tag">X/Y ACID TOUCH · ${sy.scaleLock}</span>
-              <span class="sc-synth-xy-readout" data-el="synth-xy-readout">SLIDE X PITCH · Y FILTER</span>
-            </div>
-            <div class="sc-synth-xy-foot" aria-hidden="true">
-              <span>LOW · ${scaleNotes[0]?.label ?? 'C3'}</span>
-              <span>Y: CUTOFF 120Hz → 12kHz</span>
-              <span>HIGH · ${keyNotes[Math.min(11, keyNotes.length - 1)]?.label ?? 'C4'}</span>
-            </div>
-          </div>
-
-          <div class="sc-synth-pad-panel">
-            <div class="sc-synth-voicing-bar">
-              <div class="sc-seg-group" role="tablist" aria-label="Pad chord voicing">
-                ${voicingModes
-                  .map(
-                    (vm) => `
-                  <button type="button" class="sc-seg-btn ${this.synthVoicingMode === vm.id ? 'is-active' : ''}" data-synth-voicing="${vm.id}">
-                    ${vm.label}
-                  </button>`
-                  )
-                  .join('')}
-              </div>
-              <button type="button" class="sc-mono-btn sc-mono-btn--red" data-synth-panic="1" title="Silence all synth voices">Stop</button>
-            </div>
-
-            <div class="sc-synth-chord-grid" data-el="synth-pad-matrix" role="group" aria-label="8 Tactile Chord and Bass Pads">
-              ${scaleNotes
-                .map((n, idx) => {
-                  const offsets = getVoicingOffsets(idx);
-                  const chordMidis = offsets.map((off) => n.midi + off).join(',');
-                  const isActive = sy.activeNotes.includes(n.midi);
-                  const hint = qwertyHints[idx] ?? '';
-                  return `
-                    <button type="button"
-                      class="sc-synth-pad-cell ${isActive ? 'is-active' : ''}"
-                      data-synth-pad="${chordMidis}"
-                      data-pad-label="${n.label}">
-                      <span class="sc-synth-pad-deg">${padDegrees[idx] ?? idx + 1}</span>
-                      <strong class="sc-synth-pad-note">${n.label}</strong>
-                      <span class="sc-synth-pad-sub">${suffixLabel}${hint ? ` · ${hint}` : ''}</span>
-                    </button>`;
-                })
-                .join('')}
-            </div>
-          </div>
-        </div>
-      `;
+        return majorTriads[padIndex % majorTriads.length];
+      }
+      const minorTriads: number[][] = [
+        [0, 3, 7],
+        [0, 3, 7],
+        [0, 4, 7],
+        [0, 3, 7],
+        [0, 3, 7],
+        [0, 4, 7],
+        [0, 4, 7],
+        [0, 3, 7],
+      ];
+      return minorTriads[padIndex % minorTriads.length];
     };
 
-    const polySynthHTML = `
-      <section class="sc-studio-preset-strip" aria-label="Synthesizer sound presets">
-        ${SYNTH_PRESETS.map((p, i) => `
-          <button type="button" class="sc-studio-preset-key ${sy.presetIndex === i ? 'is-active' : ''}" data-synth-preset="${i}">
-            <span class="sc-studio-preset-num">0${i + 1}</span>
-            <span class="sc-studio-preset-name">${escapeHtml(p.name)}</span>
+    const currentPresetName = SYNTH_PRESETS[sy.presetIndex]?.name ?? 'Custom';
+    const cutoffText =
+      sy.cutoffHz >= 1000
+        ? `${(sy.cutoffHz / 1000).toFixed(1)}kHz`
+        : `${Math.round(sy.cutoffHz)}Hz`;
+    const arpText =
+      this.synthArpLoopRate === 0 ? 'HOLD SUSTAIN' : `LOOP 1/${this.synthArpLoopRate}`;
+
+    let synthSubBodyHTML = '';
+    if (subTab === 'LOOP') {
+      const arpRates: Array<{ rate: 0 | 4 | 8 | 16; label: string; sub: string }> = [
+        { rate: 0, label: 'SUSTAIN', sub: 'HOLD NOTE' },
+        { rate: 4, label: '1/4 LOOP', sub: 'HOLD PULSE' },
+        { rate: 8, label: '1/8 ROLL', sub: 'HOLD ROLL' },
+        { rate: 16, label: '1/16 ACID', sub: 'HOLD ARP' },
+      ];
+      const voicings: Array<{ id: 'MONO' | 'CHORD' | 'POWER'; label: string }> = [
+        { id: 'MONO', label: 'BASS MONO' },
+        { id: 'CHORD', label: 'CLUB CHORD' },
+        { id: 'POWER', label: '5TH + OCT' },
+      ];
+      synthSubBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--4">
+          ${arpRates
+            .map(
+              (a) => `
+              <button type="button" class="sc-sub-btn ${this.synthArpLoopRate === a.rate ? 'is-active' : ''}" data-tactile-press="1" data-synth-arp="${a.rate}">
+                <strong class="sc-sub-btn-main">${a.label}</strong>
+                <small class="sc-sub-btn-sub">${a.sub}</small>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          ${voicings
+            .map(
+              (vm) => `
+              <button type="button" class="sc-sub-chip ${this.synthVoicingMode === vm.id ? 'is-active' : ''}" data-tactile-press="1" data-synth-voicing="${vm.id}">
+                ${vm.label}
+              </button>
+            `
+            )
+            .join('')}
+          <button type="button" class="sc-sub-chip ${this.synthHoldLatch ? 'is-active' : ''}" data-tactile-press="1" data-synth-latch="1">
+            ${this.synthHoldLatch ? '● LATCH ON' : 'HOLD LATCH'}
           </button>
-        `).join('')}
-      </section>
+        </div>
+      `;
+    } else if (subTab === 'FILTER') {
+      const filterBtns: Array<{ hz: number; res: number; label: string; sub: string; hold?: boolean }> = [
+        { hz: 260, res: 2.5, label: 'DEEP SUB', sub: '260Hz LPF' },
+        { hz: 950, res: 4.0, label: 'WARM MID', sub: '950Hz LPF' },
+        { hz: 2800, res: 5.2, label: 'OPEN LEAD', sub: '2.8kHz' },
+        { hz: 7600, res: 13.0, label: 'ACID PEAK', sub: 'TAP / HOLD', hold: true },
+      ];
+      const lfoQuick: Array<{ depth: number; target: SynthLfoTarget; div: SynthLfoRateDiv; label: string }> = [
+        { depth: 0, target: 'cutoff', div: '1/4', label: 'LFO OFF' },
+        { depth: 0.55, target: 'cutoff', div: '1/4', label: '1/4 PUMP' },
+        { depth: 0.72, target: 'cutoff', div: '1/8', label: '1/8 WOBBLE' },
+        { depth: 0.65, target: 'amp', div: '1/16', label: '1/16 GATE' },
+      ];
+      synthSubBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--4">
+          ${filterBtns
+            .map((fb) => {
+              const isNear = Math.abs(Math.log(sy.cutoffHz / fb.hz)) < 0.45;
+              const attr = fb.hold
+                ? `data-synth-flt-hold="${fb.hz}:${fb.res}"`
+                : `data-synth-flt-btn="${fb.hz}:${fb.res}"`;
+              return `
+                <button type="button" class="sc-sub-btn ${isNear ? 'is-active' : ''}" data-tactile-press="1" ${attr}>
+                  <strong class="sc-sub-btn-main">${fb.label}</strong>
+                  <small class="sc-sub-btn-sub">${fb.sub}</small>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          ${lfoQuick
+            .map((lq) => {
+              const active =
+                lq.depth === 0
+                  ? sy.lfoDepth < 0.08
+                  : sy.lfoDepth >= 0.3 && sy.lfoTarget === lq.target && sy.lfoRateDiv === lq.div;
+              return `
+                <button type="button" class="sc-sub-chip ${active ? 'is-active' : ''}" data-tactile-press="1" data-synth-lfo-quick="${lq.depth}:${lq.target}:${lq.div}">
+                  ${lq.label}
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (subTab === 'SOUND') {
+      const waves: { id: SynthWaveform; label: string }[] = [
+        { id: 'sawtooth', label: 'SAW WAVE' },
+        { id: 'square', label: 'SQUARE' },
+        { id: 'triangle', label: 'TRIANGLE' },
+        { id: 'sine', label: 'SUB SINE' },
+      ];
+      synthSubBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--3">
+          ${SYNTH_PRESETS.map(
+            (p, i) => `
+              <button type="button" class="sc-sub-btn ${sy.presetIndex === i ? 'is-active' : ''}" data-tactile-press="1" data-synth-preset="${i}">
+                <strong class="sc-sub-btn-main">0${i + 1} · ${escapeHtml(p.name)}</strong>
+                <small class="sc-sub-btn-sub">${sy.presetIndex === i ? 'LOADED' : 'TAP LOAD'}</small>
+              </button>
+            `
+          ).join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          ${waves
+            .map(
+              (w) => `
+              <button type="button" class="sc-sub-chip ${sy.waveform === w.id ? 'is-active' : ''}" data-tactile-press="1" data-synth-wave="${w.id}">
+                ${w.label}
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    } else if (subTab === 'SCALE') {
+      const scales: { id: SynthScaleMode; label: string; sub: string }[] = [
+        { id: 'MINOR', label: 'MINOR', sub: 'CLUB DARK' },
+        { id: 'MAJOR', label: 'MAJOR', sub: 'BRIGHT' },
+        { id: 'PENTA', label: 'PENTA', sub: 'MELODIC' },
+        { id: 'CHROMATIC', label: 'CHROM', sub: 'ALL 12' },
+      ];
+      const octaves = [2, 3, 4, 5];
+      synthSubBodyHTML = `
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--4">
+          ${scales
+            .map(
+              (sc) => `
+              <button type="button" class="sc-sub-btn ${sy.scaleLock === sc.id ? 'is-active' : ''}" data-tactile-press="1" data-synth-scale="${sc.id}">
+                <strong class="sc-sub-btn-main">${sc.label}</strong>
+                <small class="sc-sub-btn-sub">${sc.sub}</small>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          <button type="button" class="sc-sub-chip" data-tactile-press="1" data-synth-oct="-1">OCT −</button>
+          ${octaves
+            .map(
+              (oct) => `
+              <button type="button" class="sc-sub-chip ${sy.octave === oct ? 'is-active' : ''}" data-tactile-press="1" data-synth-oct-set="${oct}">
+                C${oct}
+              </button>
+            `
+            )
+            .join('')}
+          <button type="button" class="sc-sub-chip" data-tactile-press="1" data-synth-oct="1">OCT +</button>
+        </div>
+      `;
+    }
 
-      ${synthTuneHTML}
+    const suffixLabel =
+      this.synthVoicingMode === 'MONO'
+        ? 'BASS'
+        : this.synthVoicingMode === 'POWER'
+          ? '5TH'
+          : 'CHORD';
+    const actionHint = this.synthHoldLatch
+      ? 'TAP LATCH'
+      : this.synthArpLoopRate > 0
+        ? `HOLD 1/${this.synthArpLoopRate}`
+        : 'HOLD PLAY';
 
-      <section class="sc-synth-core-bar sc-synth-core-bar--studio">
-        <div class="sc-synth-scope-box sc-recess-well">
+    const polySynthHTML = `
+      <section class="sc-synth-status-strip">
+        <div class="sc-synth-scope-mini sc-recess-well">
           <canvas class="sc-synth-scope" data-canvas="synth-scope"></canvas>
-        </div>
-        <div class="sc-synth-macro-knobs">
-          ${renderKnobHTML({ id: 'synth-cutoff', label: 'CUTOFF', accent: pal.deckA, valueNorm: cutNorm, size: 56, readout: sy.cutoffHz >= 1000 ? `${(sy.cutoffHz / 1000).toFixed(1)}k` : `${Math.round(sy.cutoffHz)}Hz` })}
-          ${renderKnobHTML({ id: 'synth-res', label: 'RES', accent: pal.deckB, valueNorm: resNorm, size: 56, readout: sy.resonance.toFixed(1) })}
-          ${renderKnobHTML({ id: 'synth-rel', label: 'RELEASE', accent: pal.textPrimary, valueNorm: relNorm, size: 56, readout: `${Math.round(sy.releaseSec * 1000)}ms` })}
-          ${renderKnobHTML({ id: 'synth-vol', label: 'LEVEL', accent: pal.scopeActive, valueNorm: sy.volume, size: 56, readout: `${Math.round(sy.volume * 100)}%` })}
+          <div class="sc-synth-scope-meta">
+            <span class="sc-synth-badge">${escapeHtml(currentPresetName)}</span>
+            <span class="sc-synth-badge" data-el="synth-cutoff-badge">${cutoffText}</span>
+            <span class="sc-synth-badge">C${sy.octave} ${sy.scaleLock}</span>
+            <span class="sc-synth-badge sc-synth-badge--accent">${arpText}</span>
+          </div>
         </div>
       </section>
+
+      ${
+        subTab
+          ? `
+        <section class="sc-sub-panel" role="region" aria-label="Synth ${subTab} controls">
+          ${synthSubBodyHTML}
+        </section>
+      `
+          : ''
+      }
 
       <section class="sc-synth-keys-section sc-synth-keys-section--studio">
-        ${buildSynthPerformanceSurfaceHTML()}
+        <div class="sc-synth-pad-panel sc-synth-pad-panel--hero">
+          <div class="sc-synth-chord-grid sc-synth-chord-grid--hero" data-el="synth-pad-matrix" role="group" aria-label="8 Tactile Hold and Loop Synth Pads">
+            ${scaleNotes
+              .map((n, idx) => {
+                const offsets = getVoicingOffsets(idx);
+                const chordMidis = offsets.map((off) => n.midi + off).join(',');
+                const isActive =
+                  sy.activeNotes.includes(n.midi) || this.synthLatchedPadIdx === idx;
+                return `
+                  <button type="button"
+                    class="sc-synth-pad-cell sc-synth-pad-cell--hero ${isActive ? 'is-active' : ''}"
+                    data-synth-pad="${chordMidis}"
+                    data-synth-pad-idx="${idx}"
+                    data-pad-label="${n.label}">
+                    <div class="sc-synth-pad-top">
+                      <span class="sc-synth-pad-deg">${padDegrees[idx] ?? idx + 1} · ${padRoles[idx] ?? ''}</span>
+                      <span class="sc-synth-pad-mode">${actionHint}</span>
+                    </div>
+                    <strong class="sc-synth-pad-note">${n.label}</strong>
+                    <span class="sc-synth-pad-sub">${suffixLabel}</span>
+                  </button>`;
+              })
+              .join('')}
+          </div>
+        </div>
       </section>
     `;
 
-    const samplerModes: { id: SamplerPlaybackMode; label: string }[] = [
-      { id: 'oneshot', label: 'One-Shot' },
-      { id: 'loop', label: 'Loop' },
-      { id: 'reverse', label: 'Reverse' },
+    const samplerModes: { id: SamplerPlaybackMode; label: string; sub: string }[] = [
+      { id: 'oneshot', label: 'ONE-SHOT', sub: 'TAP TRIGGER' },
+      { id: 'loop', label: 'HOLD LOOP', sub: 'HOLD REPEAT' },
+      { id: 'reverse', label: 'REVERSE', sub: 'BACKSPIN' },
     ];
-    const smAtkNorm = Math.max(0, Math.min(1, (sm.attackSec - 0.002) / 0.5));
-    const smRelNorm = Math.max(0, Math.min(1, (sm.releaseSec - 0.01) / 1.5));
-
-    const samplerTuneHTML = this.synthTuneOpen
-      ? `
-        <section class="sc-tune-drawer">
-          <div class="sc-tune-row">
-            <div class="sc-seg-group">
-              ${samplerModes
-                .map(
-                  (m) => `
-                <button type="button" class="sc-seg-btn ${sm.playbackMode === m.id ? 'is-active' : ''}" data-sampler-mode="${m.id}">${m.label}</button>`
-                )
-                .join('')}
-            </div>
-            <button type="button" class="sc-mono-btn ${sm.chokeEnabled ? 'is-active' : ''}" data-sampler-choke="1">Choke</button>
-            <div class="sc-sampler-pitch-step">
-              <button type="button" class="sc-mono-btn" data-sampler-pitch="-1">−</button>
-              <strong data-el="sampler-pitch-val">${sm.pitchSemitones >= 0 ? `+${sm.pitchSemitones}` : sm.pitchSemitones} st</strong>
-              <button type="button" class="sc-mono-btn" data-sampler-pitch="1">+</button>
-            </div>
-            <div class="sc-synth-knob-row">
-              ${renderKnobHTML({ id: 'sampler-atk', label: 'ATK', accent: pal.textPrimary, valueNorm: smAtkNorm, size: 46, readout: `${Math.round(sm.attackSec * 1000)}ms` })}
-              ${renderKnobHTML({ id: 'sampler-rel', label: 'REL', accent: pal.textPrimary, valueNorm: smRelNorm, size: 46, readout: `${Math.round(sm.releaseSec * 1000)}ms` })}
-              ${renderKnobHTML({ id: 'sampler-vol', label: 'LEVEL', accent: pal.deckB, valueNorm: sm.volume, size: 46, readout: `${Math.round(sm.volume * 100)}%` })}
-            </div>
-          </div>
-        </section>
-      `
-      : '';
+    const pitchSteps = [-4, -2, 0, 2, 4];
 
     const samplerHTML = `
-      <section class="sc-sampler-minimal-bar sc-sampler-minimal-bar--edjing">
-        <div class="sc-sampler-source-group">
-          <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-sampler-grab="A">Deck A</button>
-          <button type="button" class="sc-mono-btn sc-mono-btn--b sc-touch-btn" data-sampler-grab="B">Deck B</button>
-          <button type="button" class="sc-mono-btn sc-touch-btn" data-sampler-load="1">+ File</button>
+      <section class="sc-sub-panel" role="region" aria-label="Sampler source and loop controls">
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--3">
+          <button type="button" class="sc-sub-btn" data-tactile-press="1" data-sampler-grab="A">
+            <strong class="sc-sub-btn-main">GRAB DECK A</strong>
+            <small class="sc-sub-btn-sub">8-BEAT SLICE</small>
+          </button>
+          <button type="button" class="sc-sub-btn" data-tactile-press="1" data-sampler-grab="B">
+            <strong class="sc-sub-btn-main">GRAB DECK B</strong>
+            <small class="sc-sub-btn-sub">8-BEAT SLICE</small>
+          </button>
+          <button type="button" class="sc-sub-btn" data-tactile-press="1" data-sampler-load="1">
+            <strong class="sc-sub-btn-main">+ AUDIO FILE</strong>
+            <small class="sc-sub-btn-sub">${escapeHtml(sm.sourceName.slice(0, 14))}</small>
+          </button>
         </div>
-        <span class="sc-sampler-src-label" data-el="sampler-src-label">${escapeHtml(sm.sourceName)}</span>
+        <div class="sc-sub-btn-grid sc-sub-btn-grid--3">
+          ${samplerModes
+            .map(
+              (m) => `
+              <button type="button" class="sc-sub-btn ${sm.playbackMode === m.id ? 'is-active' : ''}" data-tactile-press="1" data-sampler-mode="${m.id}">
+                <strong class="sc-sub-btn-main">${m.label}</strong>
+                <small class="sc-sub-btn-sub">${m.sub}</small>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="sc-sub-action-row">
+          <button type="button" class="sc-sub-chip ${sm.chokeEnabled ? 'is-active' : ''}" data-tactile-press="1" data-sampler-choke="1">CHOKE MONO</button>
+          ${pitchSteps
+            .map(
+              (st) => `
+              <button type="button" class="sc-sub-chip ${sm.pitchSemitones === st ? 'is-active' : ''}" data-tactile-press="1" data-sampler-pitch-set="${st}">
+                ${st > 0 ? `+${st} ST` : st === 0 ? '0 PITCH' : `${st} ST`}
+              </button>
+            `
+            )
+            .join('')}
+        </div>
       </section>
-
-      ${samplerTuneHTML}
 
       <section class="sc-sampler-wave-card">
         <canvas class="sc-sampler-wave-canvas" data-canvas="sampler-wave"></canvas>
@@ -3775,12 +3934,19 @@ export class SpectralCockpitUI {
           const isHot = sm.activeSliceIndex === idx;
           return `
             <button type="button" class="sc-sampler-pad sc-sampler-pad--edjing ${isHot ? 'is-active' : ''}" data-sampler-slice="${idx}">
-              <span class="sc-sampler-pad-idx">0${idx + 1}</span>
-              <strong class="sc-sampler-pad-label">Slice ${idx + 1}</strong>
+              <span class="sc-sampler-pad-idx">0${idx + 1} · ${sm.playbackMode === 'loop' ? 'HOLD LOOP' : 'TAP / HOLD'}</span>
+              <strong class="sc-sampler-pad-label">SLICE ${idx + 1}</strong>
             </button>`;
         }).join('')}
       </section>
     `;
+
+    const synthSubTabs: Array<{ id: Exclude<SynthSubTab, null>; label: string }> = [
+      { id: 'LOOP', label: 'LOOP / ARP' },
+      { id: 'FILTER', label: 'FILTER / FX' },
+      { id: 'SOUND', label: 'SOUND' },
+      { id: 'SCALE', label: 'SCALE / OCT' },
+    ];
 
     this.viewHost.innerHTML = `
       <div class="sc-synth-layout sc-minimal-workspace sc-edjing-workspace sc-studio-workspace">
@@ -3792,17 +3958,32 @@ export class SpectralCockpitUI {
           ${
             !isSampler
               ? `
-            <div class="sc-synth-oct-bar" role="group" aria-label="Keyboard octave">
-              <button type="button" class="sc-oct-key" data-synth-oct="-1" aria-label="Octave down">OCT −</button>
-              <span class="sc-oct-readout" data-el="synth-oct-val">C${sy.octave}</span>
-              <button type="button" class="sc-oct-key" data-synth-oct="1" aria-label="Octave up">OCT +</button>
+            <div class="sc-subtab-strip" role="tablist" aria-label="Synthesizer sub-menus">
+              ${synthSubTabs
+                .map(
+                  (t) => `
+                  <button type="button" class="sc-subtab-btn ${subTab === t.id ? 'is-active' : ''}" data-tactile-press="1" data-synth-subtab="${t.id}">
+                    <span>${t.label}</span>
+                  </button>
+                `
+                )
+                .join('')}
             </div>
           `
-              : ''
+              : `<span class="sc-sampler-src-label" data-el="sampler-src-label">${escapeHtml(sm.sourceName)}</span>`
           }
           <div class="sc-minimal-topbar-right">
-            <button type="button" class="sc-tune-toggle-btn sc-touch-btn ${this.synthTuneOpen ? 'is-active' : ''}" data-toggle-synth-tune="1">
-              Tune
+            ${
+              !isSampler
+                ? `
+              <button type="button" class="sc-route-btn sc-touch-btn ${this.synthHoldLatch ? 'is-active' : ''}" data-tactile-press="1" data-synth-latch="1" title="Latch notes hands-free on tap">
+                ${this.synthHoldLatch ? 'LATCH ON' : 'LATCH'}
+              </button>
+            `
+                : ''
+            }
+            <button type="button" class="sc-mono-btn sc-mono-btn--red sc-touch-btn" data-tactile-press="1" data-synth-panic="1" title="Stop all active synth/sampler voices">
+              STOP
             </button>
           </div>
         </header>
@@ -4718,42 +4899,220 @@ export class SpectralCockpitUI {
       });
     });
 
-    // Live 4-Stem Isolator Pads (Tap = instant mute/unmute, Double-Tap = instant SOLO)
+    // Live 4-Stem Isolator Pads (Quick Tap = toggle Mute, Hold >= 220ms = momentary SOLO while held)
     root.querySelectorAll<HTMLElement>('[data-deck-stem]').forEach((btn) => {
       const [deckRaw, keyRaw] = (btn.dataset.deckStem ?? '').split(':');
       const deck = deckRaw as DeckId;
       const key = keyRaw as StemKey;
-      let lastTap = 0;
+      let holdTimer = 0;
+      let soloedOnHold = false;
 
-      btn.addEventListener('click', () => {
-        const now = performance.now();
-        if (now - lastTap < 280) {
-          lastTap = 0;
-          this.engine.toggleStemSolo(deck, key);
-        } else {
-          lastTap = now;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        soloedOnHold = false;
+        window.clearTimeout(holdTimer);
+        holdTimer = window.setTimeout(() => {
+          soloedOnHold = true;
+          if (!this.engine.state.stems[deck][key].solo) {
+            this.engine.toggleStemSolo(deck, key);
+          }
+        }, 220);
+      });
+
+      const finishStemPad = (triggerTap: boolean) => {
+        window.clearTimeout(holdTimer);
+        if (soloedOnHold) {
+          soloedOnHold = false;
+          if (this.engine.state.stems[deck][key].solo) {
+            this.engine.toggleStemSolo(deck, key);
+          }
+          if (this.deckInlineTab[deck] === 'STEMS') {
+            this.syncDeckInlineSheetDom(deck);
+          }
+        } else if (triggerTap) {
           this.engine.toggleStemMute(deck, key);
+          if (this.deckInlineTab[deck] === 'STEMS') {
+            this.syncDeckInlineSheetDom(deck);
+          }
+        }
+      };
+
+      btn.addEventListener('pointerup', () => finishStemPad(true));
+      btn.addEventListener('pointercancel', () => finishStemPad(false));
+      btn.addEventListener('pointerleave', () => {
+        if (soloedOnHold) finishStemPad(false);
+        else window.clearTimeout(holdTimer);
+      });
+    });
+
+    // Reset all 4 stems on a deck to ON
+    root.querySelectorAll<HTMLElement>('[data-stems-reset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const deck = btn.dataset.stemsReset as DeckId;
+        const keys: StemKey[] = ['vocals', 'drums', 'bass', 'music'];
+        for (const k of keys) {
+          const st = this.engine.state.stems[deck][k];
+          if (st.mute) this.engine.toggleStemMute(deck, k);
+          if (st.solo) this.engine.toggleStemSolo(deck, k);
+          this.engine.setStemGain(deck, k, 0);
+        }
+        if (this.deckInlineTab[deck] === 'STEMS') {
+          this.syncDeckInlineSheetDom(deck);
         }
       });
     });
 
-    // Momentary Hold-to-Remix FX Pads (Press = blast FX, Release = snap dry)
+    // Dual Tap-to-Latch / Hold-for-Momentary FX Pads
     root.querySelectorAll<HTMLElement>('[data-deck-fx]').forEach((btn) => {
       const fx = btn.dataset.deckFx as ActiveFxName;
+      let downAt = 0;
       let held = false;
+      let wasAlreadyActive = false;
+
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         held = true;
+        downAt = performance.now();
+        wasAlreadyActive = this.engine.state.activeFx === fx;
         btn.setPointerCapture?.(e.pointerId);
         this.engine.setFxMomentary(fx);
       });
+
       const releaseFx = () => {
         if (!held) return;
         held = false;
-        this.engine.setFxMomentary(null);
+        const elapsed = performance.now() - downAt;
+        if (elapsed < 190) {
+          // Quick tap: toggle latch on/off
+          this.engine.setFxMomentary(wasAlreadyActive ? null : fx);
+        } else {
+          // Hold release: snap back to dry
+          this.engine.setFxMomentary(null);
+        }
       };
       btn.addEventListener('pointerup', releaseFx);
       btn.addEventListener('pointercancel', releaseFx);
+    });
+
+    // Momentary Hold / Quick-Tap Filter Sweep Buttons (LPF HOLD / HPF HOLD / FLAT 0%)
+    root.querySelectorAll<HTMLElement>('[data-deck-flt-hold]').forEach((btn) => {
+      const [deckRaw, posRaw] = (btn.dataset.deckFltHold ?? '').split(':');
+      const deck = deckRaw as DeckId;
+      const targetPos = Number(posRaw) || 0.5;
+      let downAt = 0;
+      let held = false;
+      let prevPos = 0.5;
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        held = true;
+        downAt = performance.now();
+        prevPos = this.engine.state.decks[deck].filter;
+        btn.setPointerCapture?.(e.pointerId);
+        this.engine.setDeckFilter(deck, targetPos);
+        btn.classList.add('is-active');
+      });
+
+      const releaseFlt = () => {
+        if (!held) return;
+        held = false;
+        const elapsed = performance.now() - downAt;
+        if (elapsed < 190 && Math.abs(prevPos - targetPos) < 0.08) {
+          this.engine.setDeckFilter(deck, 0.5);
+          btn.classList.remove('is-active');
+        } else if (elapsed >= 190) {
+          this.engine.setDeckFilter(deck, 0.5);
+          btn.classList.remove('is-active');
+        }
+      };
+      btn.addEventListener('pointerup', releaseFlt);
+      btn.addEventListener('pointercancel', releaseFlt);
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-deck-flt-reset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const deck = btn.dataset.deckFltReset as DeckId;
+        this.engine.setDeckFilter(deck, 0.5);
+        if (this.deckInlineTab[deck] === 'FX') {
+          this.syncDeckInlineSheetDom(deck);
+        }
+      });
+    });
+
+    // Dual Tap-to-Kill / Hold-for-Momentary-Cut EQ Buttons
+    root.querySelectorAll<HTMLElement>('[data-eq-kill-hold]').forEach((btn) => {
+      const [deckRaw, bandRaw] = (btn.dataset.eqKillHold ?? '').split(':');
+      const deck = deckRaw as DeckId;
+      const band = bandRaw as 'low' | 'mid' | 'high';
+      let downAt = 0;
+      let held = false;
+      let wasKilledBefore = false;
+
+      const isBandKilled = (): boolean => {
+        const d = this.engine.state.decks[deck];
+        return band === 'low' ? d.killLow : band === 'mid' ? d.killMid : d.killHigh;
+      };
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        held = true;
+        downAt = performance.now();
+        wasKilledBefore = isBandKilled();
+        btn.setPointerCapture?.(e.pointerId);
+        if (!wasKilledBefore) {
+          this.engine.toggleDeckEQKill(deck, band);
+        }
+      });
+
+      const releaseKill = () => {
+        if (!held) return;
+        held = false;
+        const elapsed = performance.now() - downAt;
+        if (elapsed < 190) {
+          // Quick tap: if it was already killed before press, unkill it now
+          if (wasKilledBefore && isBandKilled()) {
+            this.engine.toggleDeckEQKill(deck, band);
+          }
+        } else {
+          // Hold release: restore band back on beat drop
+          if (isBandKilled()) {
+            this.engine.toggleDeckEQKill(deck, band);
+          }
+        }
+        if (this.deckInlineTab[deck] === 'EQ') {
+          this.syncDeckInlineSheetDom(deck);
+        }
+      };
+      btn.addEventListener('pointerup', releaseKill);
+      btn.addEventListener('pointercancel', releaseKill);
+    });
+
+    // 1-Tap Smartphone EQ Tone Presets (BASS +6dB · VOCAL AIR · FLAT 0dB)
+    root.querySelectorAll<HTMLElement>('[data-eq-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [deckRaw, preset] = (btn.dataset.eqPreset ?? '').split(':');
+        const deck = deckRaw as DeckId;
+        const d = this.engine.state.decks[deck];
+        if (d.killLow) this.engine.toggleDeckEQKill(deck, 'low');
+        if (d.killMid) this.engine.toggleDeckEQKill(deck, 'mid');
+        if (d.killHigh) this.engine.toggleDeckEQKill(deck, 'high');
+        if (preset === 'bass') {
+          this.engine.setDeckEQ(deck, 'low', 6);
+          this.engine.setDeckEQ(deck, 'mid', 0);
+          this.engine.setDeckEQ(deck, 'high', 0);
+        } else if (preset === 'vocal') {
+          this.engine.setDeckEQ(deck, 'low', -2.5);
+          this.engine.setDeckEQ(deck, 'mid', 4.5);
+          this.engine.setDeckEQ(deck, 'high', 3.5);
+        } else {
+          this.engine.setDeckEQ(deck, 'low', 0);
+          this.engine.setDeckEQ(deck, 'mid', 0);
+          this.engine.setDeckEQ(deck, 'high', 0);
+        }
+        if (this.deckInlineTab[deck] === 'EQ') {
+          this.syncDeckInlineSheetDom(deck);
+        }
+      });
     });
 
     // Center Console Bipolar Color Filter Touch Bars (Drag LPF/HPF, Double-tap = 0.5 reset)
@@ -5761,10 +6120,130 @@ export class SpectralCockpitUI {
       });
     });
 
-    // SYNTH & 8-SLICE SAMPLER INTERACTIONS
+    // SYNTH & 8-SLICE SAMPLER INTERACTIONS (Smartphone Tap/Hold Sub-Menus & Pads)
+    root.querySelectorAll<HTMLElement>('[data-groove-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.grooveSubtab as Exclude<GrooveSubTab, null>;
+        this.grooveSubTab = this.grooveSubTab === tab ? null : tab;
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-builder-style-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.builderStyleIdx) || 0;
+        this.engine.setBuilderStyle(idx);
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-builder-swing-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.dataset.builderSwingBtn) || 0;
+        this.engine.setBuilderSwing(val);
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.synthSubtab as Exclude<SynthSubTab, null>;
+        this.synthSubTab = this.synthSubTab === tab ? null : tab;
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-arp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rate = Number(btn.dataset.synthArp) as 0 | 4 | 8 | 16;
+        this.synthArpLoopRate = rate;
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-latch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.synthHoldLatch = !this.synthHoldLatch;
+        if (!this.synthHoldLatch) {
+          this.stopSynthArpLoop();
+          this.synthLatchedMidis = [];
+          this.synthLatchedPadIdx = -1;
+          this.engine.synthAllNotesOff();
+        }
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-flt-btn]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const [hzStr, resStr] = (btn.dataset.synthFltBtn ?? '').split(':');
+        const hz = Number(hzStr) || 1200;
+        const res = Number(resStr) || 4.0;
+        this.engine.setSynthParam('cutoffHz', hz);
+        this.engine.setSynthParam('resonance', res);
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-flt-hold]').forEach((btn) => {
+      const [hzStr, resStr] = (btn.dataset.synthFltHold ?? '').split(':');
+      const targetHz = Number(hzStr) || 7600;
+      const targetRes = Number(resStr) || 13.0;
+      let held = false;
+      let downAt = 0;
+      let prevHz = 1400;
+      let prevRes = 4.0;
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        held = true;
+        downAt = performance.now();
+        prevHz = this.engine.state.synth.cutoffHz;
+        prevRes = this.engine.state.synth.resonance;
+        btn.setPointerCapture?.(e.pointerId);
+        btn.classList.add('is-active');
+        this.engine.setSynthParam('cutoffHz', targetHz);
+        this.engine.setSynthParam('resonance', targetRes);
+        const badge = root.querySelector<HTMLElement>('[data-el="synth-cutoff-badge"]');
+        if (badge) badge.textContent = `${(targetHz / 1000).toFixed(1)}kHz ACID`;
+      });
+
+      const releaseAcidHold = () => {
+        if (!held) return;
+        held = false;
+        const elapsed = performance.now() - downAt;
+        if (elapsed >= 190) {
+          const restoreHz = prevHz > 5000 ? 1200 : prevHz;
+          const restoreRes = prevRes > 9 ? 4.2 : prevRes;
+          this.engine.setSynthParam('cutoffHz', restoreHz);
+          this.engine.setSynthParam('resonance', restoreRes);
+        }
+        this.renderActiveView();
+      };
+      btn.addEventListener('pointerup', releaseAcidHold);
+      btn.addEventListener('pointercancel', releaseAcidHold);
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-lfo-quick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [depthStr, targetStr, divStr] = (btn.dataset.synthLfoQuick ?? '').split(':');
+        this.engine.setSynthParam('lfoDepth', Number(depthStr) || 0);
+        if (targetStr) this.engine.setSynthLfoTarget(targetStr as SynthLfoTarget);
+        if (divStr) this.engine.setSynthLfoRateDiv(divStr as SynthLfoRateDiv);
+        this.renderActiveView();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-synth-oct-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const oct = Number(btn.dataset.synthOctSet);
+        if (Number.isFinite(oct)) {
+          this.engine.setSynthOctave(oct);
+        }
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-sampler-pitch-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const st = Number(btn.dataset.samplerPitchSet);
+        if (Number.isFinite(st)) {
+          this.engine.setSamplerPitch(st);
+        }
+      });
+    });
     root.querySelectorAll<HTMLElement>('[data-synth-mode]').forEach((btn) => {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        this.stopSynthArpLoop();
         this.engine.setSynthMode(btn.dataset.synthMode as SynthMode);
       });
     });
@@ -5810,7 +6289,13 @@ export class SpectralCockpitUI {
     root.querySelectorAll<HTMLElement>('[data-synth-panic]').forEach((btn) => {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        this.stopSynthArpLoop();
+        this.synthLatchedMidis = [];
+        this.synthLatchedPadIdx = -1;
         this.engine.synthAllNotesOff();
+        root
+          .querySelectorAll<HTMLElement>('[data-synth-pad]')
+          .forEach((p) => p.classList.remove('is-active'));
         this.showToast('All Synth voices silenced', 'violet');
       });
     });
@@ -5821,117 +6306,20 @@ export class SpectralCockpitUI {
         const mode = btn.dataset.synthVoicing as 'MONO' | 'CHORD' | 'POWER';
         if (mode && mode !== this.synthVoicingMode) {
           this.synthVoicingMode = mode;
+          this.stopSynthArpLoop();
+          this.synthLatchedMidis = [];
+          this.synthLatchedPadIdx = -1;
           this.engine.synthAllNotesOff();
           this.renderActiveView();
         }
       });
     });
 
-    // Live X/Y Acid & Chord Touch Surface (X = Scale Pitch, Y = Resonant Filter Cutoff)
-    const xySurface = root.querySelector<HTMLElement>('[data-synth-xy]');
-    if (xySurface) {
-      const parsedNotes = (xySurface.dataset.xyNotes ?? '')
-        .split(',')
-        .filter(Boolean)
-        .map((pair) => {
-          const [mStr, lbl] = pair.split(':');
-          return { midi: Number(mStr), label: lbl || '' };
-        });
-      const puckEl = xySurface.querySelector<HTMLElement>('[data-el="synth-xy-puck"]');
-      const cxEl = xySurface.querySelector<HTMLElement>('[data-el="synth-xy-cx"]');
-      const cyEl = xySurface.querySelector<HTMLElement>('[data-el="synth-xy-cy"]');
-      const readoutEl = xySurface.querySelector<HTMLElement>('[data-el="synth-xy-readout"]');
-
-      let activeXyPointer: number | null = null;
-      let activeXyMidis: number[] = [];
-      let cachedRect: DOMRect | null = null;
-
-      const buildXyChord = (baseMidi: number): number[] => {
-        if (this.synthVoicingMode === 'MONO') return [baseMidi];
-        if (this.synthVoicingMode === 'POWER') return [baseMidi, baseMidi + 7, baseMidi + 12];
-        return [baseMidi, baseMidi + 3, baseMidi + 7];
-      };
-
-      const releaseXyVoices = (): void => {
-        for (const m of activeXyMidis) {
-          this.engine.synthNoteOff(m);
-        }
-        activeXyMidis = [];
-      };
-
-      const updateXyAt = (clientX: number, clientY: number): void => {
-        if (!cachedRect || parsedNotes.length === 0) return;
-        const nx = Math.max(0, Math.min(1, (clientX - cachedRect.left) / Math.max(1, cachedRect.width)));
-        const ny = Math.max(0, Math.min(1, 1 - (clientY - cachedRect.top) / Math.max(1, cachedRect.height)));
-
-        const idx = Math.min(parsedNotes.length - 1, Math.floor(nx * parsedNotes.length));
-        const target = parsedNotes[idx];
-        const nextMidis = buildXyChord(target.midi);
-
-        const cutoffHz = 120 * Math.pow(12000 / 120, ny);
-        this.engine.setSynthParam('cutoffHz', cutoffHz);
-
-        const changed =
-          nextMidis.length !== activeXyMidis.length ||
-          nextMidis.some((m, i) => m !== activeXyMidis[i]);
-        if (changed) {
-          releaseXyVoices();
-          activeXyMidis = nextMidis;
-          const vel = 0.62 + ny * 0.36;
-          for (const m of activeXyMidis) {
-            void this.engine.synthNoteOn(m, vel);
-          }
-        }
-
-        const pxPct = (nx * 100).toFixed(2);
-        const pyPct = ((1 - ny) * 100).toFixed(2);
-        if (puckEl) {
-          puckEl.style.left = `${pxPct}%`;
-          puckEl.style.top = `${pyPct}%`;
-        }
-        if (cxEl) cxEl.style.left = `${pxPct}%`;
-        if (cyEl) cyEl.style.top = `${pyPct}%`;
-        if (readoutEl) {
-          const hzText = cutoffHz >= 1000 ? `${(cutoffHz / 1000).toFixed(1)}kHz` : `${Math.round(cutoffHz)}Hz`;
-          readoutEl.textContent = `${target.label} · ${this.synthVoicingMode} · ${hzText}`;
-        }
-      };
-
-      xySurface.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        cachedRect = xySurface.getBoundingClientRect();
-        activeXyPointer = e.pointerId;
-        xySurface.setPointerCapture(e.pointerId);
-        xySurface.classList.add('is-active');
-        updateXyAt(e.clientX, e.clientY);
-      });
-
-      xySurface.addEventListener('pointermove', (e) => {
-        if (activeXyPointer !== e.pointerId) return;
-        e.preventDefault();
-        updateXyAt(e.clientX, e.clientY);
-      });
-
-      const endXy = (e: PointerEvent) => {
-        if (activeXyPointer !== e.pointerId) return;
-        activeXyPointer = null;
-        cachedRect = null;
-        if (xySurface.hasPointerCapture(e.pointerId)) {
-          xySurface.releasePointerCapture(e.pointerId);
-        }
-        xySurface.classList.remove('is-active');
-        releaseXyVoices();
-        if (readoutEl) readoutEl.textContent = 'SLIDE X PITCH · Y FILTER';
-      };
-
-      xySurface.addEventListener('pointerup', endXy);
-      xySurface.addEventListener('pointercancel', endXy);
-    }
-
-    // 8-Pad Tactile Chord & Bass Matrix (Multi-Touch + Slide Glissando)
+    // 8-Pad Tactile Chord & Bass Matrix (Multi-Touch + Slide Glissando + Loop/Arp + Hold Latch)
     const padMatrixEl = root.querySelector<HTMLElement>('[data-el="synth-pad-matrix"]');
     if (padMatrixEl) {
       interface CachedPadCell {
+        idx: number;
         midis: number[];
         el: HTMLElement;
         left: number;
@@ -5940,18 +6328,19 @@ export class SpectralCockpitUI {
         bottom: number;
       }
 
-      const activePadPointers = new Map<number, { midis: number[]; el: HTMLElement }>();
+      const activePadPointers = new Map<number, { idx: number; midis: number[]; el: HTMLElement }>();
       let cachedPads: CachedPadCell[] = [];
 
       const refreshPadCache = (): void => {
         cachedPads = [];
-        padMatrixEl.querySelectorAll<HTMLElement>('[data-synth-pad]').forEach((el) => {
+        padMatrixEl.querySelectorAll<HTMLElement>('[data-synth-pad]').forEach((el, i) => {
           const r = el.getBoundingClientRect();
           const midis = (el.dataset.synthPad ?? '')
             .split(',')
             .map((v) => Number(v))
             .filter((n) => Number.isFinite(n));
           cachedPads.push({
+            idx: Number(el.dataset.synthPadIdx ?? i),
             midis,
             el,
             left: r.left,
@@ -5984,17 +6373,54 @@ export class SpectralCockpitUI {
         return false;
       };
 
+      const triggerPadNotes = (midis: number[]) => {
+        if (this.synthArpLoopRate > 0) {
+          this.startSynthArpLoop(midis);
+        } else {
+          this.stopSynthArpLoop();
+          for (const m of midis) {
+            void this.engine.synthNoteOn(m, 0.88);
+          }
+        }
+      };
+
       padMatrixEl.addEventListener('pointerdown', (e) => {
         if (activePadPointers.size === 0) refreshPadCache();
         const hit = findPadAt(e.clientX, e.clientY);
         if (!hit) return;
         e.preventDefault();
-        padMatrixEl.setPointerCapture(e.pointerId);
-        activePadPointers.set(e.pointerId, { midis: hit.midis, el: hit.el });
-        hit.el.classList.add('is-active');
-        for (const m of hit.midis) {
-          void this.engine.synthNoteOn(m, 0.88);
+
+        // In HOLD LATCH mode, tapping the already-latched pad turns it off
+        if (this.synthHoldLatch && this.synthLatchedPadIdx === hit.idx && activePadPointers.size === 0) {
+          this.stopSynthArpLoop();
+          for (const m of this.synthLatchedMidis) {
+            this.engine.synthNoteOff(m);
+          }
+          this.synthLatchedMidis = [];
+          this.synthLatchedPadIdx = -1;
+          hit.el.classList.remove('is-active');
+          return;
         }
+
+        // Release any previous latched notes when pressing a new pad
+        if (this.synthLatchedMidis.length > 0) {
+          this.stopSynthArpLoop();
+          for (const m of this.synthLatchedMidis) {
+            this.engine.synthNoteOff(m);
+          }
+          padMatrixEl
+            .querySelectorAll<HTMLElement>('[data-synth-pad]')
+            .forEach((p) => p.classList.remove('is-active'));
+        }
+
+        padMatrixEl.setPointerCapture(e.pointerId);
+        activePadPointers.set(e.pointerId, { idx: hit.idx, midis: hit.midis, el: hit.el });
+        hit.el.classList.add('is-active');
+        if (this.synthHoldLatch) {
+          this.synthLatchedMidis = [...hit.midis];
+          this.synthLatchedPadIdx = hit.idx;
+        }
+        triggerPadNotes(hit.midis);
       });
 
       padMatrixEl.addEventListener('pointermove', (e) => {
@@ -6010,11 +6436,13 @@ export class SpectralCockpitUI {
             this.engine.synthNoteOff(m);
           }
         }
-        activePadPointers.set(e.pointerId, { midis: hit.midis, el: hit.el });
+        activePadPointers.set(e.pointerId, { idx: hit.idx, midis: hit.midis, el: hit.el });
         hit.el.classList.add('is-active');
-        for (const m of hit.midis) {
-          void this.engine.synthNoteOn(m, 0.88);
+        if (this.synthHoldLatch) {
+          this.synthLatchedMidis = [...hit.midis];
+          this.synthLatchedPadIdx = hit.idx;
         }
+        triggerPadNotes(hit.midis);
       });
 
       const releasePad = (e: PointerEvent) => {
@@ -6024,16 +6452,24 @@ export class SpectralCockpitUI {
         if (padMatrixEl.hasPointerCapture(e.pointerId)) {
           padMatrixEl.releasePointerCapture(e.pointerId);
         }
+
+        if (this.synthHoldLatch && this.synthLatchedPadIdx === entry.idx) {
+          // Keep playing hands-free when Hold Latch is active!
+          if (activePadPointers.size === 0) cachedPads = [];
+          return;
+        }
+
         if (!isElHeldByOtherPad(entry.el, e.pointerId)) {
           entry.el.classList.remove('is-active');
+        }
+        if (activePadPointers.size === 0) {
+          this.stopSynthArpLoop();
+          cachedPads = [];
         }
         for (const m of entry.midis) {
           if (!isMidiHeldByOtherPad(m, e.pointerId)) {
             this.engine.synthNoteOff(m);
           }
-        }
-        if (activePadPointers.size === 0) {
-          cachedPads = [];
         }
       };
 
@@ -6092,6 +6528,57 @@ export class SpectralCockpitUI {
         },
       });
     });
+  }
+
+  private startSynthArpLoop(midis: number[]): void {
+    this.stopSynthArpLoop();
+    if (midis.length === 0) return;
+
+    const s = this.engine.state;
+    const bpm = Math.max(70, Math.min(200, s.decks.A.bpm || 124));
+    const beatMs = 60000 / bpm;
+    const stepMs =
+      this.synthArpLoopRate === 16
+        ? beatMs / 4
+        : this.synthArpLoopRate === 8
+          ? beatMs / 2
+          : beatMs;
+    const gateMs = Math.max(36, Math.round(stepMs * 0.62));
+    let stepCursor = 0;
+
+    const firePulse = () => {
+      if (this.synthVoicingMode === 'CHORD' && this.synthArpLoopRate < 16) {
+        for (const m of midis) {
+          void this.engine.synthNoteOn(m, 0.9);
+        }
+        window.setTimeout(() => {
+          for (const m of midis) {
+            this.engine.synthNoteOff(m);
+          }
+        }, gateMs);
+      } else {
+        const arpPool =
+          midis.length > 1
+            ? [...midis, midis[0] + 12]
+            : [midis[0], midis[0] + 12, midis[0] + 7, midis[0]];
+        const note = arpPool[stepCursor % arpPool.length];
+        stepCursor++;
+        void this.engine.synthNoteOn(note, 0.92);
+        window.setTimeout(() => {
+          this.engine.synthNoteOff(note);
+        }, gateMs);
+      }
+    };
+
+    firePulse();
+    this.synthArpTimer = window.setInterval(firePulse, Math.max(55, Math.round(stepMs)));
+  }
+
+  private stopSynthArpLoop(): void {
+    if (this.synthArpTimer) {
+      window.clearInterval(this.synthArpTimer);
+      this.synthArpTimer = 0;
+    }
   }
 
   private async handleLoadLocalCrateItem(id: string, deckId: DeckId): Promise<void> {
@@ -6610,18 +7097,29 @@ export class SpectralCockpitUI {
         s.recorder.isRecording ? formatTime(s.recorder.durationSec) : 'REC'
       );
 
-      // Per-deck quick tab active dot telemetry (FX / LOOP / EQ / CUES)
+      // Per-deck quick tab active dot telemetry (LOOP / FX / STEMS / EQ / CUES)
       const syncTabDots = (deckId: DeckId, d: DeckRuntimeState) => {
-        this.toggleClass(
-          `wedj-dot-${deckId}-fx`,
-          'is-lit',
-          s.activeFx !== null || Math.abs(d.filter - 0.5) > 0.04
-        );
+        const stDeck = s.stems[deckId];
+        const stemsMod =
+          stDeck.vocals.mute ||
+          stDeck.drums.mute ||
+          stDeck.bass.mute ||
+          stDeck.music.mute ||
+          stDeck.vocals.solo ||
+          stDeck.drums.solo ||
+          stDeck.bass.solo ||
+          stDeck.music.solo;
         this.toggleClass(
           `wedj-dot-${deckId}-loop`,
           'is-lit',
           d.loopBeats > 0 || d.loopRollBeats > 0
         );
+        this.toggleClass(
+          `wedj-dot-${deckId}-fx`,
+          'is-lit',
+          s.activeFx !== null || Math.abs(d.filter - 0.5) > 0.04
+        );
+        this.toggleClass(`wedj-dot-${deckId}-stems`, 'is-lit', stemsMod);
         this.toggleClass(
           `wedj-dot-${deckId}-eq`,
           'is-lit',
@@ -6669,7 +7167,7 @@ export class SpectralCockpitUI {
             this.toggleClass(`rpad-cue-${deckId}-${i}`, 'is-armed', d.hotCues[i] !== null);
           }
         } else if (activeMode === 'LOOP') {
-          const beatsArr = [0.5, 1, 2, 4, 8];
+          const beatsArr = [0.25, 0.5, 1, 2, 4, 8];
           for (let i = 0; i < beatsArr.length; i++) {
             const b = beatsArr[i];
             this.toggleClass(`rpad-loop-${deckId}-${b}`, 'is-active', d.loopBeats === b);

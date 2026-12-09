@@ -7,6 +7,21 @@
  * - Full prefers-reduced-motion compliance
  */
 
+export const EASE = {
+  outQuint: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  spring: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+  standard: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+} as const;
+
+export const MOTION = {
+  pressIn: { duration: 60, easing: EASE.standard },
+  pressOut: { duration: 115, easing: EASE.spring },
+  ui: { duration: 130, easing: EASE.standard },
+  page: { duration: 220, easing: EASE.outQuint },
+  accent: { duration: 220, easing: EASE.standard },
+  ambient: { duration: 320, easing: EASE.outQuint },
+} as const;
+
 export function isReducedMotionPreferred(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
@@ -14,32 +29,123 @@ export function isReducedMotionPreferred(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+export const prefersReducedMotion = isReducedMotionPreferred;
+
 /**
- * Directional 130ms WAAPI page entrance without offsetWidth / display reflows.
+ * Unified WAAPI tactile press/release (60ms press-in / 115ms spring release).
+ */
+export function animatePress(el: HTMLElement, down: boolean, scale = 0.95): Animation | null {
+  if (prefersReducedMotion() || typeof el.animate !== 'function') {
+    el.style.transform = '';
+    return null;
+  }
+  if (down) {
+    return el.animate(
+      [{ transform: 'scale(1)' }, { transform: `scale(${scale})` }],
+      { ...MOTION.pressIn, fill: 'forwards' }
+    );
+  }
+  const anim = el.animate(
+    [{ transform: `scale(${scale})` }, { transform: 'scale(1)' }],
+    { ...MOTION.pressOut, fill: 'none' }
+  );
+  anim.onfinish = () => {
+    el.style.transform = '';
+  };
+  return anim;
+}
+
+/**
+ * 220ms directional WAAPI page entrance without layout reflows.
+ */
+export function animatePageIn(
+  el: HTMLElement | null,
+  sign: -1 | 1,
+  previousAnim?: Animation | null
+): Animation | null {
+  previousAnim?.cancel();
+  if (!el || prefersReducedMotion() || typeof el.animate !== 'function') {
+    return null;
+  }
+  return el.animate(
+    [
+      { opacity: 0.25, transform: `translate3d(${16 * sign}px, 0, 0)` },
+      { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+    ],
+    {
+      ...MOTION.page,
+      fill: 'none',
+    }
+  );
+}
+
+/**
+ * Directional WAAPI page entrance (alias used by SpectralCockpitUI).
  */
 export function runDirectionalPageTransition(
   enteringEl: HTMLElement | null,
   direction: 1 | -1,
   previousAnim?: Animation | null
 ): Animation | null {
-  previousAnim?.cancel();
-  if (!enteringEl || isReducedMotionPreferred() || typeof enteringEl.animate !== 'function') {
+  return animatePageIn(enteringEl, direction, previousAnim);
+}
+
+/**
+ * Glides the active navigation indicator purely via GPU translate3d (135ms).
+ */
+export function animateIndicator(
+  el: HTMLElement | null,
+  y: number,
+  fromY = y,
+  previousAnim?: Animation | null
+): Animation | null {
+  return glideSidebarRail(el, fromY, y, previousAnim);
+}
+
+/**
+ * Triggers smooth 220ms @property --accent-page CSS migration on root.
+ */
+export function animateAccentChange(root: HTMLElement, color: string): void {
+  root.style.setProperty('--accent-page', color);
+}
+
+/**
+ * Zero-Reflow FLIP transition for layout switches (e.g., [Pads | Steps] toggle in Groove).
+ * 1. First: read DOMRect before state change
+ * 2. Last: mutate DOM & read DOMRect after
+ * 3. Invert + 4. Play: animate delta via WAAPI transform (220ms --ease-out-quint)
+ */
+export function runFlipTransition(
+  el: HTMLElement | null,
+  mutateDom: () => void
+): Animation | null {
+  if (!el || prefersReducedMotion() || typeof el.animate !== 'function') {
+    mutateDom();
     return null;
   }
-  return enteringEl.animate(
+  const first = el.getBoundingClientRect();
+  mutateDom();
+  const last = el.getBoundingClientRect();
+  const dx = first.left - last.left;
+  const dy = first.top - last.top;
+  const sx = last.width > 0 ? first.width / last.width : 1;
+  const sy = last.height > 0 ? first.height / last.height : 1;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) {
+    return null;
+  }
+  return el.animate(
     [
       {
-        opacity: 0.25,
-        transform: `translate3d(${direction * 16}px, 0, 0)`,
+        transformOrigin: 'top left',
+        transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
       },
       {
-        opacity: 1,
-        transform: 'translate3d(0, 0, 0)',
+        transformOrigin: 'top left',
+        transform: 'translate3d(0, 0, 0) scale(1, 1)',
       },
     ],
     {
-      duration: 130,
-      easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+      ...MOTION.page,
       fill: 'none',
     }
   );
@@ -75,7 +181,7 @@ export function glideSidebarRail(
     ],
     {
       duration: 135,
-      easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+      easing: EASE.outQuint,
       fill: 'forwards',
     }
   );
@@ -94,33 +200,11 @@ export function glideSidebarRail(
  * Instant 60ms press compression + 115ms tactile release strictly on GPU transform.
  */
 export function triggerTactilePress(el: HTMLElement, scale = 0.95): void {
-  if (isReducedMotionPreferred() || typeof el.animate !== 'function') return;
-  el.animate(
-    [{ transform: 'scale(1)' }, { transform: `scale(${scale})` }],
-    {
-      duration: 60,
-      easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-      fill: 'forwards',
-    }
-  );
+  animatePress(el, true, scale);
 }
 
 export function releaseTactilePress(el: HTMLElement, fromScale = 0.95): void {
-  if (isReducedMotionPreferred() || typeof el.animate !== 'function') {
-    el.style.transform = '';
-    return;
-  }
-  const anim = el.animate(
-    [{ transform: `scale(${fromScale})` }, { transform: 'scale(1)' }],
-    {
-      duration: 115,
-      easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-      fill: 'none',
-    }
-  );
-  anim.onfinish = () => {
-    el.style.transform = '';
-  };
+  animatePress(el, false, fromScale);
 }
 
 export interface CachedPointerSample {
