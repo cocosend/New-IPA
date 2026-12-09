@@ -1,5 +1,6 @@
 import {
   ActiveFxName,
+  AutoRemixPreset,
   BuilderPresetPayload,
   CockpitEngineState,
   CockpitSessionPayload,
@@ -10,6 +11,8 @@ import {
   NoteRepeatRate,
   PadViewMode,
   SamplerPlaybackMode,
+  SetTrackItem,
+  SetTransitionInsight,
   SpectralBin,
   StemChannelState,
   StemKey,
@@ -18,6 +21,7 @@ import {
   SynthMode,
   SynthScaleMode,
   SynthWaveform,
+  TenTrackSetState,
 } from '../types';
 import {
   analyzeAudioBufferBpm,
@@ -27,6 +31,7 @@ import {
   extractSpectralWaveform,
   synthesizeNightCircuit,
   synthesizeRetroCoast,
+  synthesizeSetTrackBuffer,
 } from './beatwaveSynth';
 import { BUILDER_STYLES, DRUM_PADS, buildPattern64 } from './grooveBuilder';
 import {
@@ -125,6 +130,297 @@ function createInitialStems(): Record<StemKey, StemChannelState> {
       solo: false,
       mute: false,
     },
+  };
+}
+
+function parseCamelotCode(code: string): { num: number; letter: 'A' | 'B' } {
+  const m = /^(\d{1,2})([AB])$/i.exec(code.trim());
+  if (!m) return { num: 8, letter: 'A' };
+  const num = Math.max(1, Math.min(12, parseInt(m[1], 10)));
+  const letter = m[2].toUpperCase() === 'B' ? 'B' : 'A';
+  return { num, letter };
+}
+
+function analyzeTransitionPair(
+  from: SetTrackItem,
+  to: SetTrackItem
+): SetTransitionInsight {
+  const c1 = parseCamelotCode(from.camelotKey);
+  const c2 = parseCamelotCode(to.camelotKey);
+  const rawDiff = (c2.num - c1.num + 12) % 12;
+  const wheelDist = Math.min(rawDiff, 12 - rawDiff);
+  const sameLetter = c1.letter === c2.letter;
+  const bpmDelta = Number((to.bpm - from.bpm).toFixed(1));
+  const absBpm = Math.abs(bpmDelta);
+
+  let harmonicScore = 76;
+  let camelotTag: SetTransitionInsight['camelotTag'] = 'BRIDGE';
+  let camelotRelation = `${from.camelotKey} → ${to.camelotKey} · Мост`;
+  let recommendedStyle: MixAutoStyle = 'FILTER_SWEEP';
+
+  if (wheelDist === 0 && sameLetter) {
+    harmonicScore = 99;
+    camelotTag = 'LOCK';
+    camelotRelation = `${from.camelotKey} = ${to.camelotKey} · Идеальный замок`;
+    recommendedStyle = 'BASS_SWAP';
+  } else if (wheelDist === 0 && !sameLetter) {
+    harmonicScore = 96;
+    camelotTag = 'MOOD';
+    camelotRelation = `${from.camelotKey} ↔ ${to.camelotKey} · Параллельный лад`;
+    recommendedStyle = 'STEM_DROP';
+  } else if (rawDiff === 1 && sameLetter) {
+    harmonicScore = 97;
+    camelotTag = 'LIFT';
+    camelotRelation = `${from.camelotKey} → ${to.camelotKey} · +1 Подъём энергии`;
+    recommendedStyle = 'BASS_SWAP';
+  } else if (rawDiff === 11 && sameLetter) {
+    harmonicScore = 93;
+    camelotTag = 'MOOD';
+    camelotRelation = `${from.camelotKey} → ${to.camelotKey} · -1 Глубокий спад`;
+    recommendedStyle = 'FILTER_SWEEP';
+  } else if (rawDiff === 2 && sameLetter) {
+    harmonicScore = 89;
+    camelotTag = 'BOOST';
+    camelotRelation = `${from.camelotKey} → ${to.camelotKey} · +2 Клубный буст`;
+    recommendedStyle = 'ENERGY';
+  } else if (wheelDist === 1 && !sameLetter) {
+    harmonicScore = 85;
+    camelotTag = 'BRIDGE';
+    camelotRelation = `${from.camelotKey} → ${to.camelotKey} · Диагональный переход`;
+    recommendedStyle = 'ECHO_OUT';
+  } else {
+    harmonicScore = Math.max(66, 82 - wheelDist * 3);
+    camelotTag = 'BRIDGE';
+    camelotRelation = `${from.camelotKey} → ${to.camelotKey} · Фильтр-мост`;
+    recommendedStyle = 'ECHO_OUT';
+  }
+
+  // Penalize large BPM jump slightly in score
+  if (absBpm > 4) {
+    harmonicScore = Math.max(62, harmonicScore - Math.round((absBpm - 4) * 1.8));
+  }
+
+  const tempoStrategy =
+    absBpm < 0.2
+      ? `Синхронный темп ${from.bpm.toFixed(0)} BPM · нулевое растяжение фазы`
+      : bpmDelta > 0
+        ? `Плавный разгон ${from.bpm.toFixed(0)} → ${to.bpm.toFixed(0)} BPM (+${bpmDelta.toFixed(1)}) за ${from.transitionBars} тактов`
+        : `Мягкое замедление ${from.bpm.toFixed(0)} → ${to.bpm.toFixed(0)} BPM (${bpmDelta.toFixed(1)}) с удержанием сетки`;
+
+  const style = from.transitionStyle;
+  let bassStrategy = 'Анти-конфликт саба: вырез Low -12 dB и мгновенная передача на сильной доле';
+  let vocalStrategy = 'Динамическая расчистка середины (-2.5 dB) для разделения вокала и лидов';
+
+  if (style === 'FILTER_SWEEP') {
+    bassStrategy = 'HPF-вывод исходящего трека (280→2400 Гц) + мягкое раскрытие LPF входящего';
+    vocalStrategy = 'Кроссовер фильтров исключает наложение формант в зоне 1–3 кГц';
+  } else if (style === 'STEM_DROP' || style === 'STEM') {
+    bassStrategy = 'Изолированный обмен стемов: вход перкуссии → перехват Kick/Bass на такте 4';
+    vocalStrategy = 'Вокальный стем уходящего трека плавно освобождает центр перед дропом';
+  } else if (style === 'ECHO_OUT') {
+    bassStrategy = 'Хвост 1/4-Delay уводит старый саб, новый бас входит чисто на 1-й доле';
+    vocalStrategy = 'Пространственное эхо растворяет верхнюю середину без фазовой грязи';
+  } else if (style === 'ENERGY') {
+    bassStrategy = 'Нагнетание HPF-райзером до 75% фразы и плотная посадка нового саб-баса';
+    vocalStrategy = 'Энергетический лифт сохраняет транзиенты и пиковый хэдрум -1.2 dB';
+  } else if (style === 'CUT') {
+    bassStrategy = 'Точечный фразовый срез на сильной доле без двойного удара бочки';
+    vocalStrategy = 'Мгновенная смена сцены с сохранением ритмического импульса';
+  }
+
+  const energyDelta = to.energy - from.energy;
+  let meaning = '';
+  if (energyDelta >= 2) {
+    meaning = `Наращивание драйва (${from.energy}→${to.energy}/10): гармония ${camelotTag} поднимает зал к следующему пику без просадки грува.`;
+  } else if (energyDelta === 1) {
+    meaning = `Естественный шаг вперёд (${from.energy}→${to.energy}/10): бесшовное склеивание фраз сохраняет гипнотический поток танцпола.`;
+  } else if (energyDelta === 0) {
+    meaning = `Удержание плато (${from.energy}/10): ровная передача баса и тональности поддерживает плотность и глубину сета.`;
+  } else {
+    meaning = `Осознанный выдох (${from.energy}→${to.energy}/10): мягкая разгрузка спектра даёт слушателю воздух и готовит новый виток.`;
+  }
+
+  return {
+    fromIndex: from.slotIndex,
+    toIndex: to.slotIndex,
+    harmonicScore,
+    camelotRelation,
+    camelotTag,
+    bpmDelta,
+    tempoStrategy,
+    bassStrategy,
+    vocalStrategy,
+    meaning,
+    recommendedStyle,
+  };
+}
+
+function createDefaultTenTrackItems(): SetTrackItem[] {
+  const defs: Omit<SetTrackItem, 'slotIndex' | 'isCustomFile'>[] = [
+    {
+      id: 'set-01',
+      title: 'Midnight Horizon',
+      artist: 'ARTSS Deep',
+      bpm: 122,
+      key: 'Gm',
+      camelotKey: '6A',
+      energy: 4,
+      role: 'WARMUP',
+      transitionStyle: 'FILTER_SWEEP',
+      transitionBars: 8,
+      synthSeed: 1,
+    },
+    {
+      id: 'set-02',
+      title: 'Carbon Pulse',
+      artist: 'ARTSS Groove',
+      bpm: 124,
+      key: 'Dm',
+      camelotKey: '7A',
+      energy: 5,
+      role: 'GROOVE',
+      transitionStyle: 'BASS_SWAP',
+      transitionBars: 8,
+      synthSeed: 2,
+    },
+    {
+      id: 'set-03',
+      title: 'Velvet Voltage',
+      artist: 'ARTSS Noir',
+      bpm: 125,
+      key: 'F Maj',
+      camelotKey: '7B',
+      energy: 6,
+      role: 'GROOVE',
+      transitionStyle: 'STEM_DROP',
+      transitionBars: 8,
+      synthSeed: 3,
+    },
+    {
+      id: 'set-04',
+      title: 'Acid Meridian',
+      artist: 'ARTSS Lab',
+      bpm: 126,
+      key: 'Am',
+      camelotKey: '8A',
+      energy: 7,
+      role: 'BUILD',
+      transitionStyle: 'BASS_SWAP',
+      transitionBars: 8,
+      synthSeed: 4,
+    },
+    {
+      id: 'set-05',
+      title: 'Neon Architecture',
+      artist: 'ARTSS Modular',
+      bpm: 127,
+      key: 'Em',
+      camelotKey: '9A',
+      energy: 8,
+      role: 'BUILD',
+      transitionStyle: 'ENERGY',
+      transitionBars: 8,
+      synthSeed: 5,
+    },
+    {
+      id: 'set-06',
+      title: 'Apex Subharmonic',
+      artist: 'ARTSS Peak',
+      bpm: 128,
+      key: 'Bm',
+      camelotKey: '10A',
+      energy: 9,
+      role: 'PEAK',
+      transitionStyle: 'BASS_SWAP',
+      transitionBars: 16,
+      synthSeed: 6,
+    },
+    {
+      id: 'set-07',
+      title: 'Solaris Reactor',
+      artist: 'ARTSS Mainroom',
+      bpm: 129,
+      key: 'D Maj',
+      camelotKey: '10B',
+      energy: 10,
+      role: 'PEAK',
+      transitionStyle: 'STEM_DROP',
+      transitionBars: 8,
+      synthSeed: 7,
+    },
+    {
+      id: 'set-08',
+      title: 'Obsidian Overdrive',
+      artist: 'ARTSS Peak',
+      bpm: 128,
+      key: 'F#m',
+      camelotKey: '11A',
+      energy: 8,
+      role: 'PEAK',
+      transitionStyle: 'ECHO_OUT',
+      transitionBars: 8,
+      synthSeed: 8,
+    },
+    {
+      id: 'set-09',
+      title: 'Glass Afterglow',
+      artist: 'ARTSS Melodic',
+      bpm: 125,
+      key: 'C#m',
+      camelotKey: '12A',
+      energy: 6,
+      role: 'RELEASE',
+      transitionStyle: 'FILTER_SWEEP',
+      transitionBars: 16,
+      synthSeed: 9,
+    },
+    {
+      id: 'set-10',
+      title: 'Dawn Reflections',
+      artist: 'ARTSS Outro',
+      bpm: 123,
+      key: 'Abm',
+      camelotKey: '1A',
+      energy: 5,
+      role: 'RELEASE',
+      transitionStyle: 'ECHO_OUT',
+      transitionBars: 8,
+      synthSeed: 10,
+    },
+  ];
+  return defs.map((d, idx) => ({
+    ...d,
+    slotIndex: idx,
+    isCustomFile: false,
+  }));
+}
+
+function buildTenTrackInsights(tracks: SetTrackItem[]): SetTransitionInsight[] {
+  const insights: SetTransitionInsight[] = [];
+  for (let i = 0; i < tracks.length - 1; i++) {
+    insights.push(analyzeTransitionPair(tracks[i], tracks[i + 1]));
+  }
+  return insights;
+}
+
+function createInitialTenTrackSet(): TenTrackSetState {
+  const tracks = createDefaultTenTrackItems();
+  const transitionInsights = buildTenTrackInsights(tracks);
+  return {
+    tracks,
+    activeIndex: 0,
+    nextIndex: 1,
+    isRunning: false,
+    autoHoldBars: 8,
+    completedCount: 0,
+    phaseStage: 'STANDBY',
+    phaseCoherence: 0.98,
+    bassClashRisk: 0.04,
+    headroomDb: -1.4,
+    currentInsight: transitionInsights[0],
+    transitionInsights,
+    outBands: { low: 1, mid: 1, high: 1 },
+    inBands: { low: 0, mid: 0, high: 0 },
   };
 }
 
@@ -327,18 +623,25 @@ export class SpectralCockpitEngine {
     },
     mixAuto: {
       active: false,
-      style: 'SMOOTH',
-      barsRemaining: 16,
+      style: 'BASS_SWAP',
+      transitionBars: 8,
+      continuousMode: false,
+      nextPhraseCountdownBars: 0,
+      barsRemaining: 8,
       progress: 0,
       blendStartSec: 30.96,
       blendDurationSec: 15.48,
       sourceDeck: 'A',
       targetDeck: 'B',
       keyMatchLabel: '4A → 8A',
-      phraseLabel: '32 BARS',
-      energyLabel: 'HIGH → HIGH',
-      statusText: 'Transition plan locked and aligned',
+      phraseLabel: '8 BARS',
+      energyLabel: 'LOCKED',
+      statusText: 'Auto-Pilot standby — ready for phrase blend',
+      autoRemixPreset: 'OFF',
+      autoRemixPhase: 0,
+      autoRemixLabel: 'Standby',
     },
+    tenTrackSet: createInitialTenTrackSet(),
     builder: (() => {
       const banks: number[][][] = [
         buildPattern64(0, 0),
@@ -1294,7 +1597,8 @@ export class SpectralCockpitEngine {
   public setDeckEQ(
     deckId: DeckId,
     band: 'low' | 'mid' | 'high',
-    gainDb: number
+    gainDb: number,
+    silent = false
   ): void {
     const deck = this.state.decks[deckId];
     const clamped = Math.max(-12, Math.min(12, gainDb));
@@ -1303,7 +1607,7 @@ export class SpectralCockpitEngine {
     else deck.eqHigh = clamped;
 
     this.applyDeckEQNode(deckId, band);
-    this.notify();
+    if (!silent) this.notify();
   }
 
   public toggleDeckEQKill(
@@ -1344,7 +1648,7 @@ export class SpectralCockpitEngine {
     node.gain.setTargetAtTime(targetDb, this.ctx.currentTime, 0.012);
   }
 
-  public setDeckFilter(deckId: DeckId, pos01: number): void {
+  public setDeckFilter(deckId: DeckId, pos01: number, silent = false): void {
     const deck = this.state.decks[deckId];
     deck.filter = Math.max(0, Math.min(1, pos01));
     const g = this.graphs[deckId];
@@ -1360,7 +1664,7 @@ export class SpectralCockpitEngine {
         g.djFilter.Q.setTargetAtTime(fs.resonanceQ, t, 0.02);
       }
     }
-    this.notify();
+    if (!silent) this.notify();
   }
 
   // MARK: - Master Bus 3-Band EQ & Brickwall Limiter Controls
@@ -1853,9 +2157,51 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
-  // MARK: - MixAuto Phrase-Aware Engine
+  // MARK: - Autonomous Auto-Pilot Mixing & Live Remix Director
+  private autoPilotPhraseWaitSec = 0;
+  private autoRemixRollEngaged = false;
+  private autoRemixVocalCutActive = false;
+  private autoRemixBassCutActive = false;
+
   public setMixAutoStyle(style: MixAutoStyle): void {
     this.state.mixAuto.style = style;
+    this.state.mixAuto.statusText = `Auto-Pilot style: ${style.replace('_', ' ')}`;
+    this.notify();
+  }
+
+  public setMixAutoBars(bars: 4 | 8 | 16): void {
+    this.state.mixAuto.transitionBars = bars;
+    this.state.mixAuto.phraseLabel = `${bars} BARS`;
+    if (!this.state.mixAuto.active) {
+      this.state.mixAuto.barsRemaining = bars;
+    }
+    this.notify();
+  }
+
+  public async triggerAutoMixWithStyle(style: MixAutoStyle): Promise<void> {
+    this.state.mixAuto.style = style;
+    await this.startMixAuto();
+  }
+
+  public async toggleContinuousAutoMix(): Promise<void> {
+    await this.initAudio();
+    const ma = this.state.mixAuto;
+    ma.continuousMode = !ma.continuousMode;
+    if (ma.continuousMode) {
+      const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      if (!this.state.decks[leadDeck].isPlaying) {
+        await this.playDeck(leadDeck);
+      }
+      this.autoPilotPhraseWaitSec = 0;
+      ma.nextPhraseCountdownBars = ma.transitionBars;
+      ma.statusText = `Continuous Auto-Pilot armed · blending in ${ma.transitionBars} bars`;
+      if (!ma.active) {
+        await this.startMixAuto();
+      }
+    } else {
+      ma.nextPhraseCountdownBars = 0;
+      ma.statusText = 'Continuous Auto-Pilot disarmed';
+    }
     this.notify();
   }
 
@@ -1874,22 +2220,559 @@ export class SpectralCockpitEngine {
     ma.targetDeck = ma.sourceDeck === 'A' ? 'B' : 'A';
     ma.active = true;
     ma.progress = 0;
-    ma.barsRemaining = 16;
-    ma.statusText = `Blending ${ma.sourceDeck} → ${ma.targetDeck} (${ma.style})`;
+    ma.barsRemaining = ma.transitionBars;
+    ma.phraseLabel = `${ma.transitionBars} BARS`;
+    const styleLabel = ma.style.replace('_', ' ');
+    ma.statusText = `${styleLabel}: Deck ${ma.sourceDeck} → Deck ${ma.targetDeck}`;
+
+    // Reset deck filters & temporary EQ cleanly before starting blend
+    this.setDeckFilter(ma.sourceDeck, 0.5);
+    this.setDeckFilter(ma.targetDeck, 0.5);
+    this.setDeckEQ(ma.sourceDeck, 'low', 0);
+    this.setDeckEQ(ma.targetDeck, 'low', 0);
+    this.state.stems[ma.sourceDeck].bass.mute = false;
+    this.state.stems[ma.targetDeck].bass.mute = false;
+    this.applyStemGains(ma.sourceDeck);
+    this.applyStemGains(ma.targetDeck);
 
     if (!this.state.decks[ma.sourceDeck].isPlaying) {
       await this.playDeck(ma.sourceDeck);
     }
     this.syncDeck(ma.targetDeck);
-    if (!this.state.decks[ma.targetDeck].isPlaying) {
+
+    // Optical phase-align target deck beatPhase to source deck beatPhase
+    const srcDeck = this.state.decks[ma.sourceDeck];
+    const tgtDeck = this.state.decks[ma.targetDeck];
+    const beatSec = 60 / Math.max(60, srcDeck.bpm);
+    const phaseDiff = srcDeck.beatPhase - tgtDeck.beatPhase;
+    if (Math.abs(phaseDiff) > 0.02 && tgtDeck.duration > 0) {
+      const aligned =
+        ((tgtDeck.currentTime + phaseDiff * beatSec) % tgtDeck.duration +
+          tgtDeck.duration) %
+        tgtDeck.duration;
+      tgtDeck.currentTime = aligned;
+    }
+
+    if (!tgtDeck.isPlaying) {
       await this.playDeck(ma.targetDeck);
     }
     this.notify();
   }
 
+  private resetAutoRemixAutomation(deckId?: DeckId): void {
+    const target: DeckId =
+      deckId ?? (this.state.crossfader <= 0.5 ? 'A' : 'B');
+    if (this.autoRemixRollEngaged) {
+      this.endLoopRoll(target);
+      this.autoRemixRollEngaged = false;
+    }
+    if (this.autoRemixVocalCutActive) {
+      this.state.stems[target].drums.mute = false;
+      this.state.stems[target].bass.mute = false;
+      this.applyStemGains(target);
+      this.autoRemixVocalCutActive = false;
+    }
+    if (this.autoRemixBassCutActive) {
+      this.state.stems[target].bass.mute = false;
+      this.applyStemGains(target);
+      this.autoRemixBassCutActive = false;
+    }
+    this.setDeckFilter(target, 0.5);
+    if (this.state.activeFx === 'echo' || this.state.activeFx === 'gate') {
+      this.setFxMomentary(null);
+    }
+  }
+
+  public setAutoRemixPreset(preset: AutoRemixPreset): void {
+    const ma = this.state.mixAuto;
+    const next: AutoRemixPreset =
+      ma.autoRemixPreset === preset ? 'OFF' : preset;
+    this.resetAutoRemixAutomation('A');
+    this.resetAutoRemixAutomation('B');
+    ma.autoRemixPreset = next;
+    ma.autoRemixPhase = 0;
+    const labels: Record<AutoRemixPreset, string> = {
+      OFF: 'Standby',
+      BUILD_UP: '4-Bar HPF Riser + Roll',
+      STUTTER_ROLL: 'Beat-4 Slip Stutter',
+      VOCAL_CHOP: 'Bar-3 Vocal Break',
+      BASS_DROP: 'Bar-4 Sub-Drop Slam',
+    };
+    ma.autoRemixLabel = labels[next];
+    if (next !== 'OFF') {
+      const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      if (!this.state.decks[leadDeck].isPlaying) {
+        void this.playDeck(leadDeck);
+      }
+    }
+    this.notify();
+  }
+
   public manualTakeover(): void {
-    this.state.mixAuto.active = false;
-    this.state.mixAuto.statusText = 'Manual takeover active — you are in control';
+    const ma = this.state.mixAuto;
+    const wasActive = ma.active || ma.continuousMode || ma.autoRemixPreset !== 'OFF';
+    ma.active = false;
+    ma.continuousMode = false;
+    ma.nextPhraseCountdownBars = 0;
+    ma.autoRemixPreset = 'OFF';
+    ma.autoRemixPhase = 0;
+    ma.autoRemixLabel = 'Standby';
+    this.resetAutoRemixAutomation('A');
+    this.resetAutoRemixAutomation('B');
+    if (wasActive) {
+      this.setDeckEQ('A', 'low', 0);
+      this.setDeckEQ('B', 'low', 0);
+      this.setDeckFilter('A', 0.5);
+      this.setDeckFilter('B', 0.5);
+      if (this.state.activeFx === 'echo') {
+        this.setFxMomentary(null);
+      }
+    }
+    ma.statusText = 'Manual takeover active — direct vinyl control';
+    this.state.tenTrackSet.isRunning = false;
+    this.state.tenTrackSet.phaseStage = 'STANDBY';
+    this.notify();
+  }
+
+  // MARK: - 10-Track Harmonic Auto-Mix Director
+  private setTrackCache = new Map<
+    string,
+    { buffer: AudioBuffer; bins: SpectralBin[] }
+  >();
+  private mixStartBpm = 124;
+  private mixTargetBpm = 124;
+  private tenTrackPreloading = false;
+
+  private refreshTenTrackInsights(): void {
+    const set = this.state.tenTrackSet;
+    set.tracks.forEach((tr, idx) => {
+      tr.slotIndex = idx;
+    });
+    set.transitionInsights = buildTenTrackInsights(set.tracks);
+    const fromTrack = set.tracks[set.activeIndex] ?? set.tracks[0];
+    const toTrack = set.tracks[set.nextIndex] ?? set.tracks[1] ?? set.tracks[0];
+    set.currentInsight = analyzeTransitionPair(fromTrack, toTrack);
+    this.state.mixAuto.keyMatchLabel = `${fromTrack.camelotKey} → ${toTrack.camelotKey}`;
+    this.state.mixAuto.energyLabel = `${set.currentInsight.harmonicScore}% ${set.currentInsight.camelotTag}`;
+  }
+
+  private async ensureSetTrackBuffer(
+    track: SetTrackItem
+  ): Promise<{ buffer: AudioBuffer; bins: SpectralBin[] }> {
+    const existing = this.setTrackCache.get(track.id);
+    if (existing) return existing;
+    const { num, letter } = parseCamelotCode(track.camelotKey);
+    const minorRoots = [
+      51.91, 38.89, 58.27, 43.65, 65.41, 49.0, 73.42, 55.0, 41.2, 61.74, 46.25,
+      69.3,
+    ];
+    const majorRoots = [
+      61.74, 46.25, 69.3, 51.91, 38.89, 58.27, 43.65, 65.41, 49.0, 73.42, 55.0,
+      41.2,
+    ];
+    const isMajor = letter === 'B';
+    const rootHz = (isMajor ? majorRoots : minorRoots)[(num - 1) % 12] ?? 55.0;
+    const buffer = await synthesizeSetTrackBuffer({
+      bpm: track.bpm,
+      rootHz,
+      isMajor,
+      energy: track.energy,
+      seed: track.synthSeed,
+      bars: 16,
+    });
+    const bins = extractSpectralWaveform(buffer, 240);
+    const entry = { buffer, bins };
+    this.setTrackCache.set(track.id, entry);
+    return entry;
+  }
+
+  private async loadSetTrackToDeck(
+    slotIndex: number,
+    deckId: DeckId,
+    autoPlay = false
+  ): Promise<void> {
+    await this.initAudio();
+    const set = this.state.tenTrackSet;
+    const safeIdx = Math.max(0, Math.min(set.tracks.length - 1, slotIndex));
+    const track = set.tracks[safeIdx];
+    if (!track) return;
+
+    const { buffer, bins } = await this.ensureSetTrackBuffer(track);
+    const deck = this.state.decks[deckId];
+    this.stopActiveSourceWithDeclick(deckId);
+    this.buffers[deckId] = buffer;
+    deck.title = `${String(safeIdx + 1).padStart(2, '0')} · ${track.title}`;
+    deck.artist = track.artist;
+    deck.bpm = track.bpm;
+    deck.originalBpm = track.bpm;
+    deck.rate = 1;
+    deck.pitchOffsetPercent = 0;
+    deck.key = track.key;
+    deck.camelotKey = track.camelotKey;
+    deck.duration = buffer.duration;
+    deck.currentTime = 0;
+    deck.cueTime = 0;
+    deck.loopBeats = 0;
+    deck.waveformBins = bins;
+    deck.isPlaying = false;
+    deck.isSync = false;
+
+    if (autoPlay) {
+      await this.playDeck(deckId);
+    }
+    this.notify();
+  }
+
+  private resetDeckTransitionDsp(deckId: DeckId): void {
+    this.setDeckEQ(deckId, 'low', 0, true);
+    this.setDeckEQ(deckId, 'mid', 0, true);
+    this.setDeckEQ(deckId, 'high', 0, true);
+    this.setDeckFilter(deckId, 0.5, true);
+    for (const k of ['drums', 'bass', 'vocals', 'music'] as const) {
+      this.state.stems[deckId][k].mute = false;
+      this.state.stems[deckId][k].solo = false;
+    }
+    this.applyStemGains(deckId);
+  }
+
+  public async startTenTrackSet(): Promise<void> {
+    await this.initAudio();
+    const set = this.state.tenTrackSet;
+    const ma = this.state.mixAuto;
+    ma.active = false;
+    ma.progress = 0;
+    set.isRunning = true;
+    set.completedCount = Math.min(set.activeIndex, set.tracks.length - 1);
+    if (set.activeIndex < 0 || set.activeIndex >= set.tracks.length) {
+      set.activeIndex = 0;
+    }
+    set.nextIndex = (set.activeIndex + 1) % set.tracks.length;
+    this.refreshTenTrackInsights();
+
+    const activeTrack = set.tracks[set.activeIndex];
+    const nextTrack = set.tracks[set.nextIndex];
+
+    // Load active track on Deck A, pre-cue next track on Deck B
+    await Promise.all([
+      this.loadSetTrackToDeck(set.activeIndex, 'A', false),
+      this.loadSetTrackToDeck(set.nextIndex, 'B', false),
+    ]);
+
+    this.state.crossfader = 0;
+    this.applyCrossfaderGains();
+    this.resetDeckTransitionDsp('A');
+    this.resetDeckTransitionDsp('B');
+
+    ma.sourceDeck = 'A';
+    ma.targetDeck = 'B';
+    ma.continuousMode = true;
+    ma.style = activeTrack.transitionStyle;
+    ma.transitionBars = activeTrack.transitionBars;
+    ma.barsRemaining = activeTrack.transitionBars;
+    ma.phraseLabel = `${activeTrack.transitionBars} BARS`;
+    this.autoPilotPhraseWaitSec = 0;
+    ma.nextPhraseCountdownBars = set.autoHoldBars;
+    set.phaseStage = 'PLAYING';
+    set.outBands = { low: 1, mid: 1, high: 1 };
+    set.inBands = { low: 0, mid: 0, high: 0 };
+    set.bassClashRisk = 0.03;
+
+    await this.playDeck('A');
+    const slotNum = String(set.activeIndex + 1).padStart(2, '0');
+    ma.statusText = `Сет запущен · ${slotNum}/${set.tracks.length} ${activeTrack.title} → ${nextTrack.title}`;
+    this.notify();
+  }
+
+  public stopTenTrackSet(): void {
+    const set = this.state.tenTrackSet;
+    set.isRunning = false;
+    set.phaseStage = 'STANDBY';
+    this.pauseDeck('A');
+    this.pauseDeck('B');
+    this.manualTakeover();
+    this.state.mixAuto.statusText = `Автосводка 10 треков остановлена · слот ${String(set.activeIndex + 1).padStart(2, '0')}/10`;
+    this.notify();
+  }
+
+  public async triggerNextSetTransition(): Promise<void> {
+    await this.initAudio();
+    const set = this.state.tenTrackSet;
+    const ma = this.state.mixAuto;
+    if (ma.active) return;
+
+    const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+    const targetDeck: DeckId = leadDeck === 'A' ? 'B' : 'A';
+    const activeTrack = set.tracks[set.activeIndex];
+    const nextTrack = set.tracks[set.nextIndex];
+    if (!activeTrack || !nextTrack) return;
+
+    const expectedActiveTitle = `${String(set.activeIndex + 1).padStart(2, '0')} · ${activeTrack.title}`;
+    const expectedNextTitle = `${String(set.nextIndex + 1).padStart(2, '0')} · ${nextTrack.title}`;
+
+    // Ensure lead deck actually holds the current set track and is playing
+    if (this.state.decks[leadDeck].title !== expectedActiveTitle) {
+      await this.loadSetTrackToDeck(set.activeIndex, leadDeck, true);
+    } else if (!this.state.decks[leadDeck].isPlaying) {
+      await this.playDeck(leadDeck);
+    }
+
+    // Ensure target deck holds the incoming next set track
+    if (this.state.decks[targetDeck].title !== expectedNextTitle) {
+      await this.loadSetTrackToDeck(set.nextIndex, targetDeck, false);
+    }
+
+    ma.style = activeTrack.transitionStyle;
+    ma.transitionBars = activeTrack.transitionBars;
+    this.mixStartBpm = this.state.decks[leadDeck].bpm;
+    this.mixTargetBpm = nextTrack.bpm;
+    set.isRunning = true;
+    ma.continuousMode = true;
+    set.phaseStage = 'CUE_LOCK';
+    this.refreshTenTrackInsights();
+
+    await this.startMixAuto();
+    ma.statusText = `Сведение ${String(set.activeIndex + 1).padStart(2, '0')}→${String(set.nextIndex + 1).padStart(2, '0')}: ${activeTrack.title} × ${nextTrack.title}`;
+    this.notify();
+  }
+
+  public async jumpToSetTrack(slotIndex: number): Promise<void> {
+    await this.initAudio();
+    const set = this.state.tenTrackSet;
+    const clamped = Math.max(0, Math.min(set.tracks.length - 1, slotIndex));
+    if (this.state.mixAuto.active) {
+      this.state.mixAuto.active = false;
+      this.state.mixAuto.progress = 0;
+    }
+    set.activeIndex = clamped;
+    set.nextIndex = (clamped + 1) % set.tracks.length;
+    this.refreshTenTrackInsights();
+
+    const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+    const otherDeck: DeckId = leadDeck === 'A' ? 'B' : 'A';
+    const wasPlaying = this.state.decks[leadDeck].isPlaying || set.isRunning;
+
+    await Promise.all([
+      this.loadSetTrackToDeck(set.activeIndex, leadDeck, wasPlaying),
+      this.loadSetTrackToDeck(set.nextIndex, otherDeck, false),
+    ]);
+
+    this.state.crossfader = leadDeck === 'A' ? 0 : 1;
+    this.applyCrossfaderGains();
+    this.resetDeckTransitionDsp('A');
+    this.resetDeckTransitionDsp('B');
+    this.autoPilotPhraseWaitSec = 0;
+    this.state.mixAuto.sourceDeck = leadDeck;
+    this.state.mixAuto.targetDeck = otherDeck;
+    this.state.mixAuto.nextPhraseCountdownBars = set.autoHoldBars;
+    set.phaseStage = wasPlaying ? 'PLAYING' : 'STANDBY';
+    set.outBands = { low: 1, mid: 1, high: 1 };
+    set.inBands = { low: 0, mid: 0, high: 0 };
+    set.bassClashRisk = 0.03;
+
+    const cur = set.tracks[set.activeIndex];
+    const nxt = set.tracks[set.nextIndex];
+    this.state.mixAuto.style = cur.transitionStyle;
+    this.state.mixAuto.transitionBars = cur.transitionBars;
+    this.state.mixAuto.barsRemaining = cur.transitionBars;
+    this.state.mixAuto.statusText = wasPlaying
+      ? `В эфире ${String(set.activeIndex + 1).padStart(2, '0')}/10 ${cur.title} → ${nxt.title}`
+      : `Выбран слот ${String(set.activeIndex + 1).padStart(2, '0')}/10 ${cur.title} → ${nxt.title}`;
+    this.notify();
+  }
+
+  public setTrackTransitionStyle(slotIndex: number, style: MixAutoStyle): void {
+    const set = this.state.tenTrackSet;
+    const track = set.tracks[slotIndex];
+    if (!track) return;
+    track.transitionStyle = style;
+    this.refreshTenTrackInsights();
+    if (slotIndex === set.activeIndex) {
+      this.state.mixAuto.style = style;
+    }
+    this.notify();
+  }
+
+  public setTrackTransitionBars(slotIndex: number, bars: 4 | 8 | 16): void {
+    const set = this.state.tenTrackSet;
+    const track = set.tracks[slotIndex];
+    if (!track) return;
+    track.transitionBars = bars;
+    this.refreshTenTrackInsights();
+    if (slotIndex === set.activeIndex) {
+      this.state.mixAuto.transitionBars = bars;
+      this.state.mixAuto.phraseLabel = `${bars} BARS`;
+      if (!this.state.mixAuto.active) {
+        this.state.mixAuto.barsRemaining = bars;
+      }
+    }
+    this.notify();
+  }
+
+  public setTenTrackHoldBars(bars: 4 | 8 | 16): void {
+    this.state.tenTrackSet.autoHoldBars = bars;
+    if (!this.state.mixAuto.active) {
+      this.state.mixAuto.nextPhraseCountdownBars = bars;
+    }
+    this.notify();
+  }
+
+  public swapSetTracks(indexA: number, indexB: number): void {
+    const set = this.state.tenTrackSet;
+    if (this.state.mixAuto.active) return;
+    if (
+      indexA < 0 ||
+      indexB < 0 ||
+      indexA >= set.tracks.length ||
+      indexB >= set.tracks.length ||
+      indexA === indexB
+    ) {
+      return;
+    }
+
+    const activeId = set.tracks[set.activeIndex]?.id;
+    const tmp = set.tracks[indexA];
+    set.tracks[indexA] = set.tracks[indexB];
+    set.tracks[indexB] = tmp;
+
+    set.tracks = set.tracks.map((tr, idx) => ({ ...tr, slotIndex: idx }));
+    const newActiveIdx = activeId
+      ? Math.max(0, set.tracks.findIndex((t) => t.id === activeId))
+      : set.activeIndex;
+    set.activeIndex = newActiveIdx;
+    set.nextIndex = (newActiveIdx + 1) % set.tracks.length;
+    this.refreshTenTrackInsights();
+
+    const activeTrack = set.tracks[set.activeIndex];
+    const nextTrack = set.tracks[set.nextIndex];
+    this.state.mixAuto.style = activeTrack.transitionStyle;
+    this.state.mixAuto.transitionBars = activeTrack.transitionBars;
+    this.state.mixAuto.statusText = `Слоты ${String(indexA + 1).padStart(2, '0')} ↔ ${String(indexB + 1).padStart(2, '0')} переставлены · далее ${nextTrack.title}`;
+
+    // Keep pre-cued next deck synced to the updated next track
+    if (this.initialized) {
+      const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      const otherDeck: DeckId = leadDeck === 'A' ? 'B' : 'A';
+      void this.loadSetTrackToDeck(set.nextIndex, otherDeck, false);
+    }
+    this.notify();
+  }
+
+  public optimizeSetHarmonicOrder(): void {
+    const set = this.state.tenTrackSet;
+    if (this.state.mixAuto.active) return;
+    const pool = [...set.tracks];
+    if (pool.length < 3) return;
+
+    // Desired club energy arc for 10 tracks: Warmup -> Groove -> Build -> Peak -> Release
+    const targetArc = [4, 5, 6, 7, 8, 9, 10, 8, 6, 5];
+    const ordered: SetTrackItem[] = [];
+
+    if (set.isRunning) {
+      // Keep the currently playing track locked at slot 0 so live audio stays uninterrupted
+      const current = pool.splice(set.activeIndex, 1)[0];
+      ordered.push(current);
+    } else {
+      // Pick opener closest to energy 4 and lowest BPM
+      pool.sort((a, b) => Math.abs(a.energy - 4) * 4 + a.bpm - (Math.abs(b.energy - 4) * 4 + b.bpm));
+      ordered.push(pool.shift()!);
+    }
+
+    while (pool.length > 0) {
+      const prev = ordered[ordered.length - 1];
+      const desiredEnergy = targetArc[Math.min(ordered.length, targetArc.length - 1)];
+      let bestIdx = 0;
+      let bestScore = -1e9;
+
+      for (let i = 0; i < pool.length; i++) {
+        const cand = pool[i];
+        const insight = analyzeTransitionPair(prev, cand);
+        const energyPenalty = Math.abs(cand.energy - desiredEnergy) * 5.5;
+        const bpmPenalty = Math.abs(cand.bpm - prev.bpm) * 2.4;
+        const total = insight.harmonicScore - energyPenalty - bpmPenalty;
+        if (total > bestScore) {
+          bestScore = total;
+          bestIdx = i;
+        }
+      }
+      const chosen = pool.splice(bestIdx, 1)[0];
+      // Auto-select optimal transition style on previous track for maximum smoothness
+      const pairInsight = analyzeTransitionPair(prev, chosen);
+      prev.transitionStyle = pairInsight.recommendedStyle;
+      ordered.push(chosen);
+    }
+
+    set.tracks = ordered.map((tr, idx) => ({ ...tr, slotIndex: idx }));
+    set.activeIndex = 0;
+    set.nextIndex = 1;
+    this.refreshTenTrackInsights();
+
+    const first = set.tracks[0];
+    const second = set.tracks[1];
+    this.state.mixAuto.style = first.transitionStyle;
+    this.state.mixAuto.transitionBars = first.transitionBars;
+    this.state.mixAuto.barsRemaining = first.transitionBars;
+    this.state.mixAuto.statusText =
+      `Камелот-сортировка готова · 01 ${first.title} → 02 ${second.title}`;
+
+    // Sync decks so audio always matches the sorted order
+    if (this.initialized) {
+      const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      const otherDeck: DeckId = leadDeck === 'A' ? 'B' : 'A';
+      if (set.isRunning) {
+        // Keep leadDeck playing cleanly, update pre-cued next track on otherDeck
+        this.state.decks[leadDeck].title = `01 · ${first.title}`;
+        void this.loadSetTrackToDeck(1, otherDeck, false);
+      } else {
+        void this.loadSetTrackToDeck(0, leadDeck, false);
+        void this.loadSetTrackToDeck(1, otherDeck, false);
+      }
+    }
+    this.notify();
+  }
+
+  public async replaceSetTrackWithFile(
+    slotIndex: number,
+    file: File
+  ): Promise<void> {
+    await this.initAudio();
+    if (!this.ctx) return;
+    const set = this.state.tenTrackSet;
+    const track = set.tracks[slotIndex];
+    if (!track) return;
+
+    const arr = await file.arrayBuffer();
+    const decoded = await this.decodeAudioBufferResilient(
+      this.ctx,
+      arr,
+      slotIndex % 2 === 0 ? 'A' : 'B',
+      file
+    );
+    const detectedAnalysis = analyzeAudioBufferBpm(decoded);
+    const bins = extractSpectralWaveform(decoded, 240);
+    const cleanTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 28) || track.title;
+    const ext = file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
+
+    this.setTrackCache.set(track.id, { buffer: decoded, bins });
+    track.title = cleanTitle;
+    track.artist = `User ${ext}`;
+    track.bpm = Number(detectedAnalysis.bpm.toFixed(1));
+    track.isCustomFile = true;
+    track.fileFormat = ext;
+
+    this.refreshTenTrackInsights();
+
+    // If this slot is currently active or queued next, hot-reload its deck
+    const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+    const nextDeck: DeckId = leadDeck === 'A' ? 'B' : 'A';
+    if (slotIndex === set.activeIndex && !this.state.mixAuto.active) {
+      await this.loadSetTrackToDeck(
+        slotIndex,
+        leadDeck,
+        this.state.decks[leadDeck].isPlaying
+      );
+    } else if (slotIndex === set.nextIndex && !this.state.mixAuto.active) {
+      await this.loadSetTrackToDeck(slotIndex, nextDeck, false);
+    }
     this.notify();
   }
 
@@ -3262,36 +4145,349 @@ export class SpectralCockpitEngine {
       deck.beatPhase = ((deck.currentTime / beatSec) % 1 + 1) % 1;
     }
 
-    // MixAuto Smooth Automation
-    if (this.state.mixAuto.active) {
-      const ma = this.state.mixAuto;
-      const bpm = this.state.decks[ma.sourceDeck].bpm;
-      const blendSec = (60 / bpm) * 4 * 8; // 8-bar blend
-      ma.progress = Math.min(1, ma.progress + dt / blendSec);
-      ma.barsRemaining = Math.max(0, Math.ceil((1 - ma.progress) * 16));
+    // Autonomous Auto-Pilot & 10-Track Harmonic Phrase Transition Engine
+    const ma = this.state.mixAuto;
+    const set = this.state.tenTrackSet;
+    const phaseDiffRaw = Math.abs(
+      this.state.decks.A.beatPhase - this.state.decks.B.beatPhase
+    );
+    const wrappedPhaseErr = Math.min(phaseDiffRaw, 1 - phaseDiffRaw);
+    set.phaseCoherence = Math.max(0, Math.min(1, 1 - wrappedPhaseErr * 2));
+    set.headroomDb = Number(
+      Math.max(-24, Math.min(-0.2, this.state.master.peakDb)).toFixed(1)
+    );
 
-      const curve =
-        ma.style === 'CUT'
-          ? ma.progress > 0.5
-            ? 1
-            : 0
-          : 0.5 - 0.5 * Math.cos(Math.PI * ma.progress);
+    if (ma.active) {
+      const srcDeck = this.state.decks[ma.sourceDeck];
+      const tgtDeck = this.state.decks[ma.targetDeck];
+      const bpm = Math.max(60, srcDeck.bpm);
+      const bars = ma.transitionBars || 8;
+      const blendSec = (60 / bpm) * 4 * bars;
+      ma.progress = Math.min(1, ma.progress + dt / blendSec);
+      ma.barsRemaining = Math.max(0, Math.ceil((1 - ma.progress) * bars));
+
+      const p = ma.progress;
+      const smoothCurve = 0.5 - 0.5 * Math.cos(Math.PI * p);
+      let curve = smoothCurve;
+
+      // Smooth cosine BPM Tempo Ramp so pitch moves invisibly across the phrase
+      if (
+        set.isRunning &&
+        Math.abs(this.mixTargetBpm - this.mixStartBpm) > 0.05
+      ) {
+        const currentTargetBpm =
+          this.mixStartBpm + (this.mixTargetBpm - this.mixStartBpm) * smoothCurve;
+        for (const dId of [ma.sourceDeck, ma.targetDeck]) {
+          const d = this.state.decks[dId];
+          const newRate = Math.max(
+            0.78,
+            Math.min(1.24, currentTargetBpm / Math.max(60, d.originalBpm))
+          );
+          d.rate = newRate;
+          d.bpm = Number((d.originalBpm * newRate).toFixed(2));
+          d.pitchOffsetPercent = Number(((newRate - 1) * 100).toFixed(1));
+          const srcNode = this.sources[dId];
+          if (srcNode && this.ctx) {
+            srcNode.playbackRate.setTargetAtTime(newRate, this.ctx.currentTime, 0.03);
+          }
+        }
+      }
+
+      // Compute outgoing & incoming 3-band mixing envelopes (0..1) for DSP + 120 FPS visuals
+      let outLow = 1 - smoothCurve;
+      let outMid = 1 - smoothCurve;
+      let outHigh = 1 - smoothCurve;
+      let inLow = smoothCurve;
+      let inMid = smoothCurve;
+      let inHigh = smoothCurve;
+
+      if (ma.style === 'CUT') {
+        curve = p > 0.5 ? 1 : 0;
+        outLow = p > 0.5 ? 0 : 1;
+        outMid = outLow;
+        outHigh = outLow;
+        inLow = 1 - outLow;
+        inMid = inLow;
+        inHigh = inLow;
+      } else if (ma.style === 'BASS_SWAP') {
+        curve = smoothCurve;
+        // Anti-clash complementary sub-bass handover centered cleanly at 50% phrase
+        const outBassEnv =
+          p < 0.36 ? 1 : p < 0.5 ? 1 - (p - 0.36) / 0.14 : 0;
+        const inBassEnv =
+          p < 0.5 ? 0 : p < 0.64 ? (p - 0.5) / 0.14 : 1;
+        const srcBassDb = Number((-12 * (1 - outBassEnv)).toFixed(1));
+        const tgtBassDb = Number((-12 * (1 - inBassEnv)).toFixed(1));
+        // Gentle mid vocal pocket (-2.5 dB at crossover peak) prevents vocal clash
+        const clashPocket = Math.sin(Math.PI * p);
+        const srcMidDb = Number((-2.5 * clashPocket * (p > 0.45 ? 1 : 0.4)).toFixed(1));
+        const tgtMidDb = Number((-2.2 * clashPocket * (p < 0.55 ? 1 : 0.35)).toFixed(1));
+        this.setDeckEQ(ma.sourceDeck, 'low', srcBassDb, true);
+        this.setDeckEQ(ma.targetDeck, 'low', tgtBassDb, true);
+        this.setDeckEQ(ma.sourceDeck, 'mid', srcMidDb, true);
+        this.setDeckEQ(ma.targetDeck, 'mid', tgtMidDb, true);
+        outLow = outBassEnv * Math.cos(curve * Math.PI * 0.5);
+        inLow = inBassEnv * Math.sin(curve * Math.PI * 0.5);
+        outMid = Math.cos(curve * Math.PI * 0.5) * (1 - 0.22 * clashPocket);
+        inMid = Math.sin(curve * Math.PI * 0.5) * (1 - 0.18 * clashPocket);
+        outHigh = Math.cos(curve * Math.PI * 0.5);
+        inHigh = Math.sin(curve * Math.PI * 0.5);
+      } else if (ma.style === 'FILTER_SWEEP') {
+        curve = smoothCurve;
+        const srcFlt = 0.5 + p * 0.34;
+        const tgtFlt = 0.18 + p * 0.32;
+        this.setDeckFilter(ma.sourceDeck, srcFlt, true);
+        this.setDeckFilter(ma.targetDeck, tgtFlt, true);
+        this.setDeckEQ(ma.sourceDeck, 'low', Number((-9 * p).toFixed(1)), true);
+        outLow = Math.max(0, 1 - p * 1.65);
+        outMid = Math.cos(curve * Math.PI * 0.5);
+        outHigh = Math.cos(curve * Math.PI * 0.5) * 1.05;
+        inLow = Math.max(0, Math.min(1, (p - 0.28) / 0.72));
+        inMid = Math.sin(curve * Math.PI * 0.5);
+        inHigh = Math.max(0, Math.min(1, (p - 0.15) / 0.85));
+      } else if (ma.style === 'ECHO_OUT') {
+        curve = Math.min(1, Math.pow(p, 0.72));
+        const srcFlt = 0.5 + p * 0.26;
+        this.setDeckFilter(ma.sourceDeck, srcFlt, true);
+        if (p > 0.45 && p < 0.94 && this.state.activeFx !== 'echo') {
+          this.setFxMomentary('echo');
+        } else if (p >= 0.94 && this.state.activeFx === 'echo') {
+          this.setFxMomentary(null);
+        }
+        outLow = Math.max(0, 1 - p * 1.8);
+        outMid = Math.max(0, 1 - p * 1.1);
+        outHigh = Math.max(0.15, 1 - p * 0.75);
+        inLow = Math.min(1, p * 1.35);
+        inMid = Math.sin(curve * Math.PI * 0.5);
+        inHigh = Math.sin(curve * Math.PI * 0.5);
+      } else if (ma.style === 'STEM_DROP' || ma.style === 'STEM') {
+        curve = smoothCurve;
+        const swapRhythm = p >= 0.42;
+        const swapLead = p >= 0.72;
+        const srcSt = this.state.stems[ma.sourceDeck];
+        const tgtSt = this.state.stems[ma.targetDeck];
+        if (srcSt.bass.mute !== swapRhythm || tgtSt.bass.mute !== !swapRhythm) {
+          srcSt.bass.mute = swapRhythm;
+          srcSt.drums.mute = swapRhythm;
+          tgtSt.bass.mute = !swapRhythm;
+          tgtSt.drums.mute = !swapRhythm;
+          this.applyStemGains(ma.sourceDeck);
+          this.applyStemGains(ma.targetDeck);
+        }
+        if (srcSt.vocals.mute !== swapLead) {
+          srcSt.vocals.mute = swapLead;
+          this.applyStemGains(ma.sourceDeck);
+        }
+        outLow = swapRhythm ? 0.04 : 0.92;
+        inLow = swapRhythm ? 0.95 : 0.05;
+        outMid = swapLead ? 0.08 : 0.86 * (1 - p * 0.4);
+        inMid = Math.min(1, 0.25 + p * 0.85);
+        outHigh = Math.cos(curve * Math.PI * 0.5);
+        inHigh = Math.min(1, 0.35 + p * 0.75);
+      } else if (ma.style === 'ENERGY') {
+        curve = Math.min(1, Math.pow(p, 1.35));
+        const lift = p < 0.75 ? 0.5 + (p / 0.75) * 0.28 : 0.5;
+        this.setDeckFilter(ma.sourceDeck, lift, true);
+        outLow = p < 0.72 ? Math.max(0.08, 1 - p * 1.2) : 0;
+        inLow = p < 0.72 ? p * 0.25 : 1;
+        outMid = Math.cos(curve * Math.PI * 0.5);
+        inMid = Math.sin(curve * Math.PI * 0.5);
+        outHigh = p < 0.75 ? 0.95 : 0.1;
+        inHigh = Math.min(1, 0.3 + p * 0.8);
+      }
+
+      set.outBands.low = Math.max(0, Math.min(1, outLow));
+      set.outBands.mid = Math.max(0, Math.min(1, outMid));
+      set.outBands.high = Math.max(0, Math.min(1, outHigh));
+      set.inBands.low = Math.max(0, Math.min(1, inLow));
+      set.inBands.mid = Math.max(0, Math.min(1, inMid));
+      set.inBands.high = Math.max(0, Math.min(1, inHigh));
+      set.bassClashRisk = Math.max(
+        0,
+        Math.min(1, set.outBands.low * set.inBands.low * 1.45)
+      );
+      set.phaseStage =
+        p < 0.18
+          ? 'CUE_LOCK'
+          : p < 0.45
+            ? 'PHRASE_BLEND'
+            : p < 0.72
+              ? 'BASS_SWAP'
+              : 'RELEASE';
 
       const nextXf = ma.sourceDeck === 'A' ? curve : 1 - curve;
       this.state.crossfader = nextXf;
       this.applyCrossfaderGains();
 
-      if (ma.style === 'STEM') {
-        const outBassDb = ma.progress > 0.45 ? -10 : 0;
-        const inBassDb = ma.progress < 0.45 ? -10 : 0;
-        this.setDeckEQ(ma.sourceDeck, 'low', outBassDb);
-        this.setDeckEQ(ma.targetDeck, 'low', inBassDb);
-      }
-
       if (ma.progress >= 1) {
         ma.active = false;
-        ma.statusText = `Transition complete on Deck ${ma.targetDeck}`;
+        const finishedSourceDeck = ma.sourceDeck;
+        const liveTargetDeck = ma.targetDeck;
+
+        // Cleanly restore EQ, filters, stems, and echo tail on completion
+        this.setDeckEQ(finishedSourceDeck, 'low', 0);
+        this.setDeckEQ(finishedSourceDeck, 'mid', 0);
+        this.setDeckEQ(liveTargetDeck, 'low', 0);
+        this.setDeckEQ(liveTargetDeck, 'mid', 0);
+        this.setDeckFilter(finishedSourceDeck, 0.5);
+        this.setDeckFilter(liveTargetDeck, 0.5);
+        for (const k of ['drums', 'bass', 'vocals', 'music'] as const) {
+          this.state.stems[finishedSourceDeck][k].mute = false;
+          this.state.stems[liveTargetDeck][k].mute = false;
+        }
+        this.applyStemGains(finishedSourceDeck);
+        this.applyStemGains(liveTargetDeck);
+        if (this.state.activeFx === 'echo') {
+          this.setFxMomentary(null);
+        }
+
+        // Settle target deck to its exact native BPM after tempo ramp
+        if (set.isRunning) {
+          const td = this.state.decks[liveTargetDeck];
+          td.rate = 1;
+          td.bpm = td.originalBpm;
+          td.pitchOffsetPercent = 0;
+          const tSrc = this.sources[liveTargetDeck];
+          if (tSrc && this.ctx) {
+            tSrc.playbackRate.setTargetAtTime(1, this.ctx.currentTime, 0.04);
+          }
+
+          // Advance 10-track setlist pointer & pre-cue next track onto freed deck
+          set.activeIndex = set.nextIndex;
+          set.completedCount = Math.min(
+            set.tracks.length - 1,
+            set.completedCount + 1
+          );
+          set.nextIndex = (set.activeIndex + 1) % set.tracks.length;
+          this.refreshTenTrackInsights();
+
+          const nowTrack = set.tracks[set.activeIndex];
+          const upcomingTrack = set.tracks[set.nextIndex];
+          ma.style = nowTrack.transitionStyle;
+          ma.transitionBars = nowTrack.transitionBars;
+          ma.phraseLabel = `${nowTrack.transitionBars} BARS`;
+          set.phaseStage = 'PLAYING';
+          set.outBands = { low: 1, mid: 1, high: 1 };
+          set.inBands = { low: 0, mid: 0, high: 0 };
+          set.bassClashRisk = 0.03;
+
+          this.autoPilotPhraseWaitSec = 0;
+          ma.nextPhraseCountdownBars = set.autoHoldBars;
+          ma.statusText = `В эфире ${String(set.activeIndex + 1).padStart(2, '0')}/10 ${nowTrack.title} · следующий: ${upcomingTrack.title} через ${set.autoHoldBars} тактов`;
+
+          if (!this.tenTrackPreloading) {
+            this.tenTrackPreloading = true;
+            void this.loadSetTrackToDeck(
+              set.nextIndex,
+              finishedSourceDeck,
+              false
+            ).finally(() => {
+              this.tenTrackPreloading = false;
+            });
+          }
+        } else if (ma.continuousMode) {
+          this.autoPilotPhraseWaitSec = 0;
+          ma.nextPhraseCountdownBars = 8;
+          ma.statusText = `Deck ${liveTargetDeck} live · next auto-blend in 8 bars`;
+        } else {
+          set.phaseStage = 'STANDBY';
+          ma.statusText = `Transition complete on Deck ${liveTargetDeck}`;
+        }
         structuralChange = true;
+      }
+    } else if (ma.continuousMode) {
+      const leadDeck: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      const lead = this.state.decks[leadDeck];
+      if (lead.isPlaying) {
+        const barSec = (60 / Math.max(60, lead.bpm)) * 4;
+        const holdBars = set.isRunning ? set.autoHoldBars : 8;
+        this.autoPilotPhraseWaitSec += dt;
+        const remBars = Math.max(
+          0,
+          Math.ceil(holdBars - this.autoPilotPhraseWaitSec / barSec)
+        );
+        ma.nextPhraseCountdownBars = remBars;
+        if (set.isRunning) {
+          set.phaseStage = remBars <= 2 ? 'CUE_LOCK' : 'PLAYING';
+        }
+        if (this.autoPilotPhraseWaitSec >= barSec * holdBars) {
+          this.autoPilotPhraseWaitSec = 0;
+          if (set.isRunning) {
+            void this.triggerNextSetTransition();
+          } else {
+            void this.startMixAuto();
+          }
+        }
+      }
+    }
+
+    // 4-Bar Phrase-Locked Live Auto-Remix Macro Sequencer
+    if (ma.autoRemixPreset !== 'OFF' && !ma.active) {
+      const activeDeckId: DeckId = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      const deck = this.state.decks[activeDeckId];
+      if (deck.isPlaying) {
+        const cycleSec = (60 / Math.max(60, deck.bpm)) * 16; // 4 bars = 16 beats
+        ma.autoRemixPhase = (ma.autoRemixPhase + dt / cycleSec) % 1;
+        const ph = ma.autoRemixPhase;
+
+        if (ma.autoRemixPreset === 'BUILD_UP') {
+          // Bars 1-3: smooth HPF sweep; Bar 4 last 2 beats: 1/2-beat slip roll + echo; Bar 1: drop flat
+          if (ph < 0.75) {
+            if (this.autoRemixRollEngaged) {
+              this.endLoopRoll(activeDeckId);
+              this.autoRemixRollEngaged = false;
+            }
+            if (this.state.activeFx === 'echo') this.setFxMomentary(null);
+            this.setDeckFilter(activeDeckId, 0.5 + (ph / 0.75) * 0.28);
+          } else if (ph < 0.94) {
+            this.setDeckFilter(activeDeckId, 0.78);
+            if (!this.autoRemixRollEngaged) {
+              this.startLoopRoll(activeDeckId, 0.5);
+              this.autoRemixRollEngaged = true;
+            }
+            if (this.state.activeFx !== 'echo') this.setFxMomentary('echo');
+          } else {
+            if (this.autoRemixRollEngaged) {
+              this.endLoopRoll(activeDeckId);
+              this.autoRemixRollEngaged = false;
+            }
+            if (this.state.activeFx === 'echo') this.setFxMomentary(null);
+            this.setDeckFilter(activeDeckId, 0.5);
+          }
+        } else if (ma.autoRemixPreset === 'STUTTER_ROLL') {
+          const inRollWindow = (ph >= 0.4375 && ph < 0.5) || (ph >= 0.875 && ph < 0.985);
+          if (inRollWindow && !this.autoRemixRollEngaged) {
+            this.startLoopRoll(activeDeckId, ph > 0.8 ? 0.25 : 0.5);
+            this.autoRemixRollEngaged = true;
+          } else if (!inRollWindow && this.autoRemixRollEngaged) {
+            this.endLoopRoll(activeDeckId);
+            this.autoRemixRollEngaged = false;
+          }
+        } else if (ma.autoRemixPreset === 'VOCAL_CHOP') {
+          const inBreak = ph >= 0.5 && ph < 0.75;
+          if (inBreak !== this.autoRemixVocalCutActive) {
+            this.autoRemixVocalCutActive = inBreak;
+            this.state.stems[activeDeckId].drums.mute = inBreak;
+            this.state.stems[activeDeckId].bass.mute = inBreak;
+            this.applyStemGains(activeDeckId);
+          }
+          if (ph >= 0.68 && ph < 0.75 && this.state.activeFx !== 'gate') {
+            this.setFxMomentary('gate');
+          } else if ((ph < 0.68 || ph >= 0.75) && this.state.activeFx === 'gate') {
+            this.setFxMomentary(null);
+          }
+        } else if (ma.autoRemixPreset === 'BASS_DROP') {
+          const inDropBuild = ph >= 0.75 && ph < 0.96;
+          if (inDropBuild !== this.autoRemixBassCutActive) {
+            this.autoRemixBassCutActive = inDropBuild;
+            this.state.stems[activeDeckId].bass.mute = inDropBuild;
+            this.applyStemGains(activeDeckId);
+          }
+          this.setDeckFilter(
+            activeDeckId,
+            inDropBuild ? 0.5 + ((ph - 0.75) / 0.21) * 0.24 : 0.5
+          );
+        }
       }
     }
 

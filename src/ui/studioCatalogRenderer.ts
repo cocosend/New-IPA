@@ -51,10 +51,12 @@ const FX_CARDS: { id: ActiveFxName; label: string; sub: string; color: string }[
 ];
 
 const AUTOMIX_CARDS: { id: MixAutoStyle; label: string; sub: string }[] = [
-  { id: 'SMOOTH', label: 'Smooth', sub: '16-bar EQ glide' },
-  { id: 'ENERGY', label: 'Energy', sub: 'Filter build drop' },
-  { id: 'CUT', label: 'Hard Cut', sub: 'Downbeat slam' },
-  { id: 'STEM', label: 'Stem Swap', sub: 'Vocal / drum blend' },
+  { id: 'SMOOTH', label: 'Smooth', sub: 'Equal-power EQ glide' },
+  { id: 'BASS_SWAP', label: 'Bass Swap', sub: 'Mid-phrase low flip' },
+  { id: 'FILTER_SWEEP', label: 'Filter Sweep', sub: 'Resonant LPF/HPF arc' },
+  { id: 'ECHO_OUT', label: 'Echo Out', sub: 'Dub tail handover' },
+  { id: 'STEM_DROP', label: 'Stem Drop', sub: 'Vocal & drum weave' },
+  { id: 'CUT', label: 'Cut Slam', sub: 'Downbeat hard slam' },
 ];
 
 const COLOR_EDITOR_FIELDS: {
@@ -67,31 +69,31 @@ const COLOR_EDITOR_FIELDS: {
     key: 'panelBg',
     label: 'Panels & Decks',
     sub: 'Main surface tone',
-    swatches: ['#101216', '#161b24', '#1c1512', '#0d1a26', '#1a1222', '#f1f3f6'],
+    swatches: ['#050607', '#0c0d10', '#101216', '#161b24', '#1c1512', '#f1f3f6'],
   },
   {
     key: 'sidebarBg',
     label: 'Sidebar & Rail',
     sub: 'Navigation dock tone',
-    swatches: ['#090a0d', '#11161f', '#19130f', '#0a151e', '#17111e', '#e7eaf0'],
+    swatches: ['#000000', '#070809', '#090a0d', '#11161f', '#0a151e', '#e7eaf0'],
   },
   {
     key: 'deckAccentA',
     label: 'Deck A Accent',
     sub: 'Left platter & meters',
-    swatches: ['#ef4444', '#ff5722', '#f59e0b', '#ec4899', '#a855f7', '#22c55e'],
+    swatches: ['#c6ff00', '#ef4444', '#e5b84b', '#f97316', '#ec4899', '#22c55e'],
   },
   {
     key: 'deckAccentB',
     label: 'Deck B Accent',
     sub: 'Right platter & meters',
-    swatches: ['#38bdf8', '#06b6d4', '#3b82f6', '#818cf8', '#14b8a6', '#eab308'],
+    swatches: ['#f8fafc', '#38bdf8', '#93c5fd', '#818cf8', '#14b8a6', '#eab308'],
   },
   {
     key: 'buttonAccent',
     label: 'Active Buttons',
     sub: 'Transport & highlight',
-    swatches: ['#22c55e', '#38bdf8', '#ef4444', '#f59e0b', '#a855f7', '#f8fafc'],
+    swatches: ['#c6ff00', '#f8fafc', '#22c55e', '#38bdf8', '#ef4444', '#f59e0b'],
   },
 ];
 
@@ -127,22 +129,27 @@ export function renderCommandSidebarHTML(ctx: StudioCommandContext): string {
 
   // 1. DECKS
   const decksCards = `
-    <button type="button" class="sc-car-card ${activeView === 'CONTROL' ? 'is-active' : ''}" data-cmd="view:CONTROL" style="--card-accent:#ef4444">
-      <span class="sc-car-chip">LIVE</span>
+    <button type="button" class="sc-car-card ${activeView === 'CONTROL' ? 'is-active' : ''}" data-cmd="view:CONTROL" style="--card-accent:#c6ff00">
+      <span class="sc-car-chip">VINYL</span>
       <strong>Decks Console</strong>
       <span>A ${dA.bpm.toFixed(0)} · B ${dB.bpm.toFixed(0)} BPM</span>
     </button>
-    <button type="button" class="sc-car-card" data-cmd="drawer:PRO" style="--card-accent:#f97316">
+    <button type="button" class="sc-car-card" data-cmd="drawer:PADS" style="--card-accent:#c6ff00">
+      <span class="sc-car-chip">PADS</span>
+      <strong>Remix Pads &amp; Filters</strong>
+      <span>Cues · Loops · Stems · FX</span>
+    </button>
+    <button type="button" class="sc-car-card" data-cmd="drawer:PRO" style="--card-accent:#f8fafc">
       <span class="sc-car-chip">CDJ</span>
       <strong>Pro Deck Tools</strong>
-      <span>Hot cues · Loops · Slip</span>
+      <span>Slip · Beat Jump · Pitch</span>
     </button>
-    <button type="button" class="sc-car-card" data-cmd="load:A" style="--card-accent:#ef4444">
+    <button type="button" class="sc-car-card" data-cmd="load:A" style="--card-accent:#c6ff00">
       <span class="sc-car-chip">DECK A</span>
       <strong>Load Track A</strong>
       <span>${esc(dA.title.slice(0, 18))}</span>
     </button>
-    <button type="button" class="sc-car-card" data-cmd="load:B" style="--card-accent:#38bdf8">
+    <button type="button" class="sc-car-card" data-cmd="load:B" style="--card-accent:#f8fafc">
       <span class="sc-car-chip">DECK B</span>
       <strong>Load Track B</strong>
       <span>${esc(dB.title.slice(0, 18))}</span>
@@ -398,11 +405,33 @@ export function renderCommandSidebarHTML(ctx: StudioCommandContext): string {
   `;
 
   // 11. AUTOMIX
+  const tset = state.tenTrackSet;
+  const activeSlotLabel = `${String(tset.activeIndex + 1).padStart(2, '0')}/10`;
   const automixCards = `
+    <button type="button" class="sc-car-card ${activeView === 'MIXAUTO' ? 'is-active' : ''}" data-cmd="view:MIXAUTO" style="--card-accent:#c6ff00">
+      <span class="sc-car-chip">${tset.isRunning ? `${activeSlotLabel} LIVE` : '10-SET'}</span>
+      <strong>10-Track Auto-Mix</strong>
+      <span>Большой сет · Камелот</span>
+    </button>
+    <button type="button" class="sc-car-card ${tset.isRunning ? 'is-active' : ''}" data-cmd="tset:toggle" style="--card-accent:${tset.isRunning ? '#ef4444' : '#c6ff00'}">
+      <span class="sc-car-chip">${tset.isRunning ? 'STOP' : 'PLAY'}</span>
+      <strong>${tset.isRunning ? 'Стоп 10-Сет' : 'Старт 10-Сет'}</strong>
+      <span>${tset.isRunning ? `Трек ${activeSlotLabel}` : 'Запустить 10 треков'}</span>
+    </button>
+    <button type="button" class="sc-car-card ${state.mixAuto.active ? 'is-active' : ''}" data-cmd="tset:next" style="--card-accent:#00e5ff">
+      <span class="sc-car-chip">${state.mixAuto.active ? `${state.mixAuto.barsRemaining}B` : 'NEXT'}</span>
+      <strong>Свести сейчас</strong>
+      <span>Переход на след. трек</span>
+    </button>
+    <button type="button" class="sc-car-card" data-cmd="tset:optimize" style="--card-accent:#a855f7">
+      <span class="sc-car-chip">KEY</span>
+      <strong>Камелот Сорт</strong>
+      <span>Гармония и арка энергии</span>
+    </button>
     <button type="button" class="sc-car-card ${state.mixAuto.active ? 'is-active' : ''}" data-cmd="drawer:AUTO" style="--card-accent:#14b8a6">
-      <span class="sc-car-chip">${state.mixAuto.active ? 'LIVE' : 'AUTO'}</span>
-      <strong>AutoMix Engine</strong>
-      <span>Smart deck transition</span>
+      <span class="sc-car-chip">${state.mixAuto.active ? 'LIVE' : 'DRAWER'}</span>
+      <strong>Auto-Pilot A↔B</strong>
+      <span>Быстрое сведение дек</span>
     </button>
     ${AUTOMIX_CARDS.map(
       (am) => `

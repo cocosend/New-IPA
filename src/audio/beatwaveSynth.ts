@@ -461,6 +461,196 @@ export async function synthesizeRetroCoast(): Promise<AudioBuffer> {
   return offline.startRendering();
 }
 
+export interface SetTrackSynthSpec {
+  bpm: number;
+  rootHz: number;
+  isMajor: boolean;
+  energy: number; // 1..10
+  seed: number;
+  bars?: number;
+}
+
+/**
+ * Parametric offline stereo club track synthesizer for the 10-Track Harmonic Set.
+ * Generates distinct musical arrangements tuned to exact Camelot keys & BPMs.
+ */
+export async function synthesizeSetTrackBuffer(
+  spec: SetTrackSynthSpec
+): Promise<AudioBuffer> {
+  const bpm = Math.max(96, Math.min(150, spec.bpm));
+  const bars = spec.bars ?? 16;
+  const secPerBeat = 60 / bpm;
+  const secPerBar = secPerBeat * 4;
+  const totalDuration = bars * secPerBar;
+  const sampleRate = 44100;
+  const length = Math.ceil(totalDuration * sampleRate);
+  const offline = new OfflineAudioContext(2, length, sampleRate);
+
+  const master = offline.createGain();
+  master.gain.value = 0.82;
+  master.connect(offline.destination);
+
+  const convolver = offline.createConvolver();
+  convolver.buffer = createSyntheticReverbImpulse(offline, 1.4, 2.6);
+  const reverbGain = offline.createGain();
+  reverbGain.gain.value = 0.14 + (10 - spec.energy) * 0.012;
+  convolver.connect(reverbGain).connect(master);
+
+  const delay = offline.createDelay(1.0);
+  delay.delayTime.value = calculateDelaySeconds(bpm, spec.seed % 2 === 0 ? '1/8' : '1/8T');
+  const delayFb = offline.createGain();
+  delayFb.gain.value = 0.28;
+  const delayOut = offline.createGain();
+  delayOut.gain.value = 0.13;
+  delay.connect(delayFb).connect(delay);
+  delay.connect(delayOut).connect(master);
+
+  const noiseBuf = offline.createBuffer(1, Math.floor(sampleRate * 0.12), sampleRate);
+  const nd = noiseBuf.getChannelData(0);
+  let rng = (spec.seed * 1664525 + 1013904223) >>> 0;
+  for (let i = 0; i < nd.length; i++) {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    nd[i] = (rng / 4294967295) * 2 - 1;
+  }
+
+  const scaleSemis = spec.isMajor
+    ? [0, 2, 4, 7, 9, 12, 14, 16]
+    : [0, 3, 5, 7, 10, 12, 15, 17];
+  const semiToHz = (base: number, semi: number) => base * Math.pow(2, semi / 12);
+  const energy01 = Math.max(0.1, Math.min(1, spec.energy / 10));
+  const waveTypes: OscillatorType[] = ['sawtooth', 'triangle', 'square', 'sawtooth'];
+  const bassWave = waveTypes[spec.seed % waveTypes.length];
+
+  for (let bar = 0; bar < bars; bar++) {
+    const barTime = bar * secPerBar;
+    const isIntro = bar < 2;
+    const isBreak = bar === 7 || bar === 15;
+    const progStep = Math.floor(bar / 2) % 4;
+    const rootShift = [0, spec.isMajor ? 5 : 3, spec.isMajor ? 7 : 5, spec.isMajor ? 9 : 7][progStep];
+    const barRoot = semiToHz(spec.rootHz, rootShift);
+
+    // 4-on-the-floor Kick + Clap
+    for (let beat = 0; beat < 4; beat++) {
+      const beatTime = barTime + beat * secPerBeat;
+      if (!isBreak || beat === 0) {
+        const kick = offline.createOscillator();
+        const kGain = offline.createGain();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(135 + energy01 * 38, beatTime);
+        kick.frequency.exponentialRampToValueAtTime(42 + (spec.seed % 8), beatTime + 0.085);
+        kGain.gain.setValueAtTime(0.72 + energy01 * 0.16, beatTime);
+        kGain.gain.exponentialRampToValueAtTime(0.001, beatTime + 0.27);
+        kick.connect(kGain).connect(master);
+        kick.start(beatTime);
+        kick.stop(beatTime + 0.3);
+      }
+
+      if ((beat === 1 || beat === 3) && (!isIntro || spec.energy >= 7)) {
+        const clap = offline.createBufferSource();
+        clap.buffer = noiseBuf;
+        const bp = offline.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1150 + (spec.seed % 5) * 220, beatTime);
+        bp.Q.setValueAtTime(1.6, beatTime);
+        const cg = offline.createGain();
+        cg.gain.setValueAtTime(0.24 + energy01 * 0.14, beatTime);
+        cg.gain.exponentialRampToValueAtTime(0.001, beatTime + 0.11);
+        clap.connect(bp).connect(cg).connect(master);
+        cg.connect(convolver);
+        clap.start(beatTime);
+      }
+    }
+
+    // 16th groove: hats + rolling bassline + melodic pluck
+    const sec16 = secPerBeat / 4;
+    for (let step = 0; step < 16; step++) {
+      const t = barTime + step * sec16;
+      const isOff = step % 4 === 2;
+      if (isOff || (energy01 > 0.55 && step % 2 === 1)) {
+        const hat = offline.createBufferSource();
+        hat.buffer = noiseBuf;
+        const hp = offline.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(6800 + (spec.seed % 3) * 800, t);
+        const hg = offline.createGain();
+        hg.gain.setValueAtTime(isOff ? 0.22 : 0.09, t);
+        hg.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+        hat.connect(hp).connect(hg).connect(master);
+        hat.start(t);
+      }
+
+      const bassHit =
+        spec.seed % 3 === 0
+          ? step % 2 === 0
+          : spec.seed % 3 === 1
+            ? step % 4 !== 0
+            : step === 0 || step === 3 || step === 6 || step === 10 || step === 14;
+      if (bassHit && !isBreak) {
+        const bOsc = offline.createOscillator();
+        const bFlt = offline.createBiquadFilter();
+        const bGain = offline.createGain();
+        bOsc.type = bassWave;
+        const octaveMul = step === 14 || step === 7 ? 2 : 1;
+        bOsc.frequency.setValueAtTime(barRoot * octaveMul, t);
+        bFlt.type = 'lowpass';
+        bFlt.frequency.setValueAtTime(420 + energy01 * 1250, t);
+        bFlt.frequency.exponentialRampToValueAtTime(140, t + 0.14);
+        bFlt.Q.setValueAtTime(2.6 + energy01 * 3.5, t);
+        bGain.gain.setValueAtTime(0.24 + energy01 * 0.1, t);
+        bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+        bOsc.connect(bFlt).connect(bGain).connect(master);
+        bOsc.start(t);
+        bOsc.stop(t + 0.18);
+      }
+
+      // Melodic lead/arp motif tuned to Camelot scale
+      if (!isIntro && (step === 0 || step === 3 || step === 6 || step === 11 || (energy01 > 0.7 && step === 14))) {
+        const degIdx = (step + bar + spec.seed) % scaleSemis.length;
+        const leadHz = semiToHz(spec.rootHz * 4, scaleSemis[degIdx]);
+        const lOsc = offline.createOscillator();
+        const lFlt = offline.createBiquadFilter();
+        const lGain = offline.createGain();
+        lOsc.type = spec.seed % 2 === 0 ? 'sawtooth' : 'triangle';
+        lOsc.frequency.setValueAtTime(leadHz, t);
+        lFlt.type = 'lowpass';
+        lFlt.frequency.setValueAtTime(1800 + energy01 * 2800, t);
+        lFlt.frequency.exponentialRampToValueAtTime(520, t + 0.22);
+        lGain.gain.setValueAtTime(0.11 + energy01 * 0.06, t);
+        lGain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+        lOsc.connect(lFlt).connect(lGain).connect(master);
+        lGain.connect(delay);
+        lGain.connect(convolver);
+        lOsc.start(t);
+        lOsc.stop(t + 0.26);
+      }
+    }
+
+    // Lush harmonic chord pad every 2 bars
+    if (bar % 2 === 0) {
+      const triadSemis = spec.isMajor ? [0, 4, 7] : [0, 3, 7];
+      for (const sOff of triadSemis) {
+        const pOsc = offline.createOscillator();
+        const pFlt = offline.createBiquadFilter();
+        const pGain = offline.createGain();
+        pOsc.type = 'sawtooth';
+        pOsc.frequency.setValueAtTime(semiToHz(barRoot * 4, sOff), barTime);
+        pFlt.type = 'lowpass';
+        pFlt.frequency.setValueAtTime(950 + energy01 * 1200, barTime);
+        pGain.gain.setValueAtTime(0.005, barTime);
+        pGain.gain.linearRampToValueAtTime(0.065, barTime + 0.35);
+        pGain.gain.setValueAtTime(0.065, barTime + secPerBar * 1.75);
+        pGain.gain.linearRampToValueAtTime(0.001, barTime + secPerBar * 2);
+        pOsc.connect(pFlt).connect(pGain).connect(master);
+        pGain.connect(convolver);
+        pOsc.start(barTime);
+        pOsc.stop(barTime + secPerBar * 2);
+      }
+    }
+  }
+
+  return offline.startRendering();
+}
+
 /** Tempo & RMS analyzer from user's automix.js for uploaded tracks */
 const clampNum = (n: number, min: number, max: number) =>
   Math.min(max, Math.max(min, n));

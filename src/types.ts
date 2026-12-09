@@ -23,7 +23,22 @@ export type ActiveFxName =
   | 'crush'
   | null;
 
-export type MixAutoStyle = 'SMOOTH' | 'ENERGY' | 'CUT' | 'STEM';
+export type MixAutoStyle =
+  | 'SMOOTH'
+  | 'BASS_SWAP'
+  | 'FILTER_SWEEP'
+  | 'ECHO_OUT'
+  | 'STEM_DROP'
+  | 'CUT'
+  | 'ENERGY'
+  | 'STEM';
+
+export type AutoRemixPreset =
+  | 'OFF'
+  | 'BUILD_UP'
+  | 'STUTTER_ROLL'
+  | 'VOCAL_CHOP'
+  | 'BASS_DROP';
 
 export type StemKey = 'drums' | 'bass' | 'vocals' | 'music';
 
@@ -86,6 +101,9 @@ export interface DeckRuntimeState {
 export interface MixAutoPlanState {
   active: boolean;
   style: MixAutoStyle;
+  transitionBars: 4 | 8 | 16;
+  continuousMode: boolean;
+  nextPhraseCountdownBars: number;
   barsRemaining: number;
   progress: number; // 0..1 during transition
   blendStartSec: number;
@@ -96,6 +114,59 @@ export interface MixAutoPlanState {
   phraseLabel: string;
   energyLabel: string;
   statusText: string;
+  autoRemixPreset: AutoRemixPreset;
+  autoRemixPhase: number; // 0..1 inside 4-bar remix cycle
+  autoRemixLabel: string;
+}
+
+export type SetTrackRole = 'WARMUP' | 'GROOVE' | 'BUILD' | 'PEAK' | 'RELEASE';
+
+export interface SetTrackItem {
+  id: string;
+  slotIndex: number; // 0..9
+  title: string;
+  artist: string;
+  bpm: number;
+  key: string;
+  camelotKey: string;
+  energy: number; // 1..10
+  role: SetTrackRole;
+  transitionStyle: MixAutoStyle;
+  transitionBars: 4 | 8 | 16;
+  synthSeed: number;
+  isCustomFile: boolean;
+  fileFormat?: string;
+}
+
+export interface SetTransitionInsight {
+  fromIndex: number;
+  toIndex: number;
+  harmonicScore: number; // 0..100
+  camelotRelation: string;
+  camelotTag: 'LOCK' | 'LIFT' | 'MOOD' | 'BOOST' | 'BRIDGE';
+  bpmDelta: number;
+  tempoStrategy: string;
+  bassStrategy: string;
+  vocalStrategy: string;
+  meaning: string;
+  recommendedStyle: MixAutoStyle;
+}
+
+export interface TenTrackSetState {
+  tracks: SetTrackItem[];
+  activeIndex: number; // Currently playing main track (0..9)
+  nextIndex: number; // Queued/incoming track (0..9)
+  isRunning: boolean; // Autonomous 10-track set active
+  autoHoldBars: number; // Bars to hold each track before auto-mixing next
+  completedCount: number; // Number of completed transitions (0..9)
+  phaseStage: 'STANDBY' | 'PLAYING' | 'CUE_LOCK' | 'PHRASE_BLEND' | 'BASS_SWAP' | 'RELEASE';
+  phaseCoherence: number; // 0..1
+  bassClashRisk: number; // 0..1 (lower is cleaner)
+  headroomDb: number; // e.g. -1.4 dB
+  currentInsight: SetTransitionInsight;
+  transitionInsights: SetTransitionInsight[]; // 9 bridges between 10 tracks
+  outBands: { low: number; mid: number; high: number }; // 0..1 live mixing envelope
+  inBands: { low: number; mid: number; high: number }; // 0..1 live mixing envelope
 }
 
 export interface BuilderState {
@@ -393,6 +464,7 @@ export interface CockpitEngineState {
   stemsDeck: DeckId;
   stems: Record<DeckId, Record<StemKey, StemChannelState>>;
   mixAuto: MixAutoPlanState;
+  tenTrackSet: TenTrackSetState;
   builder: BuilderState;
   pads: PadGridState;
   synth: SynthState;

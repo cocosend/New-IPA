@@ -1,15 +1,22 @@
 import hwBrushedTitanium from '../assets/images/hw_brushed_titanium_1796607625742.jpg';
 import hwVinylGrooves from '../assets/images/hw_vinyl_grooves_1796607626872.jpg';
 import hwKnurledChrome from '../assets/images/hw_knurled_chrome_1796607627635.jpg';
+import carbonStageDecks from '../assets/images/carbon_stage_decks_1796780426896.jpg';
+import carbonStageGroove from '../assets/images/carbon_stage_groove_1796780426271.jpg';
+import carbonStageSynth from '../assets/images/carbon_stage_synth_1796780426805.jpg';
+import carbonStageCrate from '../assets/images/carbon_stage_crate_1796780426770.jpg';
 import stageBgDecks from '../assets/images/stage_bg_decks_1796766300135.jpg';
-import stageBgGroove from '../assets/images/stage_bg_groove_1796766298541.jpg';
-import stageBgSynth from '../assets/images/stage_bg_synth_1796766299606.jpg';
-import stageBgCrate from '../assets/images/stage_bg_crate_1796766299556.jpg';
 import cinemaNeonPulse from '../assets/images/cinema_neon_pulse_1796768938513.jpg';
 import cinemaVinylAmber from '../assets/images/cinema_vinyl_amber_1796768939461.jpg';
 import cinemaGlassAurora from '../assets/images/cinema_glass_aurora_1796768939770.jpg';
 
-export type ThemeId = 'aurelia' | 'obsidian' | 'daylight' | 'vinyl' | 'glacier';
+export type ThemeId =
+  | 'carbon'
+  | 'aurelia'
+  | 'obsidian'
+  | 'daylight'
+  | 'vinyl'
+  | 'glacier';
 export type PageBackdropId = 'CONTROL' | 'BUILDER' | 'SYNTH' | 'DRIVE';
 
 export interface BackdropLightingProfile {
@@ -46,54 +53,54 @@ export interface CinematicBackdropPreset {
 export const PAGE_BACKDROPS: Record<PageBackdropId, BackdropConfig> = {
   CONTROL: {
     id: 'CONTROL',
-    url: stageBgDecks,
-    label: 'Acoustic Console Stage',
+    url: carbonStageDecks,
+    label: 'Stealth Carbon Chamber',
     lighting: {
       pageWeights: [1, 0, 0, 0],
-      ambientGain: 0.92,
-      accentWash: 0.95,
-      beamStrength: 0.85,
-      scrimOpacityDark: 0.56,
-      scrimOpacityLight: 0.84,
+      ambientGain: 0.9,
+      accentWash: 0.94,
+      beamStrength: 0.82,
+      scrimOpacityDark: 0.64,
+      scrimOpacityLight: 0.85,
     },
   },
   BUILDER: {
     id: 'BUILDER',
-    url: stageBgGroove,
-    label: 'Matte Concrete Percussion',
+    url: carbonStageGroove,
+    label: 'Carbon Basalt Studio',
     lighting: {
       pageWeights: [0, 1, 0, 0],
-      ambientGain: 0.78,
-      accentWash: 0.72,
-      beamStrength: 0.55,
-      scrimOpacityDark: 0.66,
+      ambientGain: 0.82,
+      accentWash: 0.74,
+      beamStrength: 0.64,
+      scrimOpacityDark: 0.68,
       scrimOpacityLight: 0.86,
     },
   },
   SYNTH: {
     id: 'SYNTH',
-    url: stageBgSynth,
-    label: 'Smoked-Glass Monolith',
+    url: carbonStageSynth,
+    label: 'Monolith Refraction Hall',
     lighting: {
       pageWeights: [0, 0, 1, 0],
       ambientGain: 0.86,
-      accentWash: 0.78,
-      beamStrength: 0.96,
-      scrimOpacityDark: 0.58,
+      accentWash: 0.8,
+      beamStrength: 0.92,
+      scrimOpacityDark: 0.62,
       scrimOpacityLight: 0.84,
     },
   },
   DRIVE: {
     id: 'DRIVE',
-    url: stageBgCrate,
-    label: 'Matte Slate Vinyl Room',
+    url: carbonStageCrate,
+    label: 'Fluted Carbon Gallery',
     lighting: {
       pageWeights: [0, 0, 0, 1],
-      ambientGain: 0.64,
-      accentWash: 0.42,
-      beamStrength: 0.52,
-      scrimOpacityDark: 0.64,
-      scrimOpacityLight: 0.87,
+      ambientGain: 0.7,
+      accentWash: 0.44,
+      beamStrength: 0.54,
+      scrimOpacityDark: 0.68,
+      scrimOpacityLight: 0.88,
     },
   },
 };
@@ -108,11 +115,43 @@ export const PAGE_BACKDROP_LIST: BackdropConfig[] = [
 export const CINEMATIC_BACKDROPS: CinematicBackdropPreset[] = [
   {
     id: 'auto',
-    label: 'Adaptive Per-Page',
-    subtitle: 'Architectural stage per workspace',
-    url: stageBgDecks,
-    recommendedTheme: 'obsidian',
-    accentHex: '#ef4444',
+    label: 'Adaptive Carbon',
+    subtitle: 'Architectural carbon room per page',
+    url: carbonStageDecks,
+    recommendedTheme: 'carbon',
+    accentHex: '#c6ff00',
+  },
+  {
+    id: 'carbon-decks',
+    label: 'Carbon Chamber',
+    subtitle: 'Pitch-black ribbed monolith · white slit',
+    url: carbonStageDecks,
+    recommendedTheme: 'carbon',
+    accentHex: '#c6ff00',
+  },
+  {
+    id: 'carbon-groove',
+    label: 'Basalt Seam',
+    subtitle: 'Architectural matte black · floor beam',
+    url: carbonStageGroove,
+    recommendedTheme: 'carbon',
+    accentHex: '#f8fafc',
+  },
+  {
+    id: 'carbon-synth',
+    label: 'Lime Refraction',
+    subtitle: 'Smoked monolith · hairline diagonal ray',
+    url: carbonStageSynth,
+    recommendedTheme: 'carbon',
+    accentHex: '#c6ff00',
+  },
+  {
+    id: 'carbon-crate',
+    label: 'Fluted Gallery',
+    subtitle: 'Honed black slate · vertical shadow flutes',
+    url: carbonStageCrate,
+    recommendedTheme: 'carbon',
+    accentHex: '#f8fafc',
   },
   {
     id: 'cinema-neon-pulse',
@@ -140,35 +179,11 @@ export const CINEMATIC_BACKDROPS: CinematicBackdropPreset[] = [
   },
   {
     id: 'stage-decks',
-    label: 'Console Stage',
-    subtitle: 'Brushed acoustic dark chamber',
+    label: 'Aurelia Stage',
+    subtitle: 'Classic brushed acoustic chamber',
     url: stageBgDecks,
-    recommendedTheme: 'obsidian',
-    accentHex: '#e53945',
-  },
-  {
-    id: 'stage-groove',
-    label: 'Matte Concrete',
-    subtitle: 'Elastomer percussion minimalism',
-    url: stageBgGroove,
-    recommendedTheme: 'obsidian',
-    accentHex: '#f5b700',
-  },
-  {
-    id: 'stage-synth',
-    label: 'Smoked Monolith',
-    subtitle: 'Architectural diagonal glass light',
-    url: stageBgSynth,
-    recommendedTheme: 'glacier',
-    accentHex: '#38bdf8',
-  },
-  {
-    id: 'stage-crate',
-    label: 'Gallery Slate',
-    subtitle: 'Serene matte slate vinyl room',
-    url: stageBgCrate,
-    recommendedTheme: 'daylight',
-    accentHex: '#6366f1',
+    recommendedTheme: 'aurelia',
+    accentHex: '#e5b84b',
   },
 ];
 
@@ -224,6 +239,46 @@ export interface ThemeDefinition {
 }
 
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
+  carbon: {
+    id: 'carbon',
+    name: 'Stealth Carbon',
+    subtitle: 'OLED Black · Lime & Cyan',
+    isLight: false,
+    swatchBg: '#000000',
+    swatchSurface: '#070809',
+    swatchAccentA: '#c6ff00',
+    swatchAccentB: '#00e5ff',
+    canvas: {
+      surfaceBg: '#020304',
+      surfaceBorder: 'rgba(255, 255, 255, 0.14)',
+      gridLine: 'rgba(255, 255, 255, 0.06)',
+      gridBar: 'rgba(198, 255, 0, 0.24)',
+      centerAxis: 'rgba(255, 255, 255, 0.14)',
+      playhead: '#ffffff',
+      deckA: '#c6ff00',
+      deckADim: 'rgba(198, 255, 0, 0.28)',
+      deckB: '#00e5ff',
+      deckBDim: 'rgba(0, 229, 255, 0.28)',
+      neutralBar: 'rgba(255, 255, 255, 0.2)',
+      scopeIdle: 'rgba(255, 255, 255, 0.2)',
+      scopeActive: '#c6ff00',
+      scopeGlow: 'rgba(198, 255, 0, 0.36)',
+      xyGrid: 'rgba(255, 255, 255, 0.1)',
+      xyTrail: 'rgba(198, 255, 0, 0.5)',
+      xyDot: '#c6ff00',
+      textPrimary: '#f8fafc',
+      textMuted: '#7c828c',
+      phaseGood: '#c6ff00',
+      phaseWarn: '#00e5ff',
+    },
+    webgl: {
+      bgDeep: [0.0, 0.0, 0.0],
+      bgMid: [0.024, 0.028, 0.036],
+      accentA: [0.776, 1.0, 0.0],
+      accentB: [0.0, 0.898, 1.0],
+      intensity: 0.74,
+    },
+  },
   aurelia: {
     id: 'aurelia',
     name: 'Aurelia',
@@ -427,6 +482,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
 };
 
 export const THEME_LIST: ThemeDefinition[] = [
+  THEMES.carbon,
   THEMES.aurelia,
   THEMES.obsidian,
   THEMES.daylight,
@@ -434,12 +490,13 @@ export const THEME_LIST: ThemeDefinition[] = [
   THEMES.glacier,
 ];
 
-const THEME_STORAGE_KEY = 'artss_theme_v1';
+const THEME_STORAGE_KEY = 'artss_theme_v2';
 
 export function loadSavedTheme(): ThemeId {
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (
+      raw === 'carbon' ||
       raw === 'aurelia' ||
       raw === 'obsidian' ||
       raw === 'daylight' ||
@@ -451,7 +508,7 @@ export function loadSavedTheme(): ThemeId {
   } catch {
     // ignore storage errors
   }
-  return 'aurelia';
+  return 'carbon';
 }
 
 export function saveTheme(themeId: ThemeId): void {

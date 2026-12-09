@@ -33,9 +33,9 @@ const VERTEX_SHADER = `
   }
 `;
 
-// Branch-free, single-pass architectural lighting wash composited over per-page backdrops.
-// Uses transparent alpha output so the 4 architectural stage layers remain crisp beneath
-// without requiring expensive CSS backdrop-filter over WebGL.
+// Branch-free, single-pass Stealth Carbon OLED Acoustic Field shader.
+// Renders architectural hairline standing-wave rings beneath the vinyl platters,
+// subtle micro-carbon weave, and an audio-reactive lime/white horizon scanline.
 const FRAGMENT_SHADER = `
   precision highp float;
 
@@ -78,66 +78,80 @@ const FRAGMENT_SHADER = `
     float wSynth = uPageWeights.z;
     float wCrate = uPageWeights.w;
 
-    float t = uTime * 0.24;
+    float t = uTime * 0.32;
 
-    // 1. Overhead architectural studio softbox falloff (strongest on Decks)
-    float overheadY = exp(-pow((uv.y - 0.96) * 2.6, 2.0));
-    float overheadX = exp(-pow(p.x * 0.72, 2.0));
-    float deckBeam = overheadY * overheadX * (0.28 + uHigh * 0.32) * wDecks;
+    // 1. Concentric vinyl standing-wave contour rings under Deck A & Deck B
+    vec2 posA = vec2(-0.38 * aspect, -0.02);
+    vec2 posB = vec2(0.38 * aspect, -0.02);
+    float distA = length(p - posA);
+    float distB = length(p - posB);
 
-    // 2. Stereo Deck A / Deck B ambient lighting pools modulated by VU + crossfader
-    vec2 posA = vec2(-0.46 * aspect, 0.02 + sin(t * 0.85) * 0.03);
-    vec2 posB = vec2(0.46 * aspect, 0.02 + cos(t * 0.75) * 0.03);
-    float weightA = mix(1.0, 0.34, smoothstep(0.42, 1.0, uCrossfader));
-    float weightB = mix(0.34, 1.0, smoothstep(0.0, 0.58, uCrossfader));
-    float radA = 0.52 + uDeckA * 0.28 + uBass * 0.16;
-    float radB = 0.52 + uDeckB * 0.28 + uBass * 0.16;
-    float poolA = exp(-dot(p - posA, p - posA) / (radA * radA)) * weightA;
-    float poolB = exp(-dot(p - posB, p - posB) / (radB * radB)) * weightB;
+    float weightA = mix(1.0, 0.28, smoothstep(0.42, 1.0, uCrossfader));
+    float weightB = mix(0.28, 1.0, smoothstep(0.0, 0.58, uCrossfader));
 
-    // 3. Groove: grounded bottom-center elastomer percussion pulse
-    float grooveDist = dot(p - vec2(0.0, -0.36), p - vec2(0.0, -0.36));
-    float groovePool = exp(-grooveDist / (0.44 + uBass * 0.32)) * wGroove;
+    float waveA = abs(sin(distA * 28.0 - t * 2.4 - uBass * 2.2));
+    float ringLineA = smoothstep(0.965, 1.0, waveA) * exp(-distA * 2.6) * weightA * (0.14 + uDeckA * 0.52);
 
-    // 4. Synth: serene diagonal monolithic glass refraction beam
-    float diagDist = p.x * 0.68 + p.y * 0.82 - 0.04 + sin(t * 0.5) * 0.035;
-    float synthBeam = exp(-pow(diagDist * 3.1, 2.0)) * (0.24 + uMid * 0.32) * wSynth;
+    float waveB = abs(sin(distB * 28.0 - t * 2.2 - uBass * 2.2));
+    float ringLineB = smoothstep(0.965, 1.0, waveB) * exp(-distB * 2.6) * weightB * (0.14 + uDeckB * 0.52);
 
-    // 5. Crate: calm gallery left side-window indirect daylight gradient
-    float crateWindow = smoothstep(0.55, -0.82, p.x) * (0.42 + 0.58 * (1.0 - abs(p.y))) * wCrate;
+    // Subtle soft atmospheric core beneath each vinyl platter
+    float radA = 0.42 + uDeckA * 0.22 + uBass * 0.14;
+    float radB = 0.42 + uDeckB * 0.22 + uBass * 0.14;
+    float poolA = exp(-distA * distA / (radA * radA)) * weightA;
+    float poolB = exp(-distB * distB / (radB * radB)) * weightB;
 
-    // Combine deck/audio accent field
+    // 2. Architectural razor-thin horizontal acoustic scanline (Decks & Groove)
+    float horizonY = sin(p.x * 4.5 + t * 1.4) * (0.008 + uMid * 0.025);
+    float scanLine = exp(-abs(p.y - horizonY) * 185.0) * (0.14 + uHigh * 0.42 + uBass * 0.28) * (wDecks * 0.85 + wGroove * 0.7);
+
+    // 3. Precision micro-hairline carbon grid (barely perceptible technical depth)
+    vec2 gridUv = p * 12.0;
+    vec2 gridDist = abs(fract(gridUv - 0.5) - 0.5);
+    float hairGrid = (1.0 - smoothstep(0.0, 0.028, min(gridDist.x, gridDist.y))) * 0.055 * (0.5 + uDepth * 0.5);
+
+    // 4. Groove: bottom-center precision sub-bass pulse
+    float grooveDist = length(p - vec2(0.0, -0.34));
+    float grooveRings = smoothstep(0.955, 1.0, abs(sin(grooveDist * 24.0 - t * 3.0))) * exp(-grooveDist * 2.4) * wGroove * (0.2 + uBass * 0.55);
+
+    // 5. Synth: razor-sharp diagonal glass refraction slit
+    float diagDist = p.x * 0.72 + p.y * 0.78 - 0.02 + sin(t * 0.45) * 0.02;
+    float synthSlit = exp(-abs(diagDist) * 75.0) * (0.28 + uMid * 0.45) * wSynth;
+    float synthHalo = exp(-diagDist * diagDist * 14.0) * (0.09 + uHigh * 0.18) * wSynth;
+
+    // 6. Crate: serene vertical architectural flutes
+    float crateFlutes = smoothstep(0.92, 1.0, abs(sin(p.x * 36.0))) * smoothstep(0.65, -0.85, p.x) * 0.09 * wCrate;
+
     vec3 mixedAccent = mix(uAccentA, uAccentB, uCrossfader);
-    float energyA = (0.07 + uDeckA * 0.28 + uBass * 0.12) * uIntensity * uAccentWash;
-    float energyB = (0.07 + uDeckB * 0.28 + uBass * 0.12) * uIntensity * uAccentWash;
-    float pageAccentScale = wDecks * 0.92 + wGroove * 0.62 + wSynth * 0.56 + wCrate * 0.24;
+    float energyA = (0.04 + uDeckA * 0.22 + uBass * 0.09) * uIntensity * uAccentWash;
+    float energyB = (0.04 + uDeckB * 0.22 + uBass * 0.09) * uIntensity * uAccentWash;
+    float pageAccentScale = wDecks * 0.94 + wGroove * 0.65 + wSynth * 0.6 + wCrate * 0.26;
 
-    // Branch-free light/dark architectural balance
     float lightMask = smoothstep(0.15, 0.85, uIsLight);
 
-    vec3 darkLight =
-      uAccentA * (poolA * energyA * pageAccentScale) +
-      uAccentB * (poolB * energyB * pageAccentScale) +
-      mixedAccent * (groovePool * (0.12 + uBass * 0.28) * uIntensity) +
-      mix(uBgMid, vec3(0.88, 0.92, 0.98), 0.35) * ((deckBeam + synthBeam * 0.72 + crateWindow * 0.26) * uBeamStrength);
+    vec3 darkField =
+      uAccentA * ((poolA * energyA + ringLineA * 0.52) * pageAccentScale) +
+      uAccentB * ((poolB * energyB + ringLineB * 0.42) * pageAccentScale) +
+      mixedAccent * ((scanLine * 0.65 + grooveRings * 0.55) * uBeamStrength) +
+      mix(vec3(0.95, 0.98, 1.0), uAccentA, 0.25) * ((synthSlit + synthHalo + crateFlutes) * uBeamStrength) +
+      vec3(0.75, 0.8, 0.85) * hairGrid;
 
     vec3 lightWash =
-      mix(uBgMid, uAccentA, 0.32) * (poolA * energyA * 0.45 * pageAccentScale) +
-      mix(uBgMid, uAccentB, 0.32) * (poolB * energyB * 0.45 * pageAccentScale) +
-      vec3(1.0) * ((deckBeam * 0.36 + synthBeam * 0.44 + crateWindow * 0.32) * uBeamStrength);
+      mix(uBgMid, uAccentA, 0.28) * ((poolA * energyA * 0.4 + ringLineA * 0.24) * pageAccentScale) +
+      mix(uBgMid, uAccentB, 0.28) * ((poolB * energyB * 0.4 + ringLineB * 0.24) * pageAccentScale) +
+      vec3(1.0) * ((scanLine * 0.35 + synthSlit * 0.4 + crateFlutes * 0.35) * uBeamStrength);
 
-    vec3 lightColor = mix(darkLight, lightWash, lightMask) * uAmbientGain * (0.45 + uGlow * 0.78);
+    vec3 lightColor = mix(darkField, lightWash, lightMask) * uAmbientGain * (0.42 + uGlow * 0.74);
 
-    // Subtle edge vignette grounding controlled by Stage Depth
-    float vignette = smoothstep(0.35, 1.35, length(p * vec2(0.82, 1.04))) * (0.55 + uDepth * 0.55);
-    vec3 baseTint = mix(uBgDeep, uBgMid, 0.25) * vignette * mix(0.46, 0.18, lightMask);
+    // Pure OLED black perimeter vignette grounding
+    float vignette = smoothstep(0.28, 1.28, length(p * vec2(0.84, 1.06))) * (0.58 + uDepth * 0.48);
+    vec3 baseTint = mix(uBgDeep, uBgMid, 0.16) * vignette * mix(0.55, 0.18, lightMask);
 
-    // Micro anti-banding dither (1/255)
-    float dither = (hash12(gl_FragCoord.xy) - 0.5) * 0.004;
+    float dither = (hash12(gl_FragCoord.xy) - 0.5) * 0.0035;
 
     vec3 finalRgb = clamp(baseTint + lightColor + dither, 0.0, 1.0);
     float lightLum = dot(lightColor, vec3(0.299, 0.587, 0.114));
-    float finalAlpha = clamp(vignette * mix(0.42, 0.22, lightMask) + lightLum * mix(0.85, 0.55, lightMask), 0.0, 0.82);
+    float finalAlpha = clamp(vignette * mix(0.46, 0.2, lightMask) + lightLum * mix(0.9, 0.55, lightMask), 0.0, 0.84);
 
     gl_FragColor = vec4(finalRgb, finalAlpha);
   }
