@@ -16,6 +16,15 @@ export interface StudioStageTelemetry {
   playing: boolean;
 }
 
+export interface WebGLVisualParams {
+  glow: number;
+  depth: number;
+  animSpeed: number;
+  enabled: boolean;
+  accentAOverride?: [number, number, number] | null;
+  accentBOverride?: [number, number, number] | null;
+}
+
 const VERTEX_SHADER = `
   varying vec2 vUv;
   void main() {
@@ -49,6 +58,8 @@ const FRAGMENT_SHADER = `
   uniform float uDeckB;
   uniform float uCrossfader;
   uniform float uIsLight;
+  uniform float uGlow;
+  uniform float uDepth;
   uniform vec4 uPageWeights;
 
   float hash12(vec2 p) {
@@ -115,10 +126,10 @@ const FRAGMENT_SHADER = `
       mix(uBgMid, uAccentB, 0.32) * (poolB * energyB * 0.45 * pageAccentScale) +
       vec3(1.0) * ((deckBeam * 0.36 + synthBeam * 0.44 + crateWindow * 0.32) * uBeamStrength);
 
-    vec3 lightColor = mix(darkLight, lightWash, lightMask) * uAmbientGain;
+    vec3 lightColor = mix(darkLight, lightWash, lightMask) * uAmbientGain * (0.45 + uGlow * 0.78);
 
-    // Subtle edge vignette grounding
-    float vignette = smoothstep(0.35, 1.35, length(p * vec2(0.82, 1.04)));
+    // Subtle edge vignette grounding controlled by Stage Depth
+    float vignette = smoothstep(0.35, 1.35, length(p * vec2(0.82, 1.04))) * (0.55 + uDepth * 0.55);
     vec3 baseTint = mix(uBgDeep, uBgMid, 0.25) * vignette * mix(0.46, 0.18, lightMask);
 
     // Micro anti-banding dither (1/255)
@@ -126,7 +137,7 @@ const FRAGMENT_SHADER = `
 
     vec3 finalRgb = clamp(baseTint + lightColor + dither, 0.0, 1.0);
     float lightLum = dot(lightColor, vec3(0.299, 0.587, 0.114));
-    float finalAlpha = clamp(vignette * mix(0.42, 0.22, lightMask) + lightLum * mix(0.85, 0.55, lightMask), 0.0, 0.78);
+    float finalAlpha = clamp(vignette * mix(0.42, 0.22, lightMask) + lightLum * mix(0.85, 0.55, lightMask), 0.0, 0.82);
 
     gl_FragColor = vec4(finalRgb, finalAlpha);
   }
@@ -180,6 +191,13 @@ export class WebGLStudioStage {
   private targetAccentWash = 0.95;
   private targetBeamStrength = 0.85;
   private targetIsLight = 0;
+  private targetGlow = 0.72;
+  private targetDepth = 0.85;
+  private animSpeed = 1.0;
+  private userWebglEnabled = true;
+  private activeThemeId: ThemeId = 'obsidian';
+  private customAccentA: [number, number, number] | null = null;
+  private customAccentB: [number, number, number] | null = null;
 
   private reducedMotionQuery: MediaQueryList | null = null;
   private onReducedMotionChange = (e: MediaQueryListEvent) => {
@@ -210,6 +228,7 @@ export class WebGLStudioStage {
 
   constructor(host: HTMLElement, initialTheme: ThemeId, initialPage: PageBackdropId = 'CONTROL') {
     this.host = host;
+    this.activeThemeId = initialTheme;
     this.currentPage = initialPage;
     this.isSoftwareGl = detectSoftwareWebGL();
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -222,7 +241,8 @@ export class WebGLStudioStage {
   }
 
   private syncFallbackState(): void {
-    const useFallback = this.reducedMotion || this.contextLost || !this.renderer;
+    const useFallback =
+      !this.userWebglEnabled || this.reducedMotion || this.contextLost || !this.renderer;
     this.host.dataset.webglFallback = useFallback ? '1' : '0';
     if (this.renderer) {
       this.renderer.domElement.style.display = useFallback ? 'none' : '';
@@ -304,6 +324,8 @@ export class WebGLStudioStage {
           uDeckB: { value: 0 },
           uCrossfader: { value: 0.5 },
           uIsLight: { value: this.targetIsLight },
+          uGlow: { value: this.targetGlow },
+          uDepth: { value: this.targetDepth },
           uPageWeights: { value: this.targetPageWeights.clone() },
         },
       });
@@ -335,14 +357,34 @@ export class WebGLStudioStage {
   }
 
   public setTheme(themeId: ThemeId): void {
+    this.activeThemeId = themeId;
     const def = THEMES[themeId];
     const wg = def.webgl;
     this.targetBgDeep.set(wg.bgDeep[0], wg.bgDeep[1], wg.bgDeep[2]);
     this.targetBgMid.set(wg.bgMid[0], wg.bgMid[1], wg.bgMid[2]);
-    this.targetAccentA.set(wg.accentA[0], wg.accentA[1], wg.accentA[2]);
-    this.targetAccentB.set(wg.accentB[0], wg.accentB[1], wg.accentB[2]);
+    const a = this.customAccentA ?? wg.accentA;
+    const b = this.customAccentB ?? wg.accentB;
+    this.targetAccentA.set(a[0], a[1], a[2]);
+    this.targetAccentB.set(b[0], b[1], b[2]);
     this.targetIntensity = wg.intensity;
     this.targetIsLight = def.isLight ? 1 : 0;
+    this.dirty = true;
+    this.idleFrames = 0;
+  }
+
+  public setVisualParams(params: WebGLVisualParams): void {
+    this.targetGlow = Math.max(0, Math.min(1.5, params.glow));
+    this.targetDepth = Math.max(0, Math.min(1.4, params.depth));
+    this.animSpeed = Math.max(0, Math.min(2.0, params.animSpeed));
+    this.userWebglEnabled = params.enabled;
+    this.customAccentA = params.accentAOverride ?? null;
+    this.customAccentB = params.accentBOverride ?? null;
+    const wg = THEMES[this.activeThemeId].webgl;
+    const a = this.customAccentA ?? wg.accentA;
+    const b = this.customAccentB ?? wg.accentB;
+    this.targetAccentA.set(a[0], a[1], a[2]);
+    this.targetAccentB.set(b[0], b[1], b[2]);
+    this.syncFallbackState();
     this.dirty = true;
     this.idleFrames = 0;
   }
@@ -383,6 +425,7 @@ export class WebGLStudioStage {
   public update(telemetry: StudioStageTelemetry): void {
     if (
       this.disposed ||
+      !this.userWebglEnabled ||
       this.reducedMotion ||
       this.contextLost ||
       !this.renderer ||
@@ -446,6 +489,8 @@ export class WebGLStudioStage {
       accBVal.distanceToSquared(this.targetAccentB) +
       pageDelta +
       Math.abs(this.targetIsLight - u.uIsLight.value) +
+      Math.abs(this.targetGlow - u.uGlow.value) +
+      Math.abs(this.targetDepth - u.uDepth.value) +
       Math.abs(this.targetIntensity - u.uIntensity.value) +
       Math.abs(this.targetAmbientGain - u.uAmbientGain.value) +
       Math.abs(this.targetAccentWash - u.uAccentWash.value) +
@@ -463,8 +508,8 @@ export class WebGLStudioStage {
     }
     this.dirty = false;
 
-    if (hasAudio) {
-      this.elapsed += dt * (0.75 + this.telemetry.bass * 0.45);
+    if (hasAudio && this.animSpeed > 0.01) {
+      this.elapsed += dt * this.animSpeed * (0.75 + this.telemetry.bass * 0.45);
     }
 
     const themeRate = 1 - Math.exp(-dt * 10.0);
@@ -482,6 +527,8 @@ export class WebGLStudioStage {
     u.uAccentWash.value += (this.targetAccentWash - u.uAccentWash.value) * themeRate;
     u.uBeamStrength.value += (this.targetBeamStrength - u.uBeamStrength.value) * themeRate;
     u.uIsLight.value += (this.targetIsLight - u.uIsLight.value) * themeRate;
+    u.uGlow.value += (this.targetGlow - u.uGlow.value) * themeRate;
+    u.uDepth.value += (this.targetDepth - u.uDepth.value) * themeRate;
     u.uBass.value += (this.telemetry.bass - u.uBass.value) * audioRate;
     u.uMid.value += (this.telemetry.mid - u.uMid.value) * audioRate;
     u.uHigh.value += (this.telemetry.high - u.uHigh.value) * audioRate;

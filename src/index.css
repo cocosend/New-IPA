@@ -1,4 +1,40 @@
 :root,
+[data-theme='aurelia'] {
+  --bg-canvas: #070709;
+  --bg-sidebar: rgba(11, 12, 15, 0.92);
+  --bg-surface: rgba(15, 16, 20, 0.88);
+  --bg-raised: rgba(24, 26, 33, 0.92);
+  --bg-recess: rgba(8, 9, 12, 0.9);
+  --bg-drawer: rgba(13, 14, 18, 0.96);
+  --scrim-overlay: linear-gradient(180deg, rgba(7, 7, 9, 0.56) 0%, rgba(7, 7, 9, 0.86) 100%);
+  --border-hairline: rgba(229, 184, 75, 0.12);
+  --border-bezel: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(229, 184, 75, 0.34);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --radius-panel: 14px;
+
+  --mono-active-bg: #f8f5ee;
+  --mono-active-fg: #070709;
+
+  --deck-a: #e5b84b;
+  --deck-a-dim: rgba(229, 184, 75, 0.16);
+  --deck-b: #93c5fd;
+  --deck-b-dim: rgba(147, 197, 253, 0.16);
+  --mixauto: #d4af37;
+  --mixauto-dim: rgba(212, 175, 55, 0.16);
+  --signal-green: #34d399;
+  --signal-amber: #e5b84b;
+  --signal-yellow: #f5d061;
+  --signal-red: #f87171;
+
+  --text-primary: #f8f8f6;
+  --text-secondary: #a8abb5;
+  --text-muted: #6c707d;
+  --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
 [data-theme='obsidian'] {
   --bg-canvas: #090a0d;
   --bg-sidebar: rgba(15, 17, 22, 0.88);
@@ -6047,8 +6083,15 @@ input:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.sc-drawer-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -7479,54 +7522,8 @@ input:focus-visible,
 }
 
 /* ============================================================================
-   STUDIO DRAWER QUICK STRIP (4 THEME SWATCHES · WAV REC · MIDI) & 5-KNOB MASTER
+   STUDIO DRAWER UTILITY BUTTONS (WAV REC · MIDI) & 5-KNOB MASTER
    ============================================================================ */
-.sc-drawer-quick-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--border-hairline);
-  background: var(--bg-recess);
-  flex-shrink: 0;
-}
-
-.sc-drawer-theme-swatches {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sc-swatch-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.24);
-  padding: 0;
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.32),
-    inset 0 1px 2px rgba(255, 255, 255, 0.35);
-  transition: transform 0.14s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.sc-swatch-btn:hover {
-  transform: scale(1.1);
-}
-
-.sc-swatch-btn.is-active {
-  border-color: var(--text-primary);
-  box-shadow:
-    0 0 0 2px var(--bg-drawer),
-    0 0 0 4px var(--deck-a);
-  transform: scale(1.08);
-}
-
-.sc-drawer-quick-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
 
 .sc-drawer-rec-btn,
 .sc-drawer-midi-btn {
@@ -8239,21 +8236,7 @@ input:focus-visible,
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
 }
 
-/* 7. Crate — Inline Theme Swatches, Zero Clutter, Large 44px Deck Load Targets */
-.sc-crate-theme-swatches {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 12px;
-  background: var(--bg-recess);
-  border: 1px solid var(--border-hairline);
-}
-
-.sc-crate-theme-swatches .sc-swatch-btn {
-  width: 28px;
-  height: 28px;
-}
+/* 7. Crate — Pure Offline & Cloud Library Workspace */
 
 .sc-drive-grid--minimal .sc-drive-crate-panel,
 .sc-drive-grid--minimal .sc-studio-card {
@@ -10157,14 +10140,1448 @@ input:focus-visible,
   .sc-piano-key,
   .sc-studio-preset-key,
   .sc-studio-drawer-wrap,
-  .sc-studio-drawer {
+  .sc-studio-drawer,
+  .sc-command-sidebar-wrap,
+  .sc-command-sidebar {
     transition: none !important;
     animation: none !important;
   }
 }
 
+/* ============================================================================
+   8. MINIMALIST STAGE + 12-SECTION COMMAND SIDEBAR + GRAPHICS STUDIO
+   ============================================================================ */
 
+/* Cinematic / Custom Override Backdrop Layer (pure GPU opacity crossfade) */
+.sc-ambient-backdrop .sc-bg-layer--override {
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sc-ambient-backdrop .sc-bg-layer--override.is-active {
+  opacity: 1;
+}
 
+/* Whisper Sidebar interactive menu & Graphics Studio buttons */
+.sc-brand-menu-btn {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+.sc-brand-menu-btn:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+}
+.sc-brand-menu-btn:active {
+  transform: scale(0.95);
+}
 
+.sc-side-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
 
+.sc-side-visual-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform 110ms ease;
+}
+.sc-side-visual-btn:hover {
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.07);
+}
+.sc-side-visual-btn.is-active {
+  color: var(--text-primary);
+  border-color: var(--deck-b);
+  background: rgba(56, 189, 248, 0.14);
+}
+.sc-side-visual-btn:active {
+  transform: scale(0.94);
+}
 
+/* ============================================================================
+   5 SURFACE TEXTURE SKINS (Zero backdrop-filter over WebGL!)
+   ============================================================================ */
+.sc-shell[data-surface-texture="neon"] .sc-studio-deck,
+.sc-shell[data-surface-texture="neon"] .sc-hw-chassis,
+.sc-shell[data-surface-texture="neon"] .sc-hero-spectrum-card,
+.sc-shell[data-surface-texture="neon"] .sc-vstudio-card {
+  border-color: rgba(239, 68, 68, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.24),
+    0 0 calc(22px * var(--vs-glow, 0.72)) rgba(239, 68, 68, 0.16),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+.sc-shell[data-surface-texture="neon"] .sc-deck-panel--b {
+  border-color: rgba(56, 189, 248, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.3),
+    0 0 calc(22px * var(--vs-glow, 0.72)) rgba(56, 189, 248, 0.18),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.sc-shell[data-surface-texture="metallic"] .sc-studio-deck,
+.sc-shell[data-surface-texture="metallic"] .sc-hw-chassis,
+.sc-shell[data-surface-texture="metallic"] .sc-hero-spectrum-card,
+.sc-shell[data-surface-texture="metallic"] .sc-vstudio-card {
+  background-image:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.01) 46%, rgba(255, 255, 255, 0.05) 100%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px);
+  border-color: rgba(226, 232, 240, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48),
+    0 14px 32px rgba(0, 0, 0, 0.45);
+}
+
+.sc-shell[data-surface-texture="glass"] .sc-studio-deck,
+.sc-shell[data-surface-texture="glass"] .sc-hw-chassis,
+.sc-shell[data-surface-texture="glass"] .sc-hero-spectrum-card,
+.sc-shell[data-surface-texture="glass"] .sc-vstudio-card {
+  background-color: rgba(14, 18, 26, calc(var(--vs-panel-opacity, 0.9) * 0.72));
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 42%, rgba(56, 189, 248, 0.04) 100%);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 14px 34px rgba(0, 0, 0, 0.36);
+}
+
+.sc-shell[data-surface-texture="vinyl"] .sc-studio-deck,
+.sc-shell[data-surface-texture="vinyl"] .sc-hw-chassis,
+.sc-shell[data-surface-texture="vinyl"] .sc-hero-spectrum-card,
+.sc-shell[data-surface-texture="vinyl"] .sc-vstudio-card {
+  background-image:
+    repeating-radial-gradient(circle at 50% 50%, rgba(255, 214, 153, 0.024) 0 2px, rgba(0, 0, 0, 0.06) 2px 4px);
+  border-color: rgba(245, 158, 11, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.1),
+    0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+/* Custom Platter Cover Artwork inside CDJ-3000 OLED Hub */
+.sc-jog-core.has-cover {
+  overflow: hidden;
+}
+.sc-jog-cover-art {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.78;
+  pointer-events: none;
+}
+.sc-jog-core.has-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(8, 10, 14, 0.42) 0%, rgba(8, 10, 14, 0.78) 100%);
+  pointer-events: none;
+}
+.sc-jog-core.has-cover .sc-jog-oled-svg,
+.sc-jog-core.has-cover .sc-jog-oled-bpm,
+.sc-jog-core.has-cover .sc-jog-oled-sub {
+  position: relative;
+  z-index: 2;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+/* ============================================================================
+   EDJING MINIMALIST MAIN SCREEN HERO STRIP (Central Spectrum + Quick Project)
+   ============================================================================ */
+.sc-hero-stage-bar {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 2px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+
+.sc-hero-spectrum-card {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.08));
+  background: rgba(8, 10, 14, 0.62);
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  display: block;
+  transition: border-color 140ms ease, transform 110ms ease;
+}
+.sc-hero-spectrum-card:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.sc-hero-spectrum-card:active {
+  transform: scale(0.992);
+}
+
+.sc-hero-spectrum-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sc-hero-spectrum-tag {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  opacity: 0.68;
+  pointer-events: none;
+}
+
+.sc-last-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  max-width: 220px;
+  padding: 0 13px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.08));
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 110ms ease;
+}
+.sc-last-project-chip:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.sc-last-project-chip:active {
+  transform: scale(0.97);
+}
+.sc-last-proj-kind {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--deck-b);
+  flex-shrink: 0;
+}
+.sc-last-proj-sep {
+  color: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+.sc-last-proj-name {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   12-SECTION STUDIO COMMAND SIDEBAR + HORIZONTAL TOOL CAROUSELS
+   ============================================================================ */
+.sc-command-host {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 65;
+}
+
+.sc-command-sidebar-wrap {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.62);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 165ms cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex;
+  justify-content: flex-start;
+}
+.sc-command-sidebar-wrap.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sc-command-sidebar {
+  width: min(500px, 92vw);
+  height: 100%;
+  background: var(--bg-sidebar, #0b0d12);
+  border-right: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 24px 0 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  transform: translate3d(-100%, 0, 0);
+  transition: transform 185ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.sc-command-sidebar-wrap.is-open .sc-command-sidebar {
+  transform: translate3d(0, 0, 0);
+}
+
+.sc-cmd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.sc-cmd-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sc-cmd-brand h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-primary);
+}
+
+.sc-cmd-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-cmd-studio-pill {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 110ms ease, background-color 140ms ease;
+}
+.sc-cmd-studio-pill:hover {
+  background: rgba(56, 189, 248, 0.22);
+}
+.sc-cmd-studio-pill:active {
+  transform: scale(0.96);
+}
+
+.sc-cmd-close-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+.sc-cmd-close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.sc-cmd-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  scrollbar-width: thin;
+}
+
+.sc-cmd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-cmd-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-cmd-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--cmd-accent, #38bdf8);
+  background: rgba(255, 255, 255, 0.035);
+  flex-shrink: 0;
+}
+
+.sc-cmd-section-head h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary, var(--text-primary));
+}
+
+/* Horizontal Touch-Scrollable Carousel Strip */
+.sc-carousel-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.sc-carousel-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.sc-car-card {
+  flex: 0 0 124px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 70px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 110ms ease;
+}
+.sc-car-card:hover {
+  border-color: color-mix(in srgb, var(--card-accent, #fff) 45%, transparent);
+  background: rgba(255, 255, 255, 0.055);
+}
+.sc-car-card:active {
+  transform: scale(0.96);
+}
+.sc-car-card.is-active {
+  border-color: var(--card-accent, var(--deck-b));
+  background: color-mix(in srgb, var(--card-accent, #38bdf8) 13%, rgba(14, 18, 26, 0.9));
+}
+
+.sc-car-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--card-accent, var(--text-muted));
+  opacity: 0.85;
+}
+
+.sc-car-card strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-car-card > span:last-child {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-car-card--thumb,
+.sc-car-card--photo {
+  flex: 0 0 136px;
+  padding: 8px;
+}
+
+.sc-car-swatch,
+.sc-car-photo {
+  width: 100%;
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-size: cover;
+  background-position: center;
+  display: block;
+}
+
+/* ============================================================================
+   DEDICATED GRAPHICS STUDIO WORKSPACE (STUDIO VIEW)
+   ============================================================================ */
+.sc-vstudio-layout {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+.sc-vstudio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.sc-vstudio-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sc-vstudio-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.sc-vstudio-title span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sc-vs-back-btn,
+.sc-vs-ghost-btn,
+.sc-vs-action-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+.sc-vs-back-btn,
+.sc-vs-ghost-btn {
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+}
+.sc-vs-back-btn:hover,
+.sc-vs-ghost-btn:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+}
+.sc-vs-action-btn {
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--text-primary);
+}
+.sc-vs-action-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+.sc-vs-back-btn:active,
+.sc-vs-ghost-btn:active,
+.sc-vs-action-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-vstudio-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-vs-tab-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.sc-vs-tab-btn.is-active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.sc-vstudio-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sc-vstudio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding-bottom: 16px;
+}
+
+.sc-vstudio-card {
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sc-vstudio-card--full {
+  grid-column: 1 / -1;
+}
+
+.sc-vstudio-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sc-vstudio-card-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.sc-vstudio-card-head span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* Themes & Backdrops Grids */
+.sc-vstudio-theme-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sc-vs-theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 110ms ease;
+}
+.sc-vs-theme-tile.is-active {
+  border-color: var(--deck-b);
+  background: rgba(56, 189, 248, 0.09);
+}
+.sc-vs-theme-bar {
+  height: 36px;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.sc-vs-theme-meta strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.sc-vs-theme-meta span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.sc-vstudio-backdrop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.sc-vs-backdrop-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 110ms ease;
+}
+.sc-vs-backdrop-tile.is-active {
+  border-color: var(--vs-tile-accent, var(--deck-b));
+  background: rgba(255, 255, 255, 0.07);
+}
+.sc-vs-backdrop-tile--custom {
+  padding: 0;
+}
+.sc-vs-backdrop-custom-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-vs-backdrop-thumb {
+  width: 100%;
+  height: 82px;
+  border-radius: 8px;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: grid;
+  place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.sc-vs-backdrop-thumb.is-auto {
+  background: linear-gradient(135deg, #10141c 0%, #1a2130 50%, #0d121a 100%);
+}
+.sc-vs-backdrop-thumb.is-empty {
+  background: rgba(255, 255, 255, 0.03);
+  border-style: dashed;
+}
+.sc-vs-backdrop-meta strong {
+  display: block;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.sc-vs-backdrop-meta span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.sc-vs-clear-chip {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 10, 14, 0.84);
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* Surface Textures Row */
+.sc-vstudio-texture-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sc-vs-texture-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 110ms ease;
+}
+.sc-vs-texture-tile.is-active {
+  border-color: var(--deck-b);
+  background: rgba(56, 189, 248, 0.1);
+}
+.sc-vs-texture-swatch {
+  width: 100%;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.sc-vs-texture-tile strong {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.sc-vs-texture-tile > span:last-child {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+/* Color Editor */
+.sc-vs-color-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sc-vs-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.sc-vs-color-info strong {
+  display: block;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.sc-vs-color-info span {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.sc-vs-color-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sc-vs-swatches {
+  display: flex;
+  gap: 5px;
+}
+.sc-vs-swatch-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  padding: 0;
+}
+.sc-vs-swatch-dot.is-active {
+  border-color: #ffffff;
+  transform: scale(1.14);
+}
+.sc-vs-picker-wrap {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  display: block;
+}
+.sc-vs-color-input {
+  width: 38px;
+  height: 38px;
+  margin: -5px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.sc-vs-clear-mini {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* Custom Art Uploaders */
+.sc-vs-upload-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sc-vs-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.sc-vs-upload-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  background-size: cover;
+  background-position: center;
+  display: grid;
+  place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.sc-vs-upload-thumb--disc {
+  border-radius: 50%;
+}
+.sc-vs-upload-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sc-vs-upload-info strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.sc-vs-upload-info span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.sc-vs-upload-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Visuals Tab: Live Spectrum Preview + Sliders + Engine Toggle */
+.sc-vstudio-spec-preview {
+  height: 108px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(6, 8, 12, 0.78);
+  overflow: hidden;
+  cursor: pointer;
+}
+.sc-vstudio-spec-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.sc-vs-mode-chip {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  cursor: pointer;
+}
+.sc-vs-mode-chip.is-active {
+  border-color: var(--deck-b);
+  background: rgba(56, 189, 248, 0.12);
+}
+.sc-vs-mode-chip strong {
+  display: block;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.sc-vs-mode-chip span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.sc-vs-slider-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sc-vs-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-vs-slider-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.sc-vs-slider-head strong {
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--deck-b);
+}
+.sc-vs-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--deck-b);
+  cursor: pointer;
+}
+
+.sc-vs-engine-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sc-vs-engine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.sc-vs-engine-row strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.sc-vs-engine-row span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.sc-vs-toggle-btn {
+  min-width: 64px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sc-vs-toggle-btn.is-on {
+  border-color: var(--signal-green, #22c55e);
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--text-primary);
+}
+
+/* ============================================================================
+   AURELIA GOD-TIER MINIMALISM — PHASE LOCK · 4-MODE REMIX DOCK · LIVE TRANSITION
+   ============================================================================ */
+[data-theme='aurelia'] {
+  --studio-chassis-bg: linear-gradient(180deg, rgba(16, 17, 22, 0.94) 0%, rgba(9, 10, 13, 0.96) 100%);
+  --studio-well-bg: rgba(7, 8, 11, 0.92);
+  --studio-well-shadow: inset 0 1px 0 rgba(229, 184, 75, 0.08), inset 0 4px 14px rgba(0, 0, 0, 0.52);
+}
+
+[data-theme='aurelia'] .sc-sidebar.sc-sidebar--podium {
+  background: rgba(9, 10, 13, 0.94);
+  border-right-color: rgba(229, 184, 75, 0.12);
+}
+
+[data-theme='aurelia'] .sc-hw-chassis,
+[data-theme='aurelia'] .sc-studio-deck {
+  border-color: rgba(229, 184, 75, 0.14) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 244, 214, 0.06) !important;
+}
+
+/* Balanced platter geometry so 4-Mode Remix Dock + 74px Rings breathe inside 100vh */
+.sc-studio-deck {
+  gap: 8px !important;
+  padding: 12px 14px !important;
+}
+
+.sc-jog--studio {
+  width: clamp(148px, min(26.5vh, 21.5vw), 232px);
+  height: clamp(148px, min(26.5vh, 21.5vw), 232px);
+}
+
+/* CDJ-3000 Optical 4-Beat Phase Lock Strip */
+.sc-phase-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 7px;
+  flex-shrink: 0;
+  padding: 0 28px;
+  pointer-events: none;
+}
+
+.sc-phase-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex: 1 1 0;
+  max-width: 148px;
+}
+
+.sc-phase-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.11);
+  transition: background-color 70ms linear, opacity 70ms linear;
+}
+
+.sc-phase-group--a .sc-phase-bar.is-lit {
+  background: var(--deck-a);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--deck-a) 72%, transparent);
+}
+
+.sc-phase-group--b .sc-phase-bar.is-lit {
+  background: var(--deck-b);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--deck-b) 72%, transparent);
+}
+
+.sc-phase-lock {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+  flex-shrink: 0;
+}
+
+.sc-phase-lock.is-locked {
+  background: var(--signal-green, #34d399);
+  box-shadow: 0 0 9px rgba(52, 211, 153, 0.8);
+}
+
+/* Per-Deck Ultra-Minimalist 4-Mode Live Remix Dock (CUES · LOOP · STEMS · FX) */
+.sc-remix-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sc-remix-modes {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.sc-rmode-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  padding: 2px 2px 4px;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.sc-rmode-btn:hover {
+  color: var(--text-primary);
+}
+
+.sc-rmode-btn.is-active {
+  color: var(--text-primary);
+}
+
+.sc-rmode-btn.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--text-primary);
+}
+
+.sc-deck-panel--a .sc-rmode-btn.is-active::after {
+  background: var(--deck-a);
+}
+
+.sc-deck-panel--b .sc-rmode-btn.is-active::after {
+  background: var(--deck-b);
+}
+
+.sc-remix-pads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sc-rpad {
+  position: relative;
+  height: 40px;
+  min-height: 40px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  overflow: hidden;
+  transition:
+    border-color 110ms ease,
+    background-color 110ms ease,
+    color 110ms ease,
+    transform 80ms ease;
+}
+
+.sc-rpad::after {
+  content: '';
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+.sc-rpad:active {
+  transform: scale(0.95);
+}
+
+/* Hot Cue armed & Active Loop */
+.sc-rpad--a.is-armed,
+.sc-rpad--a.is-active,
+.sc-rpad--a.is-on {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--deck-a) 36%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--deck-a) 9%, rgba(255, 255, 255, 0.02));
+}
+
+.sc-rpad--a.is-armed::after,
+.sc-rpad--a.is-active::after,
+.sc-rpad--a.is-on::after {
+  background: var(--deck-a);
+}
+
+.sc-rpad--b.is-armed,
+.sc-rpad--b.is-active,
+.sc-rpad--b.is-on {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--deck-b) 36%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--deck-b) 9%, rgba(255, 255, 255, 0.02));
+}
+
+.sc-rpad--b.is-armed::after,
+.sc-rpad--b.is-active::after,
+.sc-rpad--b.is-on::after {
+  background: var(--deck-b);
+}
+
+/* Muted stem drops quietly dark */
+.sc-rpad--stem.is-muted {
+  color: var(--text-muted);
+  opacity: 0.44;
+  border-color: rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.sc-rpad--stem.is-muted::after {
+  background: transparent;
+}
+
+/* Solo stem & Slip Loop-Roll & Momentary FX pop crisply */
+.sc-rpad--stem.is-solo,
+.sc-rpad.is-roll {
+  color: #070709;
+  border-color: var(--signal-green, #34d399);
+  background: var(--signal-green, #34d399);
+  opacity: 1;
+}
+
+.sc-rpad--stem.is-solo::after,
+.sc-rpad.is-roll::after {
+  background: #ffffff;
+}
+
+.sc-rpad--fx.is-active {
+  color: #070709;
+  border-color: var(--deck-a);
+  background: var(--deck-a);
+}
+
+[data-theme='daylight'] .sc-rpad {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.03);
+}
+
+/* Center Console Live Transition Strip (Bipolar Color Filters + 1-Tap Bass Swap) */
+.sc-transition-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.sc-flt-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sc-flt-bar {
+  position: relative;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+
+.sc-flt-center {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.24);
+  pointer-events: none;
+}
+
+.sc-flt-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0%;
+  pointer-events: none;
+}
+
+.sc-flt-fill--a {
+  background: color-mix(in srgb, var(--deck-a) 44%, transparent);
+}
+
+.sc-flt-fill--b {
+  background: color-mix(in srgb, var(--deck-b) 44%, transparent);
+}
+
+.sc-flt-lbl {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.sc-studio-launcher-group--dual {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.sc-bass-swap-btn {
+  height: 36px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 90ms ease;
+}
+
+.sc-bass-swap-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-bass-swap-btn.is-owner-a {
+  border-color: var(--deck-a);
+  color: var(--deck-a);
+  background: color-mix(in srgb, var(--deck-a) 12%, transparent);
+}
+
+.sc-bass-swap-btn.is-owner-b {
+  border-color: var(--deck-b);
+  color: var(--deck-b);
+  background: color-mix(in srgb, var(--deck-b) 12%, transparent);
+}
+
+.sc-studio-launcher-group--dual .sc-studio-open-btn--hw {
+  height: 36px;
+  font-size: 10px;
+}
+
+[data-theme='daylight'] .sc-flt-bar,
+[data-theme='daylight'] .sc-bass-swap-btn {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+/* Mobile Responsive Adjustments */
+@media (max-width: 900px) {
+  .sc-vstudio-grid,
+  .sc-vstudio-theme-row,
+  .sc-vstudio-spec-modes,
+  .sc-vstudio-texture-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .sc-hero-stage-bar {
+    grid-template-columns: minmax(110px, 1fr) auto;
+    gap: 6px;
+  }
+  .sc-last-project-chip {
+    max-width: 140px;
+    padding: 0 9px;
+  }
+  .sc-phase-strip {
+    padding: 0 10px;
+    height: 6px;
+  }
+  .sc-rpad {
+    height: 44px;
+    min-height: 44px;
+    font-size: 10px;
+  }
+  .sc-remix-modes {
+    gap: 12px;
+  }
+  .sc-vstudio-grid {
+    grid-template-columns: 1fr;
+  }
+  .sc-vs-color-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

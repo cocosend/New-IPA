@@ -5,8 +5,11 @@ import stageBgDecks from '../assets/images/stage_bg_decks_1796766300135.jpg';
 import stageBgGroove from '../assets/images/stage_bg_groove_1796766298541.jpg';
 import stageBgSynth from '../assets/images/stage_bg_synth_1796766299606.jpg';
 import stageBgCrate from '../assets/images/stage_bg_crate_1796766299556.jpg';
+import cinemaNeonPulse from '../assets/images/cinema_neon_pulse_1796768938513.jpg';
+import cinemaVinylAmber from '../assets/images/cinema_vinyl_amber_1796768939461.jpg';
+import cinemaGlassAurora from '../assets/images/cinema_glass_aurora_1796768939770.jpg';
 
-export type ThemeId = 'obsidian' | 'daylight' | 'vinyl' | 'glacier';
+export type ThemeId = 'aurelia' | 'obsidian' | 'daylight' | 'vinyl' | 'glacier';
 export type PageBackdropId = 'CONTROL' | 'BUILDER' | 'SYNTH' | 'DRIVE';
 
 export interface BackdropLightingProfile {
@@ -29,6 +32,15 @@ export interface BackdropConfig {
   url: string;
   label: string;
   lighting: BackdropLightingProfile;
+}
+
+export interface CinematicBackdropPreset {
+  id: string;
+  label: string;
+  subtitle: string;
+  url: string;
+  recommendedTheme: ThemeId;
+  accentHex: string;
 }
 
 export const PAGE_BACKDROPS: Record<PageBackdropId, BackdropConfig> = {
@@ -93,6 +105,73 @@ export const PAGE_BACKDROP_LIST: BackdropConfig[] = [
   PAGE_BACKDROPS.DRIVE,
 ];
 
+export const CINEMATIC_BACKDROPS: CinematicBackdropPreset[] = [
+  {
+    id: 'auto',
+    label: 'Adaptive Per-Page',
+    subtitle: 'Architectural stage per workspace',
+    url: stageBgDecks,
+    recommendedTheme: 'obsidian',
+    accentHex: '#ef4444',
+  },
+  {
+    id: 'cinema-neon-pulse',
+    label: 'Neon Pulse',
+    subtitle: 'Obsidian room · crimson/cyan slit',
+    url: cinemaNeonPulse,
+    recommendedTheme: 'obsidian',
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'cinema-vinyl-amber',
+    label: 'Walnut Vinyl',
+    subtitle: 'Smoked slats · warm golden wash',
+    url: cinemaVinylAmber,
+    recommendedTheme: 'vinyl',
+    accentHex: '#f08c2e',
+  },
+  {
+    id: 'cinema-glass-aurora',
+    label: 'Glass Aurora',
+    subtitle: 'Frosted monolith · ice caustics',
+    url: cinemaGlassAurora,
+    recommendedTheme: 'glacier',
+    accentHex: '#60a5fa',
+  },
+  {
+    id: 'stage-decks',
+    label: 'Console Stage',
+    subtitle: 'Brushed acoustic dark chamber',
+    url: stageBgDecks,
+    recommendedTheme: 'obsidian',
+    accentHex: '#e53945',
+  },
+  {
+    id: 'stage-groove',
+    label: 'Matte Concrete',
+    subtitle: 'Elastomer percussion minimalism',
+    url: stageBgGroove,
+    recommendedTheme: 'obsidian',
+    accentHex: '#f5b700',
+  },
+  {
+    id: 'stage-synth',
+    label: 'Smoked Monolith',
+    subtitle: 'Architectural diagonal glass light',
+    url: stageBgSynth,
+    recommendedTheme: 'glacier',
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'stage-crate',
+    label: 'Gallery Slate',
+    subtitle: 'Serene matte slate vinyl room',
+    url: stageBgCrate,
+    recommendedTheme: 'daylight',
+    accentHex: '#6366f1',
+  },
+];
+
 export const HARDWARE_TEXTURES = {
   brushedTitanium: hwBrushedTitanium,
   vinylGrooves: hwVinylGrooves,
@@ -145,6 +224,46 @@ export interface ThemeDefinition {
 }
 
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
+  aurelia: {
+    id: 'aurelia',
+    name: 'Aurelia',
+    subtitle: 'Obsidian & Gold',
+    isLight: false,
+    swatchBg: '#070709',
+    swatchSurface: '#111216',
+    swatchAccentA: '#e5b84b',
+    swatchAccentB: '#93c5fd',
+    canvas: {
+      surfaceBg: '#08090c',
+      surfaceBorder: 'rgba(229, 184, 75, 0.14)',
+      gridLine: 'rgba(255, 255, 255, 0.06)',
+      gridBar: 'rgba(229, 184, 75, 0.2)',
+      centerAxis: 'rgba(255, 255, 255, 0.12)',
+      playhead: '#fffdf7',
+      deckA: '#e5b84b',
+      deckADim: 'rgba(229, 184, 75, 0.28)',
+      deckB: '#93c5fd',
+      deckBDim: 'rgba(147, 197, 253, 0.28)',
+      neutralBar: 'rgba(226, 232, 240, 0.22)',
+      scopeIdle: 'rgba(229, 184, 75, 0.22)',
+      scopeActive: '#e5b84b',
+      scopeGlow: 'rgba(229, 184, 75, 0.34)',
+      xyGrid: 'rgba(229, 184, 75, 0.1)',
+      xyTrail: 'rgba(229, 184, 75, 0.45)',
+      xyDot: '#e5b84b',
+      textPrimary: '#f8fafc',
+      textMuted: '#8b909e',
+      phaseGood: '#34d399',
+      phaseWarn: '#e5b84b',
+    },
+    webgl: {
+      bgDeep: [0.018, 0.019, 0.026],
+      bgMid: [0.052, 0.048, 0.058],
+      accentA: [0.90, 0.72, 0.29],
+      accentB: [0.58, 0.77, 0.99],
+      intensity: 0.76,
+    },
+  },
   obsidian: {
     id: 'obsidian',
     name: 'Obsidian',
@@ -308,6 +427,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
 };
 
 export const THEME_LIST: ThemeDefinition[] = [
+  THEMES.aurelia,
   THEMES.obsidian,
   THEMES.daylight,
   THEMES.vinyl,
@@ -319,13 +439,19 @@ const THEME_STORAGE_KEY = 'artss_theme_v1';
 export function loadSavedTheme(): ThemeId {
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'obsidian' || raw === 'daylight' || raw === 'vinyl' || raw === 'glacier') {
+    if (
+      raw === 'aurelia' ||
+      raw === 'obsidian' ||
+      raw === 'daylight' ||
+      raw === 'vinyl' ||
+      raw === 'glacier'
+    ) {
       return raw;
     }
   } catch {
     // ignore storage errors
   }
-  return 'obsidian';
+  return 'aurelia';
 }
 
 export function saveTheme(themeId: ThemeId): void {

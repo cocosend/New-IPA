@@ -9,7 +9,8 @@ export type CockpitView =
   | 'BUILDER'
   | 'SYNTH'
   | 'MIXAUTO'
-  | 'DRIVE';
+  | 'DRIVE'
+  | 'STUDIO';
 
 export type FxCategory = 'BUILD' | 'MOTION' | 'SPACE';
 

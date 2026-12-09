@@ -44,11 +44,22 @@ import {
   PAGE_BACKDROP_LIST,
   PageBackdropId,
   THEMES,
-  THEME_LIST,
   ThemeId,
   loadSavedTheme,
   saveTheme,
 } from '../theme/themeRegistry';
+import {
+  HeroSpectrumStyle,
+  SurfaceTextureId,
+  VisualColorOverrides,
+  VisualStudioConfig,
+  applyVisualStudioToDom,
+  cloneDefaultConfig,
+  compressImageFileToDataUrl,
+  hexToRgbTuple,
+  loadVisualStudioConfig,
+  saveVisualStudioConfig,
+} from '../theme/visualStudioStore';
 import { WebGLStudioStage } from '../visuals/WebGLStudioStage';
 import {
   bindCachedPointerDrag,
@@ -57,6 +68,13 @@ import {
   runDirectionalPageTransition,
   triggerTactilePress,
 } from './motionControllers';
+import {
+  VisualStudioTab,
+  getNextSpectrumStyle,
+  getTextureLabel,
+  renderCommandSidebarHTML,
+  renderVisualStudioViewHTML,
+} from './studioCatalogRenderer';
 
 interface NavTabItem {
   id: CockpitView;
@@ -231,6 +249,7 @@ export class SpectralCockpitUI {
   private container: HTMLDivElement;
   private viewHost!: HTMLDivElement;
   private drawerHost!: HTMLDivElement;
+  private commandHost!: HTMLDivElement;
   private modalHost!: HTMLDivElement;
   private sideTabsHost!: HTMLDivElement;
   private webglStage: WebGLStudioStage | null = null;
@@ -242,21 +261,18 @@ export class SpectralCockpitUI {
     B: null,
   };
   private tabsMounted = false;
-  private masterBpmEl: HTMLSpanElement | null = null;
-  private clipBadgeEl: HTMLSpanElement | null = null;
-  private topRecBtnEl: HTMLButtonElement | null = null;
-  private topRecLabelEl: HTMLSpanElement | null = null;
   private sideStudioBtnEl: HTMLButtonElement | null = null;
-  private themeBtnEl: HTMLButtonElement | null = null;
+  private sideVisualBtnEl: HTMLButtonElement | null = null;
   private themeDotEl: HTMLSpanElement | null = null;
-  private themeNameEl: HTMLSpanElement | null = null;
-  private midiBtnEl: HTMLButtonElement | null = null;
   private fileInputA!: HTMLInputElement;
   private fileInputB!: HTMLInputElement;
   private fileInputDriveUpload!: HTMLInputElement;
   private fileInputLaneSample!: HTMLInputElement;
   private fileInputPresetJson!: HTMLInputElement;
   private fileInputSampler!: HTMLInputElement;
+  private fileInputBackdrop!: HTMLInputElement;
+  private fileInputCoverA!: HTMLInputElement;
+  private fileInputCoverB!: HTMLInputElement;
   private toastEl!: HTMLDivElement;
   private toastTimer = 0;
   private targetSampleLane = 0;
@@ -266,14 +282,22 @@ export class SpectralCockpitUI {
 
   private activeView: CockpitView;
   private activeTheme: ThemeId = loadSavedTheme();
+  private visualConfig: VisualStudioConfig = loadVisualStudioConfig();
+  private commandSidebarOpen = false;
+  private visualStudioTab: VisualStudioTab = 'THEMES';
   private opticalMeterMode: OpticalMeterMode = 'SPECTRUM';
   private fftPeakHold = new Float32Array(32);
+  private heroSpectrumPeak = new Float32Array(48);
   private studioDrawerOpen = false;
   private studioDrawerTab: StudioDrawerTab = 'MIX';
   private grooveTuneOpen = false;
   private synthTuneOpen = false;
   private sidebarCollapsed = false;
   private mobileControlMode: MobileControlMode = 'DUAL';
+  private deckPadMode: Record<DeckId, 'CUES' | 'LOOP' | 'STEMS' | 'FX'> = {
+    A: 'STEMS',
+    B: 'STEMS',
+  };
   private driveTargetDeck: DeckId = 'A';
   private crateSource: CrateSource = 'LOCAL';
   private draftMixName = '';
@@ -333,8 +357,8 @@ export class SpectralCockpitUI {
         this.engine.synthNoteOff(midiNote);
       },
       onStateChange: () => {
-        if (this.midiBtnEl) {
-          this.midiBtnEl.classList.toggle('is-connected', this.midi.state.connected);
+        if (this.studioDrawerOpen) {
+          this.renderStudioDrawer();
         }
         if (this.showMidiModal) {
           this.renderConfirmationModal();
@@ -416,6 +440,15 @@ export class SpectralCockpitUI {
     this.localCrate.subscribe(() => {
       if (this.activeView === 'DRIVE' && this.crateSource === 'LOCAL') {
         this.renderActiveView();
+      } else if (this.activeView === 'CONTROL') {
+        const latest = this.getLatestProjectMeta();
+        const titleEl = this.viewHost.querySelector<HTMLElement>('[data-el="last-project-title"]');
+        const kindEl = this.viewHost.querySelector<HTMLElement>('[data-el="last-project-kind"]');
+        if (titleEl) titleEl.textContent = latest ? latest.name : 'Save Project';
+        if (kindEl) kindEl.textContent = latest ? latest.kind.toUpperCase() : 'NEW';
+      }
+      if (this.commandSidebarOpen) {
+        this.renderCommandSidebar();
       }
     });
   }
@@ -510,20 +543,27 @@ export class SpectralCockpitUI {
     this.container.innerHTML = `
       <div class="sc-ambient-backdrop" data-el="webgl-backdrop" aria-hidden="true">
         ${backdropLayersHTML}
+        <div class="sc-bg-layer sc-bg-layer--override" data-bg-override="1"></div>
         <div class="sc-bg-scrim"></div>
       </div>
 
       <aside class="sc-sidebar sc-sidebar--podium" aria-label="Studio navigation">
         <div class="sc-side-top">
-          <div class="sc-brand-mark" title="ARTSS Studio">
+          <button type="button" class="sc-brand-mark sc-brand-menu-btn" data-toggle-studio-menu="1" title="Open 12-Section Studio Menu & Carousels" aria-label="Open Studio Menu">
             <span class="sc-brand-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-          </div>
+          </button>
         </div>
 
         <nav class="sc-side-tabs" data-el="tabs" aria-label="Workspace views"></nav>
 
         <div class="sc-side-footer">
-          <button type="button" class="sc-side-studio-btn" data-el="side-studio-btn" title="Open Studio Drawer (EQ · FX · Stems · Themes · REC · MIDI)">
+          <button type="button" class="sc-side-visual-btn" data-el="side-visual-btn" data-open-visual-studio="THEMES" title="Graphics Studio · Themes, Skins & Visuals" aria-label="Graphics Studio">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <circle cx="12" cy="12" r="8"/>
+              <path d="M12 4a8 8 0 0 1 0 16V4z" fill="currentColor" fill-opacity="0.22"/>
+            </svg>
+          </button>
+          <button type="button" class="sc-side-studio-btn" data-el="side-studio-btn" title="Open Studio Drawer (EQ · FX · Stems · AutoMix · REC · MIDI)">
             <span class="sc-side-studio-ring" data-el="theme-dot" style="border-color:${currentTheme.swatchAccentA}"></span>
             <span class="sc-side-rec-ind" aria-hidden="true"></span>
           </button>
@@ -532,6 +572,7 @@ export class SpectralCockpitUI {
 
       <main class="sc-stage" data-el="stage"></main>
       <div class="sc-drawer-host" data-el="drawer-host"></div>
+      <div class="sc-command-host" data-el="command-host"></div>
       <div class="sc-toast" data-el="toast" role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="sc-modal-host" data-el="modal-host"></div>
       <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus,.json" class="sc-hidden-file" data-file="A" />
@@ -540,6 +581,9 @@ export class SpectralCockpitUI {
       <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus" class="sc-hidden-file" data-file="LANE_SAMPLE" />
       <input type="file" accept=".json,application/json" class="sc-hidden-file" data-file="PRESET_JSON" />
       <input type="file" accept="audio/*,video/mp4,video/webm,.mp3,.mp4,.m4a,.wav,.webm,.ogg,.flac,.aac" class="sc-hidden-file" data-file="SAMPLER_FILE" />
+      <input type="file" accept="image/*" class="sc-hidden-file" data-file="BG_IMAGE" />
+      <input type="file" accept="image/*" class="sc-hidden-file" data-file="COVER_A" />
+      <input type="file" accept="image/*" class="sc-hidden-file" data-file="COVER_B" />
     `;
     root.appendChild(this.container);
 
@@ -552,9 +596,11 @@ export class SpectralCockpitUI {
     this.sideTabsHost = this.container.querySelector('[data-el="tabs"]')!;
     this.viewHost = this.container.querySelector('[data-el="stage"]')!;
     this.drawerHost = this.container.querySelector('[data-el="drawer-host"]')!;
+    this.commandHost = this.container.querySelector('[data-el="command-host"]')!;
     this.toastEl = this.container.querySelector('[data-el="toast"]')!;
     this.modalHost = this.container.querySelector('[data-el="modal-host"]')!;
     this.sideStudioBtnEl = this.container.querySelector('[data-el="side-studio-btn"]');
+    this.sideVisualBtnEl = this.container.querySelector('[data-el="side-visual-btn"]');
     this.themeDotEl = this.container.querySelector('[data-el="theme-dot"]');
     this.fileInputA = this.container.querySelector('[data-file="A"]')!;
     this.fileInputB = this.container.querySelector('[data-file="B"]')!;
@@ -562,10 +608,74 @@ export class SpectralCockpitUI {
     this.fileInputLaneSample = this.container.querySelector('[data-file="LANE_SAMPLE"]')!;
     this.fileInputPresetJson = this.container.querySelector('[data-file="PRESET_JSON"]')!;
     this.fileInputSampler = this.container.querySelector('[data-file="SAMPLER_FILE"]')!;
+    this.fileInputBackdrop = this.container.querySelector('[data-file="BG_IMAGE"]')!;
+    this.fileInputCoverA = this.container.querySelector('[data-file="COVER_A"]')!;
+    this.fileInputCoverB = this.container.querySelector('[data-file="COVER_B"]')!;
+
+    this.applyVisualStudioState(false);
+
+    this.container.querySelector<HTMLElement>('[data-toggle-studio-menu="1"]')?.addEventListener('click', () => {
+      this.toggleCommandSidebar();
+    });
+
+    this.sideVisualBtnEl?.addEventListener('click', () => {
+      if (this.activeView === 'STUDIO') this.setView('CONTROL');
+      else this.openVisualStudio(this.visualStudioTab);
+    });
 
     this.sideStudioBtnEl?.addEventListener('click', () => {
       if (this.studioDrawerOpen) this.closeStudioDrawer();
       else this.openStudioDrawer(this.studioDrawerTab);
+    });
+
+    this.fileInputBackdrop.addEventListener('change', () => {
+      const f = this.fileInputBackdrop.files?.[0];
+      if (f) {
+        void compressImageFileToDataUrl(f, 1600, 0.82).then((dataUrl) => {
+          if (!dataUrl) return;
+          this.visualConfig.customBackdropDataUrl = dataUrl;
+          this.visualConfig.cinematicBackdropId = 'custom';
+          this.applyVisualStudioState(true);
+          this.showToast('Custom studio backdrop applied', 'cyan');
+          if (this.activeView === 'STUDIO') this.renderActiveView();
+          if (this.commandSidebarOpen) this.renderCommandSidebar();
+        });
+      }
+      this.fileInputBackdrop.value = '';
+    });
+
+    this.fileInputCoverA.addEventListener('change', () => {
+      const f = this.fileInputCoverA.files?.[0];
+      if (f) {
+        void compressImageFileToDataUrl(f, 512, 0.85).then((dataUrl) => {
+          if (!dataUrl) return;
+          this.visualConfig.customCoverADataUrl = dataUrl;
+          this.applyVisualStudioState(true);
+          this.showToast('Deck A cover artwork updated', 'cyan');
+          if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
+            this.renderActiveView();
+          }
+          if (this.commandSidebarOpen) this.renderCommandSidebar();
+        });
+      }
+      this.fileInputCoverA.value = '';
+    });
+
+    this.fileInputCoverB.addEventListener('change', () => {
+      const f = this.fileInputCoverB.files?.[0];
+      if (f) {
+        void compressImageFileToDataUrl(f, 512, 0.85).then((dataUrl) => {
+          if (!dataUrl) return;
+          this.visualConfig.customCoverBDataUrl = dataUrl;
+          this.applyVisualStudioState(true);
+          this.showToast('Deck B cover artwork updated', 'orange');
+          if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
+            this.renderActiveView();
+          }
+          if (this.commandSidebarOpen) this.renderCommandSidebar();
+        });
+      }
+      this.fileInputCoverB.value = '';
     });
 
     const loadTrackWithFeedback = async (deckId: DeckId, f: File) => {
@@ -690,6 +800,11 @@ export class SpectralCockpitUI {
           this.pendingConfirmation = null;
           this.showMidiModal = false;
           this.renderConfirmationModal();
+          return;
+        }
+        if (this.commandSidebarOpen) {
+          e.preventDefault();
+          this.closeCommandSidebar();
           return;
         }
         if (this.studioDrawerOpen) {
@@ -868,15 +983,19 @@ export class SpectralCockpitUI {
     // WAAPI 135ms GPU translate3d glide for the single active hardware rail indicator
     const railEl = this.sideTabsHost.querySelector<HTMLElement>('.sc-tab-glide');
     const isDesktopVertical = window.innerWidth > 720;
-    if (railEl && isDesktopVertical) {
-      const targetY = activeIdx * 62;
-      this.sidebarRailAnim = glideSidebarRail(
-        railEl,
-        this.lastRailY,
-        targetY,
-        this.sidebarRailAnim
-      );
-      this.lastRailY = targetY;
+    const isStudioView = this.activeView === 'STUDIO';
+    if (railEl) {
+      railEl.style.opacity = isStudioView ? '0' : '1';
+      if (isDesktopVertical && !isStudioView) {
+        const targetY = activeIdx * 62;
+        this.sidebarRailAnim = glideSidebarRail(
+          railEl,
+          this.lastRailY,
+          targetY,
+          this.sidebarRailAnim
+        );
+        this.lastRailY = targetY;
+      }
     }
 
     this.sideTabsHost.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((btn) => {
@@ -884,6 +1003,342 @@ export class SpectralCockpitUI {
       btn.classList.toggle('is-active', id === this.activeView);
       if (id === 'DRIVE') btn.classList.toggle('is-online', driveOnline);
     });
+
+    this.sideVisualBtnEl?.classList.toggle('is-active', isStudioView);
+  }
+
+  private getLatestProjectMeta(): LocalCrateItemMeta | null {
+    const items = this.localCrate.state.items;
+    if (!items || items.length === 0) return null;
+    // Prefer saved sessions/mixes/patterns first, then latest track
+    const priority = items.find(
+      (it) => it.kind === 'session' || it.kind === 'mix' || it.kind === 'pattern'
+    );
+    return priority ?? items[0];
+  }
+
+  private applyVisualStudioState(persist = true): void {
+    if (persist) {
+      saveVisualStudioConfig(this.visualConfig);
+    }
+    applyVisualStudioToDom(this.container, this.visualConfig, this.activeTheme);
+    this.webglStage?.setVisualParams({
+      glow: this.visualConfig.glowIntensity,
+      depth: this.visualConfig.stageDepth,
+      animSpeed: this.visualConfig.animationSpeed,
+      enabled: this.visualConfig.webglEnabled,
+      accentAOverride: this.visualConfig.colors.deckAccentA
+        ? hexToRgbTuple(this.visualConfig.colors.deckAccentA)
+        : null,
+      accentBOverride: this.visualConfig.colors.deckAccentB
+        ? hexToRgbTuple(this.visualConfig.colors.deckAccentB)
+        : null,
+    });
+    for (const c of this.canvasList) {
+      c.lastSig = '';
+    }
+  }
+
+  public toggleCommandSidebar(): void {
+    if (this.commandSidebarOpen) this.closeCommandSidebar();
+    else this.openCommandSidebar();
+  }
+
+  public openCommandSidebar(): void {
+    this.commandSidebarOpen = true;
+    this.renderCommandSidebar();
+  }
+
+  public closeCommandSidebar(): void {
+    if (!this.commandSidebarOpen) return;
+    this.commandSidebarOpen = false;
+    const wrap = this.commandHost.querySelector<HTMLElement>('.sc-command-sidebar-wrap');
+    if (wrap) {
+      wrap.classList.remove('is-open');
+      window.setTimeout(() => {
+        if (!this.commandSidebarOpen) {
+          this.commandHost.innerHTML = '';
+        }
+      }, 170);
+    } else {
+      this.commandHost.innerHTML = '';
+    }
+  }
+
+  public openVisualStudio(tab: VisualStudioTab = this.visualStudioTab): void {
+    this.visualStudioTab = tab;
+    this.closeCommandSidebar();
+    if (this.activeView === 'STUDIO') {
+      this.renderActiveView();
+    } else {
+      this.setView('STUDIO');
+    }
+  }
+
+  private renderCommandSidebar(): void {
+    if (!this.commandSidebarOpen) {
+      this.commandHost.innerHTML = '';
+      return;
+    }
+    this.commandHost.innerHTML = renderCommandSidebarHTML({
+      state: this.engine.state,
+      activeView: this.activeView,
+      activeTheme: this.activeTheme,
+      visualConfig: this.visualConfig,
+      recentItems: this.localCrate.state.items,
+      midiConnected: this.midi.state.connected,
+    });
+
+    const backdrop = this.commandHost.querySelector<HTMLElement>('[data-cmd-backdrop="1"]');
+    backdrop?.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeCommandSidebar();
+    });
+    this.commandHost.querySelector<HTMLElement>('[data-cmd-close="1"]')?.addEventListener('click', () => {
+      this.closeCommandSidebar();
+    });
+    this.commandHost.querySelectorAll<HTMLElement>('[data-cmd]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cmd = btn.dataset.cmd;
+        if (cmd) this.executeStudioCommand(cmd);
+      });
+    });
+  }
+
+  private executeStudioCommand(cmd: string): void {
+    const colonIdx = cmd.indexOf(':');
+    const prefix = colonIdx >= 0 ? cmd.slice(0, colonIdx) : cmd;
+    const arg = colonIdx >= 0 ? cmd.slice(colonIdx + 1) : '';
+
+    switch (prefix) {
+      case 'view':
+        this.closeCommandSidebar();
+        this.setView(arg as CockpitView);
+        return;
+      case 'drawer':
+        this.closeCommandSidebar();
+        if (this.activeView !== 'CONTROL') this.setView('CONTROL');
+        this.openStudioDrawer(arg as StudioDrawerTab);
+        return;
+      case 'load':
+        this.closeCommandSidebar();
+        if (arg === 'A') this.fileInputA.click();
+        else this.fileInputB.click();
+        return;
+      case 'deck':
+        if (arg === 'sync-both') {
+          this.engine.syncDeck('A');
+          this.engine.syncDeck('B');
+          this.showToast('Deck A & B Beat Synced', 'green');
+        } else if (arg === 'tap') {
+          const bpm = this.engine.tapTempo();
+          this.showToast(`Tap Tempo · ${bpm.toFixed(1)} BPM`, 'cyan');
+        }
+        this.renderCommandSidebar();
+        return;
+      case 'mixer':
+        if (arg === 'limiter') {
+          this.engine.toggleMasterLimiter();
+          this.showToast(
+            this.engine.state.master.limiterEnabled ? 'Master Limiter ON' : 'Master Limiter Bypass',
+            'cyan'
+          );
+        } else if (arg === 'drive') {
+          const nextDrive = this.engine.state.master.driveAmount > 0.25 ? 0.1 : 0.48;
+          this.engine.setMasterDrive(nextDrive);
+          this.showToast(`Analog Drive · ${Math.round(nextDrive * 100)}%`, 'orange');
+        } else if (arg === 'reset') {
+          this.engine.resetMasterBus();
+          this.showToast('Master EQ & Limiter reset', 'cyan');
+        }
+        this.renderCommandSidebar();
+        return;
+      case 'fx':
+        this.engine.triggerFx(arg as ActiveFxName);
+        this.showToast(`FX · ${arg.toUpperCase()}`, 'violet');
+        this.renderCommandSidebar();
+        return;
+      case 'groove':
+        this.closeCommandSidebar();
+        if (arg === 'play') {
+          this.engine.toggleBuilderPlay();
+          this.showToast(this.engine.state.builder.playing ? 'Groove Playing' : 'Groove Stopped', 'green');
+        } else {
+          this.engine.setPadViewMode(arg as PadViewMode);
+          this.setView('BUILDER');
+        }
+        return;
+      case 'groove-style':
+        this.engine.setBuilderStyle(Number(arg));
+        this.closeCommandSidebar();
+        this.setView('BUILDER');
+        return;
+      case 'synth-mode':
+        this.engine.setSynthMode(arg as SynthMode);
+        this.closeCommandSidebar();
+        this.setView('SYNTH');
+        return;
+      case 'synth-preset':
+        this.engine.applySynthPreset(Number(arg));
+        this.closeCommandSidebar();
+        this.setView('SYNTH');
+        this.showToast(`Synth Patch · ${SYNTH_PRESETS[Number(arg)]?.name ?? 'Custom'}`, 'cyan');
+        return;
+      case 'stems':
+        this.engine.setStemsDeck(arg as DeckId);
+        this.closeCommandSidebar();
+        if (this.activeView !== 'CONTROL') this.setView('CONTROL');
+        this.openStudioDrawer('STEMS');
+        return;
+      case 'stems-solo': {
+        const deck = this.engine.state.stemsDeck;
+        this.engine.toggleStemSolo(deck, arg as StemKey);
+        this.showToast(`Deck ${deck} ${arg.toUpperCase()} Solo`, 'violet');
+        this.renderCommandSidebar();
+        return;
+      }
+      case 'stems-preset': {
+        const deck = this.engine.state.stemsDeck;
+        if (arg === 'inst') {
+          this.engine.toggleStemMute(deck, 'vocals');
+          this.showToast(`Deck ${deck} Instrumental Toggle`, 'cyan');
+        }
+        this.renderCommandSidebar();
+        return;
+      }
+      case 'studio':
+        this.openVisualStudio((arg as VisualStudioTab) || 'THEMES');
+        return;
+      case 'spectrum':
+        this.visualConfig.spectrumStyle = arg as HeroSpectrumStyle;
+        this.applyVisualStudioState(true);
+        this.showToast(`Spectrum · ${arg.toUpperCase()}`, 'cyan');
+        this.renderCommandSidebar();
+        return;
+      case 'texture':
+        this.visualConfig.surfaceTexture = arg as SurfaceTextureId;
+        this.applyVisualStudioState(true);
+        this.showToast(`Surface · ${getTextureLabel(this.visualConfig.surfaceTexture)}`, 'cyan');
+        this.renderCommandSidebar();
+        return;
+      case 'theme':
+        this.setTheme(arg as ThemeId);
+        this.renderCommandSidebar();
+        return;
+      case 'backdrop':
+        this.visualConfig.cinematicBackdropId = arg;
+        this.applyVisualStudioState(true);
+        this.showToast('Cinematic backdrop updated', 'cyan');
+        this.renderCommandSidebar();
+        return;
+      case 'upload':
+        if (arg === 'backdrop') this.fileInputBackdrop.click();
+        else if (arg === 'cover-a') this.fileInputCoverA.click();
+        else if (arg === 'cover-b') this.fileInputCoverB.click();
+        return;
+      case 'visual':
+        if (arg === 'toggle-webgl') {
+          this.visualConfig.webglEnabled = !this.visualConfig.webglEnabled;
+          this.applyVisualStudioState(true);
+          this.showToast(
+            this.visualConfig.webglEnabled ? 'WebGL Stage Enabled' : 'Eco CSS/Canvas Mode Active',
+            'cyan'
+          );
+          this.renderCommandSidebar();
+        } else if (arg === 'reset') {
+          this.visualConfig = cloneDefaultConfig();
+          this.applyVisualStudioState(true);
+          this.showToast('Graphics Studio restored to defaults', 'cyan');
+          if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
+            this.renderActiveView();
+          }
+          this.renderCommandSidebar();
+        }
+        return;
+      case 'library':
+        this.crateSource = arg === 'DRIVE' ? 'DRIVE' : 'LOCAL';
+        this.closeCommandSidebar();
+        this.setView('DRIVE');
+        return;
+      case 'session':
+        if (arg === 'save-quick') {
+          const snapName = `ARTSS Set ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+          const payload = this.engine.exportSessionSnapshot(snapName);
+          void this.localCrate.saveSession(payload).then(() => {
+            this.showToast(`Saved "${snapName}" to Offline Crate`, 'green');
+          });
+        }
+        return;
+      case 'crate-open':
+        this.closeCommandSidebar();
+        void this.openCrateItemById(arg);
+        return;
+      case 'automix':
+        this.engine.setMixAutoStyle(arg as MixAutoStyle);
+        this.closeCommandSidebar();
+        if (this.activeView !== 'CONTROL') this.setView('CONTROL');
+        this.openStudioDrawer('AUTO');
+        return;
+      case 'settings':
+        if (arg === 'midi') {
+          this.closeCommandSidebar();
+          this.showMidiModal = true;
+          this.renderConfirmationModal();
+        } else if (arg === 'record') {
+          const wasRec = this.engine.state.recorder.isRecording;
+          this.engine.toggleMasterRecording();
+          this.showToast(wasRec ? 'Master WAV saved to Crate' : 'Recording Master WAV…', wasRec ? 'green' : 'red');
+          this.renderCommandSidebar();
+        } else if (arg === 'export-json') {
+          const snap = this.engine.exportSessionSnapshot('ARTSS_Studio_Project');
+          const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `ARTSS_Project_${Date.now()}.json`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          this.showToast('Exported Project JSON', 'cyan');
+        }
+        return;
+    }
+  }
+
+  private async openCrateItemById(id: string): Promise<void> {
+    const found = this.localCrate.state.items.find((it) => it.id === id);
+    if (!found) {
+      this.setView('DRIVE');
+      return;
+    }
+    if (found.kind === 'session') {
+      const res = await this.localCrate.getItemWithBlob(id);
+      if (!res) return;
+      try {
+        const parsed = JSON.parse(await res.blob.text()) as CockpitSessionPayload;
+        this.engine.applySessionSnapshot(parsed);
+        this.showToast(`Resumed project "${found.name}"`, 'green');
+        this.renderActiveView();
+      } catch {
+        this.showToast('Could not load saved session', 'red');
+      }
+      return;
+    }
+    if (found.kind === 'pattern') {
+      await this.handleLoadLocalPatternItem(id);
+      return;
+    }
+    await this.handleLoadLocalCrateItem(id, 'A');
+  }
+
+  private async handleQuickLastProject(): Promise<void> {
+    const latest = this.getLatestProjectMeta();
+    if (!latest) {
+      const snapName = `Studio Session ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      const payload = this.engine.exportSessionSnapshot(snapName);
+      await this.localCrate.saveSession(payload);
+      this.showToast(`Saved "${snapName}" for quick access`, 'green');
+      return;
+    }
+    await this.openCrateItemById(latest.id);
   }
 
   public setTheme(themeId: ThemeId): void {
@@ -896,8 +1351,8 @@ export class SpectralCockpitUI {
 
     this.syncBackdropScrim();
     this.webglStage?.setTheme(themeId);
+    this.applyVisualStudioState(false);
     if (this.themeDotEl) this.themeDotEl.style.borderColor = def.swatchAccentA;
-    if (this.themeNameEl) this.themeNameEl.textContent = def.name;
 
     this.canvasMetricsDirty = true;
     for (const c of this.canvasList) {
@@ -1004,6 +1459,9 @@ export class SpectralCockpitUI {
       case 'DRIVE':
         this.renderDriveView();
         break;
+      case 'STUDIO':
+        this.renderVisualStudioView();
+        break;
       default:
         this.renderControlView();
         break;
@@ -1058,23 +1516,7 @@ export class SpectralCockpitUI {
                 )
                 .join('')}
             </div>
-            <button type="button" class="sc-drawer-close" data-drawer-close="1" aria-label="Close Studio Drawer">✕</button>
-          </header>
-          <div class="sc-drawer-quick-strip">
-            <div class="sc-drawer-theme-swatches" role="group" aria-label="Visual themes">
-              ${THEME_LIST.map(
-                (th) => `
-                <button
-                  type="button"
-                  class="sc-swatch-btn ${th.id === this.activeTheme ? 'is-active' : ''}"
-                  data-select-theme="${th.id}"
-                  title="${th.name} · ${th.subtitle}"
-                  aria-label="Theme ${th.name}"
-                  style="background:linear-gradient(135deg, ${th.swatchBg} 38%, ${th.swatchAccentA} 68%, ${th.swatchAccentB} 100%)"
-                ></button>`
-              ).join('')}
-            </div>
-            <div class="sc-drawer-quick-actions">
+            <div class="sc-drawer-header-right">
               <button type="button" class="sc-drawer-rec-btn ${isRec ? 'is-recording' : ''}" data-drawer-rec="1" data-el="drawer-rec-btn">
                 <span class="sc-rec-dot"></span>
                 <span data-el="drawer-rec-label">${recLabel}</span>
@@ -1082,8 +1524,9 @@ export class SpectralCockpitUI {
               <button type="button" class="sc-drawer-midi-btn ${this.midi.state.connected ? 'is-connected' : ''}" data-drawer-midi="1">
                 MIDI
               </button>
+              <button type="button" class="sc-drawer-close" data-drawer-close="1" aria-label="Close Studio Drawer">✕</button>
             </div>
-          </div>
+          </header>
           <div class="sc-drawer-body">
             ${bodyHtml}
           </div>
@@ -1110,12 +1553,6 @@ export class SpectralCockpitUI {
           this.studioDrawerTab = next;
           this.renderStudioDrawer();
         }
-      });
-    });
-    this.drawerHost.querySelectorAll<HTMLElement>('[data-select-theme]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.selectTheme as ThemeId;
-        if (next) this.setTheme(next);
       });
     });
     this.drawerHost.querySelector<HTMLElement>('[data-drawer-rec]')?.addEventListener('click', () => {
@@ -1279,7 +1716,7 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // VIEW 1: DECKS — Precision Studio Instrument Console (Zero DJ Art / Gimmicks)
+  // VIEW 1: DECKS — Minimalist Pro Console + Live Audio Spectrum + Quick Project
   // =========================================================================
   private renderControlView(): void {
     const s = this.engine.state;
@@ -1287,9 +1724,18 @@ export class SpectralCockpitUI {
     const dB = s.decks.B;
     const pal = THEMES[this.activeTheme].canvas;
     const jogRingCirc = (2 * Math.PI * 33).toFixed(1);
+    const latestProject = this.getLatestProjectMeta();
+    const specLabel = this.visualConfig.spectrumStyle.toUpperCase();
 
     const renderDeckCard = (deckId: DeckId, d: DeckRuntimeState) => {
-      const accent = deckId === 'A' ? pal.deckA : pal.deckB;
+      const accent =
+        deckId === 'A'
+          ? (this.visualConfig.colors.deckAccentA ?? pal.deckA)
+          : (this.visualConfig.colors.deckAccentB ?? pal.deckB);
+      const customCover =
+        deckId === 'A'
+          ? this.visualConfig.customCoverADataUrl
+          : this.visualConfig.customCoverBDataUrl;
       const lower = deckId.toLowerCase();
       const pitchPctStr = `${d.pitchOffsetPercent >= 0 ? '+' : ''}${d.pitchOffsetPercent.toFixed(1)}%`;
       const pitchRailHTML = `
@@ -1303,6 +1749,74 @@ export class SpectralCockpitUI {
           <span class="sc-studio-pitch-lbl">PITCH</span>
         </div>
       `;
+
+      const padMode = this.deckPadMode[deckId];
+      const stemsState = s.stems[deckId];
+      const padModes: Array<'CUES' | 'LOOP' | 'STEMS' | 'FX'> = ['CUES', 'LOOP', 'STEMS', 'FX'];
+      const loopBeatsList = [0.5, 1, 2, 4];
+      const stemDefs: Array<{ key: StemKey; label: string }> = [
+        { key: 'vocals', label: 'VOC' },
+        { key: 'drums', label: 'DRM' },
+        { key: 'bass', label: 'BAS' },
+        { key: 'music', label: 'INS' },
+      ];
+      const fxDefs: Array<{ id: ActiveFxName; label: string }> = [
+        { id: 'echo', label: 'ECHO' },
+        { id: 'flanger', label: 'FLANG' },
+        { id: 'gate', label: 'GATE' },
+        { id: 'crush', label: 'CRUSH' },
+      ];
+
+      let padsHtml = '';
+      if (padMode === 'CUES') {
+        padsHtml = [0, 1, 2, 3]
+          .map((slot) => {
+            const armed = d.hotCues[slot] !== null;
+            return `
+              <button type="button" class="sc-rpad sc-rpad--${lower} ${armed ? 'is-armed' : ''}" data-deck-cue="${deckId}:${slot}" data-el="rpad-cue-${deckId}-${slot}" title="Tap to set/jump Cue ${slot + 1} · Hold to clear">
+                <span>${slot + 1}</span>
+              </button>
+            `;
+          })
+          .join('');
+      } else if (padMode === 'LOOP') {
+        padsHtml = loopBeatsList
+          .map((beats) => {
+            const isActive = d.loopBeats === beats;
+            const isRoll = d.loopRollBeats === beats;
+            const lbl = beats === 0.5 ? '½' : String(beats);
+            return `
+              <button type="button" class="sc-rpad sc-rpad--${lower} ${isActive ? 'is-active' : ''} ${isRoll ? 'is-roll' : ''}" data-deck-loop="${deckId}:${beats}" data-el="rpad-loop-${deckId}-${beats}" title="Tap to toggle ${lbl}-beat Loop · Hold for Slip Roll">
+                <span>${lbl}</span>
+              </button>
+            `;
+          })
+          .join('');
+      } else if (padMode === 'STEMS') {
+        padsHtml = stemDefs
+          .map(({ key, label }) => {
+            const st = stemsState[key];
+            const isMuted = st.mute || st.gainDb <= -23.5;
+            const isSolo = st.solo;
+            return `
+              <button type="button" class="sc-rpad sc-rpad--stem sc-rpad--${lower} ${isMuted ? 'is-muted' : 'is-on'} ${isSolo ? 'is-solo' : ''}" data-deck-stem="${deckId}:${key}" data-el="rpad-stem-${deckId}-${key}" title="Tap to mute/unmute ${label} · Double-tap to Solo">
+                <span>${label}</span>
+              </button>
+            `;
+          })
+          .join('');
+      } else {
+        padsHtml = fxDefs
+          .map(({ id, label }) => {
+            const isActive = s.activeFx === id;
+            return `
+              <button type="button" class="sc-rpad sc-rpad--fx ${isActive ? 'is-active' : ''}" data-deck-fx="${id}" data-el="rpad-fx-${deckId}-${id}" title="Hold for momentary ${label} FX">
+                <span>${label}</span>
+              </button>
+            `;
+          })
+          .join('');
+      }
 
       return `
         <article class="sc-deck-panel sc-deck-panel--${lower} sc-minimal-deck sc-studio-deck">
@@ -1331,7 +1845,8 @@ export class SpectralCockpitUI {
                   <span class="sc-studio-disc-rings" aria-hidden="true"></span>
                   <span class="sc-jog-marker sc-studio-disc-needle"></span>
                 </div>
-                <div class="sc-jog-core sc-jog-core--studio sc-jog-core--cdj3000">
+                <div class="sc-jog-core sc-jog-core--studio sc-jog-core--cdj3000 ${customCover ? 'has-cover' : ''}">
+                  ${customCover ? `<span class="sc-jog-cover-art" style="background-image:url('${customCover}')" aria-hidden="true"></span>` : ''}
                   <svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 76 76" class="sc-jog-oled-svg" aria-hidden="true">
                     <circle cx="38" cy="38" r="33" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="2.2" />
                     <circle cx="38" cy="38" r="33" fill="none" stroke="${accent}" stroke-width="2.8" stroke-linecap="round"
@@ -1345,6 +1860,22 @@ export class SpectralCockpitUI {
             </div>
             ${deckId === 'B' ? pitchRailHTML : ''}
           </div>
+
+          <section class="sc-remix-dock" aria-label="Deck ${deckId} live remix pads">
+            <div class="sc-remix-modes" role="tablist">
+              ${padModes
+                .map(
+                  (m) => `
+                <button type="button" class="sc-rmode-btn ${padMode === m ? 'is-active' : ''}" data-pad-mode-deck="${deckId}" data-pad-mode="${m}" role="tab" aria-selected="${padMode === m ? 'true' : 'false'}">
+                  ${m}
+                </button>`
+                )
+                .join('')}
+            </div>
+            <div class="sc-remix-pads">
+              ${padsHtml}
+            </div>
+          </section>
 
           <footer class="sc-transport-row sc-transport-row--cdj">
             <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--cue" data-tactile-press="1" data-action="cue-${deckId}" title="Cue">
@@ -1368,12 +1899,47 @@ export class SpectralCockpitUI {
           ? 'STEREO'
           : 'LUFS';
 
+    const bassOwner =
+      s.stems.A.bass.mute && !s.stems.B.bass.mute
+        ? 'B'
+        : !s.stems.A.bass.mute && s.stems.B.bass.mute
+          ? 'A'
+          : 'AB';
+
     this.viewHost.innerHTML = `
       <div class="sc-control-layout sc-control-layout--minimal" data-mobile-mode="${this.mobileControlMode}">
+        <header class="sc-hero-stage-bar" aria-label="Live audio spectrum and quick project access">
+          <button type="button" class="sc-hero-spectrum-card" data-cycle-hero-spectrum="1" title="Live Audio Spectrum · Tap to switch mode">
+            <canvas class="sc-hero-spectrum-canvas" data-canvas="hero-spectrum"></canvas>
+            <span class="sc-hero-spectrum-tag" data-el="hero-spec-mode">${specLabel}</span>
+          </button>
+
+          <button type="button" class="sc-last-project-chip" data-quick-last-project="1" title="${latestProject ? `Resume "${escapeHtml(latestProject.name)}"` : 'Save current studio session snapshot'}">
+            <span class="sc-last-proj-kind" data-el="last-project-kind">${latestProject ? latestProject.kind.toUpperCase() : 'SAVE'}</span>
+            <span class="sc-last-proj-sep" aria-hidden="true">·</span>
+            <span class="sc-last-proj-name" data-el="last-project-title">${escapeHtml(latestProject ? latestProject.name : 'Project')}</span>
+          </button>
+        </header>
+
         <section class="sc-dual-wave-header sc-dual-wave-header--minimal sc-optical-bay">
           <div class="sc-wave-strip" data-scrub-deck="A">
             <span class="sc-wave-tag sc-wave-tag--a">A</span>
             <canvas class="sc-wave-canvas" data-canvas="ctrl-wave-a"></canvas>
+          </div>
+          <div class="sc-phase-strip" aria-hidden="true">
+            <div class="sc-phase-group sc-phase-group--a">
+              <span class="sc-phase-bar" data-el="phase-a-0"></span>
+              <span class="sc-phase-bar" data-el="phase-a-1"></span>
+              <span class="sc-phase-bar" data-el="phase-a-2"></span>
+              <span class="sc-phase-bar" data-el="phase-a-3"></span>
+            </div>
+            <span class="sc-phase-lock" data-el="phase-lock-ind"></span>
+            <div class="sc-phase-group sc-phase-group--b">
+              <span class="sc-phase-bar" data-el="phase-b-0"></span>
+              <span class="sc-phase-bar" data-el="phase-b-1"></span>
+              <span class="sc-phase-bar" data-el="phase-b-2"></span>
+              <span class="sc-phase-bar" data-el="phase-b-3"></span>
+            </div>
           </div>
           <div class="sc-wave-strip" data-scrub-deck="B">
             <span class="sc-wave-tag sc-wave-tag--b">B</span>
@@ -1416,10 +1982,27 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <div class="sc-studio-launcher-group">
-              <button type="button" class="sc-studio-open-btn sc-studio-open-btn--hw" data-open-studio="MIX">
-                <span>STUDIO</span>
-              </button>
+            <div class="sc-transition-strip" aria-label="Live filter sweeps and bass swap">
+              <div class="sc-flt-row">
+                <div class="sc-flt-bar sc-flt-bar--a" data-deck-filter-bar="A" title="Deck A Bipolar Color Filter · Drag LPF/HPF · Double-tap to reset">
+                  <span class="sc-flt-center" aria-hidden="true"></span>
+                  <span class="sc-flt-fill sc-flt-fill--a" data-el="flt-fill-A"></span>
+                  <span class="sc-flt-lbl">FLT A</span>
+                </div>
+                <div class="sc-flt-bar sc-flt-bar--b" data-deck-filter-bar="B" title="Deck B Bipolar Color Filter · Drag LPF/HPF · Double-tap to reset">
+                  <span class="sc-flt-center" aria-hidden="true"></span>
+                  <span class="sc-flt-fill sc-flt-fill--b" data-el="flt-fill-B"></span>
+                  <span class="sc-flt-lbl">FLT B</span>
+                </div>
+              </div>
+              <div class="sc-studio-launcher-group sc-studio-launcher-group--dual">
+                <button type="button" class="sc-bass-swap-btn ${bassOwner === 'A' ? 'is-owner-a' : bassOwner === 'B' ? 'is-owner-b' : ''}" data-bass-swap="1" data-el="bass-swap-btn" title="Instant Club Bass Swap between Deck A & B">
+                  <span data-el="bass-swap-lbl">${bassOwner === 'AB' ? 'BASS SWAP' : `BASS · ${bassOwner}`}</span>
+                </button>
+                <button type="button" class="sc-studio-open-btn sc-studio-open-btn--hw" data-open-studio="MIX">
+                  <span>MIXER</span>
+                </button>
+              </div>
             </div>
 
             <div class="sc-xf-bar sc-xf-bar--hw">
@@ -1442,10 +2025,202 @@ export class SpectralCockpitUI {
             <div class="sc-xf-thumb sc-xf-thumb--magvel" data-el="xf-thumb"></div>
           </div>
           <span class="sc-xf-label sc-xf-label--b">B</span>
-          <button type="button" class="sc-mobile-studio-btn" data-open-studio="MIX">Studio</button>
+          <button type="button" class="sc-mobile-studio-btn" data-open-studio="MIX">Mixer</button>
         </footer>
       </div>
     `;
+  }
+
+  // =========================================================================
+  // VIEW 5: GRAPHICS STUDIO (THEMES / SKINS / VISUALS)
+  // =========================================================================
+  private renderVisualStudioView(): void {
+    this.viewHost.innerHTML = renderVisualStudioViewHTML({
+      state: this.engine.state,
+      activeView: this.activeView,
+      activeTheme: this.activeTheme,
+      visualConfig: this.visualConfig,
+      recentItems: this.localCrate.state.items,
+      midiConnected: this.midi.state.connected,
+      tab: this.visualStudioTab,
+    });
+    this.bindVisualStudioInteractions();
+  }
+
+  private bindVisualStudioInteractions(): void {
+    const root = this.viewHost;
+
+    root.querySelector<HTMLElement>('[data-vs-back="1"]')?.addEventListener('click', () => {
+      this.setView('CONTROL');
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.vsTab as VisualStudioTab;
+        if (nextTab && nextTab !== this.visualStudioTab) {
+          this.visualStudioTab = nextTab;
+          this.renderActiveView();
+        }
+      });
+    });
+
+    root.querySelector<HTMLElement>('[data-vs-reset-all="1"]')?.addEventListener('click', () => {
+      this.visualConfig = cloneDefaultConfig();
+      this.applyVisualStudioState(true);
+      this.showToast('Graphics Studio restored to defaults', 'cyan');
+      this.renderActiveView();
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTheme = btn.dataset.vsTheme as ThemeId;
+        if (nextTheme) {
+          this.setTheme(nextTheme);
+          root.querySelectorAll<HTMLElement>('[data-vs-theme]').forEach((el) => {
+            el.classList.toggle('is-active', el.dataset.vsTheme === nextTheme);
+          });
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-backdrop]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.vsBackdrop;
+        if (!id) return;
+        this.visualConfig.cinematicBackdropId = id;
+        this.applyVisualStudioState(true);
+        root.querySelectorAll<HTMLElement>('[data-vs-backdrop]').forEach((el) => {
+          el.classList.toggle('is-active', el.dataset.vsBackdrop === id);
+        });
+        root.querySelector('.sc-vs-backdrop-tile--custom')?.classList.remove('is-active');
+        this.showToast('Backdrop updated', 'cyan');
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-texture]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tex = btn.dataset.vsTexture as SurfaceTextureId;
+        if (!tex) return;
+        this.visualConfig.surfaceTexture = tex;
+        this.applyVisualStudioState(true);
+        root.querySelectorAll<HTMLElement>('[data-vs-texture]').forEach((el) => {
+          el.classList.toggle('is-active', el.dataset.vsTexture === tex);
+        });
+        this.showToast(`Surface · ${getTextureLabel(tex)}`, 'cyan');
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-color-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.vsColorKey as keyof VisualColorOverrides;
+        const val = btn.dataset.vsColorVal;
+        if (!key || !val) return;
+        this.visualConfig.colors[key] = val;
+        this.applyVisualStudioState(true);
+        this.renderActiveView();
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement>('[data-vs-color-picker]').forEach((inp) => {
+      const key = inp.dataset.vsColorPicker as keyof VisualColorOverrides;
+      inp.addEventListener('input', () => {
+        this.visualConfig.colors[key] = inp.value;
+        this.applyVisualStudioState(false);
+      });
+      inp.addEventListener('change', () => {
+        this.visualConfig.colors[key] = inp.value;
+        this.applyVisualStudioState(true);
+        this.renderActiveView();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-color-clear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.vsColorClear as keyof VisualColorOverrides;
+        if (!key) return;
+        this.visualConfig.colors[key] = null;
+        this.applyVisualStudioState(true);
+        this.renderActiveView();
+      });
+    });
+
+    root.querySelector<HTMLElement>('[data-vs-reset-colors="1"]')?.addEventListener('click', () => {
+      this.visualConfig.colors = {
+        panelBg: null,
+        sidebarBg: null,
+        deckAccentA: null,
+        deckAccentB: null,
+        buttonAccent: null,
+      };
+      this.applyVisualStudioState(true);
+      this.showToast('Panel & button colors reset', 'cyan');
+      this.renderActiveView();
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-upload]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.vsUpload;
+        if (kind === 'backdrop') this.fileInputBackdrop.click();
+        else if (kind === 'cover-a') this.fileInputCoverA.click();
+        else if (kind === 'cover-b') this.fileInputCoverB.click();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-clear-img]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.vsClearImg;
+        if (kind === 'backdrop') {
+          this.visualConfig.customBackdropDataUrl = null;
+          if (this.visualConfig.cinematicBackdropId === 'custom') {
+            this.visualConfig.cinematicBackdropId = 'auto';
+          }
+        } else if (kind === 'cover-a') {
+          this.visualConfig.customCoverADataUrl = null;
+        } else if (kind === 'cover-b') {
+          this.visualConfig.customCoverBDataUrl = null;
+        }
+        this.applyVisualStudioState(true);
+        this.renderActiveView();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-vs-spectrum]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.vsSpectrum as HeroSpectrumStyle;
+        if (!mode) return;
+        this.visualConfig.spectrumStyle = mode;
+        this.applyVisualStudioState(true);
+        root.querySelectorAll<HTMLElement>('[data-vs-spectrum]').forEach((el) => {
+          el.classList.toggle('is-active', el.dataset.vsSpectrum === mode);
+        });
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement>('[data-vs-slider]').forEach((inp) => {
+      const key = inp.dataset.vsSlider;
+      const updateSlider = (persist: boolean) => {
+        const pct = Number(inp.value);
+        const readout = root.querySelector<HTMLElement>(`[data-vs-readout="${key}"]`);
+        if (readout) readout.textContent = `${pct}%`;
+        if (key === 'glow') this.visualConfig.glowIntensity = pct / 100;
+        else if (key === 'opacity') this.visualConfig.panelOpacity = pct / 100;
+        else if (key === 'depth') this.visualConfig.stageDepth = pct / 100;
+        else if (key === 'speed') this.visualConfig.animationSpeed = pct / 100;
+        this.applyVisualStudioState(persist);
+      };
+      inp.addEventListener('input', () => updateSlider(false));
+      inp.addEventListener('change', () => updateSlider(true));
+    });
+
+    root.querySelector<HTMLElement>('[data-vs-toggle-webgl="1"]')?.addEventListener('click', () => {
+      this.visualConfig.webglEnabled = !this.visualConfig.webglEnabled;
+      this.applyVisualStudioState(true);
+      this.showToast(
+        this.visualConfig.webglEnabled ? 'WebGL Stage Enabled' : 'Eco CSS/Canvas Mode Active',
+        'cyan'
+      );
+      this.renderActiveView();
+    });
   }
 
   // =========================================================================
@@ -2304,20 +3079,6 @@ export class SpectralCockpitUI {
             </button>
           </div>
 
-          <div class="sc-drawer-theme-swatches sc-crate-theme-swatches" role="group" aria-label="Visual themes">
-            ${THEME_LIST.map(
-              (t) => `
-              <button
-                type="button"
-                class="sc-swatch-btn ${t.id === this.activeTheme ? 'is-active' : ''}"
-                data-select-theme="${t.id}"
-                title="${escapeHtml(t.name)} · ${escapeHtml(t.subtitle)}"
-                aria-label="Theme ${escapeHtml(t.name)}"
-                style="background:linear-gradient(135deg, ${t.swatchBg} 38%, ${t.swatchAccentA} 68%, ${t.swatchAccentB} 100%)"
-              ></button>`
-            ).join('')}
-          </div>
-
           <div class="sc-minimal-topbar-right">
             ${
               isLocal
@@ -2989,6 +3750,205 @@ export class SpectralCockpitUI {
       btn.addEventListener('click', () => {
         const tab = (btn.dataset.openStudio as StudioDrawerTab) || 'MIX';
         this.openStudioDrawer(tab);
+      });
+    });
+
+    // Open 12-Section Studio Command Sidebar
+    root.querySelectorAll<HTMLElement>('[data-toggle-studio-menu]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.toggleCommandSidebar();
+      });
+    });
+
+    // Open Graphics Studio workspace
+    root.querySelectorAll<HTMLElement>('[data-open-visual-studio]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = (btn.dataset.openVisualStudio as VisualStudioTab) || 'THEMES';
+        this.openVisualStudio(tab);
+      });
+    });
+
+    // Cycle Hero Audio Spectrum style
+    root.querySelectorAll<HTMLElement>('[data-cycle-hero-spectrum]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.visualConfig.spectrumStyle = getNextSpectrumStyle(this.visualConfig.spectrumStyle);
+        this.applyVisualStudioState(true);
+        const tag = root.querySelector<HTMLElement>('[data-el="hero-spec-mode"]');
+        if (tag) tag.textContent = this.visualConfig.spectrumStyle.toUpperCase();
+        root.querySelectorAll<HTMLElement>('[data-vs-spectrum]').forEach((chip) => {
+          chip.classList.toggle('is-active', chip.dataset.vsSpectrum === this.visualConfig.spectrumStyle);
+        });
+      });
+    });
+
+    // Quick Last Project access button
+    root.querySelectorAll<HTMLElement>('[data-quick-last-project]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.handleQuickLastProject();
+      });
+    });
+
+    // Per-Deck 4-Mode Remix Strip Switcher (CUES · LOOP · STEMS · FX)
+    root.querySelectorAll<HTMLElement>('[data-pad-mode-deck]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const deck = btn.dataset.padModeDeck as DeckId;
+        const mode = btn.dataset.padMode as 'CUES' | 'LOOP' | 'STEMS' | 'FX';
+        if (deck && mode && this.deckPadMode[deck] !== mode) {
+          this.deckPadMode[deck] = mode;
+          this.renderActiveView();
+        }
+      });
+    });
+
+    // Live Hot Cue Pads (Tap = set/jump, Hold 460ms = clear)
+    root.querySelectorAll<HTMLElement>('[data-deck-cue]').forEach((btn) => {
+      const [deckRaw, slotRaw] = (btn.dataset.deckCue ?? '').split(':');
+      const deck = deckRaw as DeckId;
+      const slot = Number(slotRaw);
+      let holdTimer = 0;
+      let cleared = false;
+
+      btn.addEventListener('pointerdown', () => {
+        cleared = false;
+        window.clearTimeout(holdTimer);
+        holdTimer = window.setTimeout(() => {
+          cleared = true;
+          this.engine.clearHotCue(deck, slot);
+          this.showToast(`Deck ${deck} · Cue ${slot + 1} cleared`, 'cyan');
+        }, 460);
+      });
+
+      const cancelHold = () => {
+        window.clearTimeout(holdTimer);
+      };
+      btn.addEventListener('pointerup', () => {
+        cancelHold();
+        if (!cleared) {
+          this.engine.jumpHotCue(deck, slot);
+        }
+      });
+      btn.addEventListener('pointerleave', cancelHold);
+      btn.addEventListener('pointercancel', cancelHold);
+    });
+
+    // Live Beat-Loop / Momentary Slip-Roll Pads (Tap = toggle loop, Hold > 220ms = Slip Roll)
+    root.querySelectorAll<HTMLElement>('[data-deck-loop]').forEach((btn) => {
+      const [deckRaw, beatsRaw] = (btn.dataset.deckLoop ?? '').split(':');
+      const deck = deckRaw as DeckId;
+      const beats = Number(beatsRaw);
+      let rollTimer = 0;
+      let rolling = false;
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        rolling = false;
+        window.clearTimeout(rollTimer);
+        rollTimer = window.setTimeout(() => {
+          rolling = true;
+          this.engine.startLoopRoll(deck, beats);
+        }, 220);
+      });
+
+      const finishLoopPad = (triggerTap: boolean) => {
+        window.clearTimeout(rollTimer);
+        if (rolling) {
+          rolling = false;
+          this.engine.endLoopRoll(deck);
+        } else if (triggerTap) {
+          this.engine.toggleLoop(deck, beats);
+        }
+      };
+
+      btn.addEventListener('pointerup', () => finishLoopPad(true));
+      btn.addEventListener('pointercancel', () => finishLoopPad(false));
+      btn.addEventListener('pointerleave', () => {
+        if (rolling) finishLoopPad(false);
+        else window.clearTimeout(rollTimer);
+      });
+    });
+
+    // Live 4-Stem Isolator Pads (Tap = instant mute/unmute, Double-Tap = instant SOLO)
+    root.querySelectorAll<HTMLElement>('[data-deck-stem]').forEach((btn) => {
+      const [deckRaw, keyRaw] = (btn.dataset.deckStem ?? '').split(':');
+      const deck = deckRaw as DeckId;
+      const key = keyRaw as StemKey;
+      let lastTap = 0;
+
+      btn.addEventListener('click', () => {
+        const now = performance.now();
+        if (now - lastTap < 280) {
+          lastTap = 0;
+          this.engine.toggleStemSolo(deck, key);
+        } else {
+          lastTap = now;
+          this.engine.toggleStemMute(deck, key);
+        }
+      });
+    });
+
+    // Momentary Hold-to-Remix FX Pads (Press = blast FX, Release = snap dry)
+    root.querySelectorAll<HTMLElement>('[data-deck-fx]').forEach((btn) => {
+      const fx = btn.dataset.deckFx as ActiveFxName;
+      let held = false;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        held = true;
+        btn.setPointerCapture?.(e.pointerId);
+        this.engine.setFxMomentary(fx);
+      });
+      const releaseFx = () => {
+        if (!held) return;
+        held = false;
+        this.engine.setFxMomentary(null);
+      };
+      btn.addEventListener('pointerup', releaseFx);
+      btn.addEventListener('pointercancel', releaseFx);
+    });
+
+    // Center Console Bipolar Color Filter Touch Bars (Drag LPF/HPF, Double-tap = 0.5 reset)
+    root.querySelectorAll<HTMLElement>('[data-deck-filter-bar]').forEach((bar) => {
+      const deck = bar.dataset.deckFilterBar as DeckId;
+      let dragging = false;
+      let lastTap = 0;
+
+      const updateFromClientX = (clientX: number) => {
+        const rect = bar.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        let norm = (clientX - rect.left) / rect.width;
+        norm = Math.max(0, Math.min(1, norm));
+        if (Math.abs(norm - 0.5) < 0.04) norm = 0.5;
+        this.engine.setDeckFilter(deck, norm);
+      };
+
+      bar.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const now = performance.now();
+        if (now - lastTap < 280) {
+          lastTap = 0;
+          this.engine.setDeckFilter(deck, 0.5);
+          return;
+        }
+        lastTap = now;
+        dragging = true;
+        bar.setPointerCapture?.(e.pointerId);
+        updateFromClientX(e.clientX);
+      });
+      bar.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        updateFromClientX(e.clientX);
+      });
+      const stopDrag = () => {
+        dragging = false;
+      };
+      bar.addEventListener('pointerup', stopDrag);
+      bar.addEventListener('pointercancel', stopDrag);
+    });
+
+    // 1-Tap Instant Club Bass Swap
+    root.querySelectorAll<HTMLElement>('[data-bass-swap]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const owner = this.engine.swapBassStems();
+        this.showToast(`Bass Swap → Deck ${owner}`, owner === 'A' ? 'red' : 'cyan');
       });
     });
 
@@ -4379,20 +5339,9 @@ export class SpectralCockpitUI {
       playing: dA.isPlaying || dB.isPlaying || s.builder.playing,
     });
 
-    // Null-safe sidebar & Studio Drawer recording telemetry
-    const masterBpmStr = (dA.isPlaying ? dA.bpm : dB.isPlaying ? dB.bpm : dA.bpm).toFixed(1);
-    if (this.masterBpmEl && this.textCache.get('__master_bpm') !== masterBpmStr) {
-      this.textCache.set('__master_bpm', masterBpmStr);
-      this.masterBpmEl.textContent = masterBpmStr;
-    }
-    if (this.clipBadgeEl && this.classCache.get('__clip') !== s.clipping) {
-      this.classCache.set('__clip', s.clipping);
-      this.clipBadgeEl.classList.toggle('is-clip', s.clipping);
-    }
-
+    // Sidebar & Studio Drawer recording telemetry
     if (this.classCache.get('__rec') !== s.recorder.isRecording) {
       this.classCache.set('__rec', s.recorder.isRecording);
-      this.topRecBtnEl?.classList.toggle('is-recording', s.recorder.isRecording);
       this.sideStudioBtnEl?.classList.toggle('is-recording', s.recorder.isRecording);
     }
     const recText = s.recorder.isRecording
@@ -4400,7 +5349,6 @@ export class SpectralCockpitUI {
       : 'REC WAV';
     if (this.textCache.get('__rec_label') !== recText) {
       this.textCache.set('__rec_label', recText);
-      if (this.topRecLabelEl) this.topRecLabelEl.textContent = recText;
       this.setText('drawer-rec-label', recText);
     }
     this.toggleClass('drawer-rec-btn', 'is-recording', s.recorder.isRecording);
@@ -4473,12 +5421,7 @@ export class SpectralCockpitUI {
       this.setText('builder-swing-val', `${s.builder.swingPercent}%`);
     }
 
-    // MIDI activity flash indicator
-    const midiFlash = performance.now() - this.midi.state.lastActivityMs < 180;
-    if (this.classCache.get('__midi_flash') !== midiFlash) {
-      this.classCache.set('__midi_flash', midiFlash);
-      this.midiBtnEl?.classList.toggle('is-flash', midiFlash);
-    }
+
 
     // Cached class & label toggles
     this.setText('play-A', dA.isBraking ? 'BRAKE' : dA.isPlaying ? 'PAUSE' : 'PLAY');
@@ -4604,6 +5547,76 @@ export class SpectralCockpitUI {
       'width',
       `${((dB.currentTime / Math.max(1, dB.duration)) * 100).toFixed(1)}%`
     );
+
+    // Optical CDJ-3000 4-Beat Phase Meter & Live Remix Pad Telemetry
+    if (this.activeView === 'CONTROL') {
+      const beatA = dA.isPlaying ? Math.floor((dA.currentTime * dA.bpm) / 60) & 3 : -1;
+      const beatB = dB.isPlaying ? Math.floor((dB.currentTime * dB.bpm) / 60) & 3 : -1;
+      for (let i = 0; i < 4; i++) {
+        this.toggleClass(`phase-a-${i}`, 'is-lit', beatA === i);
+        this.toggleClass(`phase-b-${i}`, 'is-lit', beatB === i);
+      }
+      const phaseLocked =
+        dA.isPlaying && dB.isPlaying && Math.abs(dA.bpm - dB.bpm) < 0.25;
+      this.toggleClass('phase-lock-ind', 'is-locked', phaseLocked);
+
+      // Center Bipolar Color Filter Fill Indicators
+      const syncFilterFill = (deckId: DeckId, pos: number) => {
+        const delta = pos - 0.5;
+        const leftPct = delta >= 0 ? 50 : 50 + delta * 100;
+        const widthPct = Math.abs(delta) * 100;
+        this.setStyleProp(`flt-fill-${deckId}`, 'left', `${leftPct.toFixed(1)}%`);
+        this.setStyleProp(`flt-fill-${deckId}`, 'width', `${widthPct.toFixed(1)}%`);
+      };
+      syncFilterFill('A', dA.filter);
+      syncFilterFill('B', dB.filter);
+
+      // Bass Swap indicator
+      const bA = s.stems.A.bass.mute;
+      const bB = s.stems.B.bass.mute;
+      const ownerA = !bA && bB;
+      const ownerB = bA && !bB;
+      this.toggleClass('bass-swap-btn', 'is-owner-a', ownerA);
+      this.toggleClass('bass-swap-btn', 'is-owner-b', ownerB);
+      this.setText(
+        'bass-swap-lbl',
+        ownerA ? 'BASS · A' : ownerB ? 'BASS · B' : 'BASS SWAP'
+      );
+
+      // Live Per-Deck Remix Pads state sync
+      const syncDeckPads = (deckId: DeckId, d: DeckRuntimeState) => {
+        const mode = this.deckPadMode[deckId];
+        if (mode === 'CUES') {
+          for (let i = 0; i < 4; i++) {
+            this.toggleClass(`rpad-cue-${deckId}-${i}`, 'is-armed', d.hotCues[i] !== null);
+          }
+        } else if (mode === 'LOOP') {
+          const beatsArr = [0.5, 1, 2, 4];
+          for (let i = 0; i < 4; i++) {
+            const b = beatsArr[i];
+            this.toggleClass(`rpad-loop-${deckId}-${b}`, 'is-active', d.loopBeats === b);
+            this.toggleClass(`rpad-loop-${deckId}-${b}`, 'is-roll', d.loopRollBeats === b);
+          }
+        } else if (mode === 'STEMS') {
+          const stemKeys: StemKey[] = ['vocals', 'drums', 'bass', 'music'];
+          for (let i = 0; i < 4; i++) {
+            const k = stemKeys[i];
+            const st = s.stems[deckId][k];
+            const muted = st.mute || st.gainDb <= -23.5;
+            this.toggleClass(`rpad-stem-${deckId}-${k}`, 'is-muted', muted);
+            this.toggleClass(`rpad-stem-${deckId}-${k}`, 'is-on', !muted);
+            this.toggleClass(`rpad-stem-${deckId}-${k}`, 'is-solo', st.solo);
+          }
+        } else {
+          const fxs: ActiveFxName[] = ['echo', 'flanger', 'gate', 'crush'];
+          for (let i = 0; i < 4; i++) {
+            this.toggleClass(`rpad-fx-${deckId}-${fxs[i]}`, 'is-active', s.activeFx === fxs[i]);
+          }
+        }
+      };
+      syncDeckPads('A', dA);
+      syncDeckPads('B', dB);
+    }
 
     // Update cached rotary knobs (only mutate DOM when value actually changed)
     const arcLen = 2 * Math.PI * 23 * 0.75;
@@ -4872,6 +5885,16 @@ export class SpectralCockpitUI {
       s.vuMasterRight > 0.004 ||
       s.master.bassEnergy > 0.004;
 
+    if (key === 'hero-spectrum') {
+      let peakTail = 0;
+      for (let i = 0; i < this.heroSpectrumPeak.length; i++) {
+        if (this.heroSpectrumPeak[i] > peakTail) peakTail = this.heroSpectrumPeak[i];
+      }
+      if (!hasAudioActivity && peakTail < 0.015) {
+        return `idle:${this.activeTheme}:${this.visualConfig.spectrumStyle}:${this.visualConfig.colors.deckAccentA ?? ''}:${this.visualConfig.colors.deckAccentB ?? ''}:${Math.round(this.visualConfig.glowIntensity * 10)}`;
+      }
+      return `${this.activeTheme}:${this.visualConfig.spectrumStyle}:${(performance.now() * 0.06) | 0}`;
+    }
     if (key === 'ctrl-optical-meter') {
       let peakTail = 0;
       for (let i = 0; i < this.fftPeakHold.length; i++) {
@@ -4974,6 +5997,8 @@ export class SpectralCockpitUI {
         this.drawSynthOscilloscope(ctx, w, h);
       } else if (key === 'ctrl-optical-meter') {
         this.drawOpticalStudioMeter(ctx, w, h);
+      } else if (key === 'hero-spectrum') {
+        this.drawHeroSpectrum(ctx, w, h);
       } else if (key === 'ctrl-jog-ring-a') {
         this.drawCdjJogRing(ctx, w, h, dA, 'A');
       } else if (key === 'ctrl-jog-ring-b') {
@@ -5933,5 +6958,150 @@ export class SpectralCockpitUI {
       ctx.fillStyle = b.col;
       ctx.fillRect(barLeft, y + 1, Math.max(2, b.val * barMaxW), 5);
     }
+  }
+
+  /**
+   * Central Hero Audio-Spectrum Visual Block (Main Screen & Graphics Studio Preview).
+   * Supports 4 zero-allocation Canvas modes: mirror | bars | wave | radial.
+   */
+  private drawHeroSpectrum(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number
+  ): void {
+    const s = this.engine.state;
+    const spec = s.spectrum;
+    const pal = THEMES[this.activeTheme].canvas;
+    const colA = this.visualConfig.colors.deckAccentA ?? pal.deckA;
+    const colB = this.visualConfig.colors.deckAccentB ?? pal.deckB;
+    const glow = this.visualConfig.glowIntensity;
+    const mode = this.visualConfig.spectrumStyle;
+
+    // Subtle baseline reticle
+    ctx.strokeStyle = pal.gridLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(8, Math.floor(h * 0.5) + 0.5);
+    ctx.lineTo(w - 8, Math.floor(h * 0.5) + 0.5);
+    ctx.stroke();
+
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, colA);
+    grad.addColorStop(0.5, pal.playhead);
+    grad.addColorStop(1, colB);
+
+    const bands = 48;
+    const binStep = Math.max(1, Math.floor((spec.length * 0.72) / bands));
+    for (let i = 0; i < bands; i++) {
+      const raw = (spec[i * binStep] ?? 0) / 255;
+      const prev = this.heroSpectrumPeak[i];
+      const smoothed = raw > prev ? raw : Math.max(raw, prev - 0.022);
+      this.heroSpectrumPeak[i] = smoothed;
+    }
+
+    if (mode === 'bars') {
+      const padX = 10;
+      const padY = 6;
+      const usableW = Math.max(20, w - padX * 2);
+      const usableH = Math.max(8, h - padY * 2);
+      const gap = 2;
+      const barW = Math.max(2, (usableW - gap * (bands - 1)) / bands);
+
+      ctx.fillStyle = grad;
+      for (let i = 0; i < bands; i++) {
+        const val = this.heroSpectrumPeak[i];
+        const bh = Math.max(2, val * usableH);
+        const x = padX + i * (barW + gap);
+        const y = h - padY - bh;
+        ctx.globalAlpha = val > 0.03 ? Math.min(1, 0.58 + glow * 0.35) : 0.2;
+        ctx.fillRect(x, y, barW, bh);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    if (mode === 'mirror') {
+      const padX = 10;
+      const midY = h * 0.5;
+      const halfH = Math.max(5, h * 0.44);
+      const usableW = Math.max(20, w - padX * 2);
+      const gap = 2;
+      const barW = Math.max(2, (usableW - gap * (bands - 1)) / bands);
+
+      ctx.fillStyle = grad;
+      for (let i = 0; i < bands; i++) {
+        // Mirror from center outwards so bass anchors center
+        const distFromCenter = Math.abs(i - (bands - 1) * 0.5) / ((bands - 1) * 0.5);
+        const srcIdx = Math.min(bands - 1, Math.floor(distFromCenter * (bands - 1)));
+        const val = this.heroSpectrumPeak[srcIdx];
+        const bh = Math.max(2, val * halfH);
+        const x = padX + i * (barW + gap);
+        ctx.globalAlpha = val > 0.03 ? Math.min(1, 0.62 + glow * 0.32) : 0.22;
+        ctx.fillRect(x, midY - bh, barW, bh * 2);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    if (mode === 'wave') {
+      const padX = 10;
+      const midY = h * 0.5;
+      const amp = Math.max(6, h * 0.42);
+      const stepX = (w - padX * 2) / (bands - 1);
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(1.8, 1.8 + glow * 0.8);
+      ctx.beginPath();
+      for (let i = 0; i < bands; i++) {
+        const val = this.heroSpectrumPeak[i];
+        const sign = i % 2 === 0 ? -1 : 1;
+        const x = padX + i * stepX;
+        const y = midY + sign * val * amp;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Secondary mirrored harmonic ribbon
+      ctx.globalAlpha = 0.38;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < bands; i++) {
+        const val = this.heroSpectrumPeak[i];
+        const sign = i % 2 === 0 ? 1 : -1;
+        const x = padX + i * stepX;
+        const y = midY + sign * val * amp * 0.65;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    // RADIAL ORBITAL HALO MODE
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const baseR = Math.max(8, Math.min(w, h) * 0.26);
+    const maxSpike = Math.max(6, Math.min(w, h) * 0.22);
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < bands; i++) {
+      const angle = (i / bands) * Math.PI * 2 - Math.PI * 0.5;
+      const val = this.heroSpectrumPeak[i];
+      const r0 = baseR;
+      const r1 = baseR + Math.max(2, val * maxSpike);
+      ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
+      ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = pal.gridBar;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+    ctx.stroke();
   }
 }

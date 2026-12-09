@@ -978,6 +978,15 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
+  public clearHotCue(deckId: DeckId, slot: number): void {
+    const deck = this.state.decks[deckId];
+    if (slot < 0 || slot >= deck.hotCues.length) return;
+    if (deck.hotCues[slot] !== null) {
+      deck.hotCues[slot] = null;
+      this.notify();
+    }
+  }
+
   public toggleLoop(deckId: DeckId, beats?: number): void {
     const deck = this.state.decks[deckId];
     if (beats === undefined) {
@@ -1665,6 +1674,39 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
+  /**
+   * Instant Club Bass Swap: cleanly hands sub-bass ownership between Deck A and Deck B
+   * in a single downbeat tap (zero phase clash).
+   */
+  public swapBassStems(): DeckId {
+    const bassA = this.state.stems.A.bass;
+    const bassB = this.state.stems.B.bass;
+    let owner: DeckId;
+
+    if (bassA.mute && !bassB.mute) {
+      bassA.mute = false;
+      bassB.mute = true;
+      owner = 'A';
+    } else if (!bassA.mute && bassB.mute) {
+      bassA.mute = true;
+      bassB.mute = false;
+      owner = 'B';
+    } else if (this.state.crossfader <= 0.5) {
+      bassA.mute = true;
+      bassB.mute = false;
+      owner = 'B';
+    } else {
+      bassA.mute = false;
+      bassB.mute = true;
+      owner = 'A';
+    }
+
+    this.applyStemGains('A');
+    this.applyStemGains('B');
+    this.notify();
+    return owner;
+  }
+
   private applyStemGains(deckId: DeckId): void {
     const g = this.graphs[deckId];
     if (!g || !this.ctx) return;
@@ -1701,6 +1743,19 @@ export class SpectralCockpitEngine {
   public setRiserIntensity(percent: number): void {
     this.state.riserIntensity = Math.max(0, Math.min(100, percent));
     this.notify();
+  }
+
+  public setFxMomentary(fx: ActiveFxName | null): void {
+    if (this.state.activeFx === fx) return;
+    if (fx === null) {
+      if (this.state.activeFx !== null) {
+        this.triggerFx(this.state.activeFx);
+      }
+      return;
+    }
+    if (this.state.activeFx !== fx) {
+      this.triggerFx(fx);
+    }
   }
 
   public triggerFx(fx: ActiveFxName): void {
@@ -3323,11 +3378,15 @@ export class SpectralCockpitEngine {
       this.state.synth.activeNotes.length > 0 ||
       this.state.sampler.activeSliceIndex >= 0;
 
-    // Real-time Limiter Gain Reduction readout
+    // Real-time Limiter Gain Reduction readout (combines DynamicsCompressor + AudioWorklet brickwall stage)
     if (this.masterLimiter && this.state.master.limiterEnabled) {
-      const gr = Math.max(-24, Math.min(0, this.masterLimiter.reduction || 0));
+      const compGr = Math.max(-24, Math.min(0, this.masterLimiter.reduction || 0));
+      const workletGr = this.masterWorklet
+        ? Math.max(-24, Math.min(0, this.masterWorklet.getMetering().grDb))
+        : 0;
+      const combinedGr = Math.max(-24, Math.min(0, compGr + workletGr));
       this.state.master.gainReductionDb =
-        this.state.master.gainReductionDb * 0.45 + gr * 0.55;
+        this.state.master.gainReductionDb * 0.45 + combinedGr * 0.55;
     } else {
       this.state.master.gainReductionDb = 0;
     }
