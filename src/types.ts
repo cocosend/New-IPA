@@ -87,6 +87,8 @@ export interface DeckRuntimeState {
   killHigh: boolean;
   filter: number; // 0..1 (0.5 = flat)
   jogAngle: number; // degrees
+  jogVelocityDegSec: number; // signed angular velocity in deg/sec (negative = backspin)
+  jogSlipFriction: number; // 0..1 active slipmat drag / brake load
   vuLevel: number; // 0..1
   loopBeats: number; // 0 = off, 0.25, 0.5, 1, 2, 4, 8, 16
   slipMode: boolean;
@@ -203,7 +205,8 @@ export type DriveItemCategory =
   | 'TRACKS'
   | 'RECORDINGS'
   | 'BUILDER_PRESETS'
-  | 'SESSIONS';
+  | 'SESSIONS'
+  | 'SLIDES';
 
 export type DriveScopeFilter = 'COCKPIT_FOLDER' | 'ALL_DRIVE';
 
@@ -213,12 +216,33 @@ export interface DriveFileItem {
   mimeType: string;
   size?: string;
   modifiedTime?: string;
+  webViewLink?: string;
   appProperties?: {
-    cockpitType?: 'track' | 'recording' | 'builder_preset' | 'session_metadata';
+    cockpitType?:
+      | 'track'
+      | 'recording'
+      | 'builder_preset'
+      | 'session_metadata'
+      | 'slides_deck';
     bpm?: string;
     key?: string;
     steps?: string;
   };
+}
+
+export interface SlidePageSummary {
+  index: number;
+  objectId: string;
+  title: string;
+  lines: string[];
+}
+
+export interface SlidePresentationSummary {
+  presentationId: string;
+  title: string;
+  url: string;
+  slideCount: number;
+  slides: SlidePageSummary[];
 }
 
 export interface BuilderPresetPayload {
@@ -448,6 +472,20 @@ export interface LocalCrateState {
   errorMessage: string | null;
 }
 
+export type ProSamplePadActionMode = 'TRIGGER' | 'LOOP' | 'LOAD_DECK';
+
+export interface DeckSamplePadChannelState {
+  bankId: '303' | '606' | '909' | 'HYBRID' | 'KICKS' | 'CLAPS' | 'HATS' | 'PRO16';
+  page: number; // 0 or 1 when bank has >8 samples
+  actionMode: ProSamplePadActionMode;
+  bpmSync: boolean;
+  duckerEnabled: boolean;
+  volume: number; // 0..1.2
+  activeLoopIds: string[]; // currently looping sample IDs on this deck
+  lastTriggeredId: string | null;
+  lastTriggeredAtMs: number;
+}
+
 export interface CockpitEngineState {
   audioReady: boolean;
   synthesizing: boolean;
@@ -462,6 +500,7 @@ export interface CockpitEngineState {
   riserIntensity: number; // 0..100
   xyPad: { x: number; y: number; active: boolean };
   decks: Record<DeckId, DeckRuntimeState>;
+  samplePads: Record<DeckId, DeckSamplePadChannelState>;
   stemsDeck: DeckId;
   stems: Record<DeckId, Record<StemKey, StemChannelState>>;
   mixAuto: MixAutoPlanState;
@@ -477,3 +516,4 @@ export interface CockpitEngineState {
   stereoScopeL: Float32Array;
   stereoScopeR: Float32Array;
 }
+
