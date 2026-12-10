@@ -251,8 +251,14 @@ export class PolySynthSamplerEngine {
   private outputBus: GainNode | null = null;
   private synthBus: GainNode | null = null;
   private samplerBus: GainNode | null = null;
+  private tapeWarmBassFilter: BiquadFilterNode | null = null;
+  private tapeHighRollFilter: BiquadFilterNode | null = null;
   private scopeAnalyser: AnalyserNode | null = null;
   private scopeBuffer = new Float32Array(new ArrayBuffer(128 * 4));
+
+  // Analog Vinyl/Tape Slowdown & Hold state (3-tap hold + automatic tape deceleration)
+  public tapeSlowdownActive = false;
+  public tapeSlowdownRatio = 1.0;
 
   // Global tempo-synced LFO for poly synth
   private lfoOsc: OscillatorNode | null = null;
@@ -286,12 +292,26 @@ export class PolySynthSamplerEngine {
     this.samplerBus = ctx.createGain();
     this.samplerBus.gain.value = this.sampler.volume;
 
+    // Analog Vinyl / Tape Voicing Stage: lower frequencies warmer/louder (+5.5 dB shelf @ 155 Hz),
+    // higher frequencies smoothly quieter (-4.2 dB shelf + 7.2 kHz analog head lowpass)
+    this.tapeWarmBassFilter = ctx.createBiquadFilter();
+    this.tapeWarmBassFilter.type = 'lowshelf';
+    this.tapeWarmBassFilter.frequency.value = 155;
+    this.tapeWarmBassFilter.gain.value = 5.5;
+
+    this.tapeHighRollFilter = ctx.createBiquadFilter();
+    this.tapeHighRollFilter.type = 'lowpass';
+    this.tapeHighRollFilter.frequency.value = 6800;
+    this.tapeHighRollFilter.Q.value = 0.72;
+
     this.scopeAnalyser = ctx.createAnalyser();
     this.scopeAnalyser.fftSize = 256;
     this.scopeAnalyser.smoothingTimeConstant = 0.65;
 
-    this.synthBus.connect(this.outputBus);
-    this.samplerBus.connect(this.outputBus);
+    this.synthBus.connect(this.tapeWarmBassFilter);
+    this.samplerBus.connect(this.tapeWarmBassFilter);
+    this.tapeWarmBassFilter.connect(this.tapeHighRollFilter);
+    this.tapeHighRollFilter.connect(this.outputBus);
     this.outputBus.connect(this.scopeAnalyser);
     this.outputBus.connect(destination);
 
@@ -568,12 +588,68 @@ export class PolySynthSamplerEngine {
   }
 
   public allNotesOff(): void {
+    this.setTapeSlowdownMode(false);
     for (const v of [...this.voices]) {
       this.forceStopVoice(v);
     }
     this.voices = [];
     this.stopAllSlices();
     this.syncActiveNotesList();
+  }
+
+  /**
+   * 3-Tap Analog Tape/Vinyl Hold & Slowdown:
+   * Automatically slows down active voices and sampler slices like a vinyl platter / tape reel,
+   * while making lower frequencies louder (+8.5 dB warm bass shelf) and higher frequencies quieter
+   * (rolling off the analog head lowpass down to 2.2 kHz), while continuing to play in Hold mode.
+   */
+  public setTapeSlowdownMode(active: boolean, targetRatio = 0.68): void {
+    this.tapeSlowdownActive = active;
+    this.tapeSlowdownRatio = active ? Math.max(0.45, Math.min(0.95, targetRatio)) : 1.0;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const timeConst = active ? 0.38 : 0.14;
+
+    if (this.tapeWarmBassFilter) {
+      this.tapeWarmBassFilter.gain.cancelScheduledValues(now);
+      this.tapeWarmBassFilter.gain.setTargetAtTime(active ? 8.5 : 5.5, now, timeConst);
+    }
+    if (this.tapeHighRollFilter) {
+      this.tapeHighRollFilter.frequency.cancelScheduledValues(now);
+      this.tapeHighRollFilter.frequency.setTargetAtTime(active ? 2250 : 6800, now, timeConst);
+    }
+
+    for (const v of this.voices) {
+      if (v.released) continue;
+      const baseFreq = midiToFreq(v.midi);
+      const targetFreq = baseFreq * this.tapeSlowdownRatio;
+      v.oscA.frequency.cancelScheduledValues(now);
+      v.oscB.frequency.cancelScheduledValues(now);
+      v.subOsc.frequency.cancelScheduledValues(now);
+      v.oscA.frequency.setTargetAtTime(targetFreq, now, timeConst);
+      v.oscB.frequency.setTargetAtTime(targetFreq, now, timeConst);
+      v.subOsc.frequency.setTargetAtTime(targetFreq * 0.5, now, timeConst);
+      // Boost sub-harmonic warmth and gently roll down voice filter on slowdown
+      v.filter.frequency.setTargetAtTime(
+        active ? Math.max(180, this.synth.cutoffHz * 0.58) : this.synth.cutoffHz,
+        now,
+        timeConst
+      );
+    }
+
+    const baseRate = Math.pow(2, this.sampler.pitchSemitones / 12);
+    for (const sl of this.activeSlices) {
+      try {
+        sl.source.playbackRate.cancelScheduledValues(now);
+        sl.source.playbackRate.setTargetAtTime(
+          baseRate * this.tapeSlowdownRatio,
+          now,
+          timeConst
+        );
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private forceStopVoice(v: ActiveSynthVoice): void {
@@ -740,12 +816,12 @@ export class PolySynthSamplerEngine {
     this.sampler.chokeEnabled = !this.sampler.chokeEnabled;
   }
 
-  public triggerSlice(sliceIndex: number, velocity = 0.9): void {
+  public triggerSlice(sliceIndex: number, velocity = 0.9, forceLoopHold = false): void {
     if (!this.ctx || !this.samplerBus || !this.samplerBuffer) return;
     const idx = Math.max(0, Math.min(this.sampler.sliceCount - 1, sliceIndex));
     const now = this.ctx.currentTime;
 
-    if (this.sampler.chokeEnabled) {
+    if (this.sampler.chokeEnabled || forceLoopHold) {
       this.stopAllSlices();
     }
 
@@ -768,6 +844,9 @@ export class PolySynthSamplerEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.setValueAtTime(rate, now);
+    if (this.tapeSlowdownActive || forceLoopHold) {
+      src.playbackRate.setTargetAtTime(rate * this.tapeSlowdownRatio, now, 0.36);
+    }
 
     const amp = this.ctx.createGain();
     const peak = Math.max(0.15, Math.min(1.0, velocity));
@@ -780,7 +859,7 @@ export class PolySynthSamplerEngine {
     src.connect(amp);
     amp.connect(this.samplerBus);
 
-    if (this.sampler.playbackMode === 'loop') {
+    if (this.sampler.playbackMode === 'loop' || forceLoopHold) {
       src.loop = true;
       src.loopStart = sliceStart;
       src.loopEnd = Math.min(dur, sliceStart + sliceLen);
@@ -812,7 +891,7 @@ export class PolySynthSamplerEngine {
   }
 
   public releaseSlice(sliceIndex: number): void {
-    if (this.sampler.playbackMode !== 'loop' || !this.ctx) return;
+    if ((this.sampler.playbackMode !== 'loop' && !this.tapeSlowdownActive) || !this.ctx) return;
     const now = this.ctx.currentTime;
     const rel = Math.max(0.02, this.sampler.releaseSec);
     for (let i = this.activeSlices.length - 1; i >= 0; i--) {

@@ -69,6 +69,7 @@ import {
   triggerTactilePress,
 } from './motionControllers';
 import {
+  AppLang,
   VisualStudioTab,
   getNextSpectrumStyle,
   getTextureLabel,
@@ -76,42 +77,58 @@ import {
   renderVisualStudioViewHTML,
 } from './studioCatalogRenderer';
 
+const LANG_STORAGE_KEY = 'artss_dj_lang';
+
+function loadSavedLang(): AppLang {
+  try {
+    const raw = localStorage.getItem(LANG_STORAGE_KEY);
+    if (raw === 'en' || raw === 'ru') return raw;
+  } catch {
+    // Ignore storage error
+  }
+  return 'ru';
+}
+
+function saveLang(lang: AppLang): void {
+  try {
+    localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage error
+  }
+}
+
 interface NavTabItem {
   id: CockpitView;
-  label: string;
-  shortLabel: string;
+  labelRu: string;
+  shortLabelRu: string;
+  labelEn: string;
+  shortLabelEn: string;
   iconHtml: string;
 }
 
 const VIEWS: NavTabItem[] = [
   {
     id: 'CONTROL',
-    label: 'Decks',
-    shortLabel: 'Decks',
+    labelRu: 'DJ Миксер',
+    shortLabelRu: 'Миксер',
+    labelEn: 'DJ Mixer',
+    shortLabelEn: 'Decks',
     iconHtml: `<span class="sc-css-icon sc-css-icon--decks"><i></i><i></i></span>`,
   },
   {
     id: 'MIXAUTO',
-    label: '10-Mix',
-    shortLabel: '10-Mix',
+    labelRu: 'Авто-DJ Трекер',
+    shortLabelRu: 'Авто-DJ',
+    labelEn: 'Auto-DJ Tracker',
+    shortLabelEn: 'Auto-DJ',
     iconHtml: `<span class="sc-css-icon sc-css-icon--automix"><i></i><i></i><i></i></span>`,
   },
   {
-    id: 'BUILDER',
-    label: 'Groove',
-    shortLabel: 'Groove',
-    iconHtml: `<span class="sc-css-icon sc-css-icon--builder"><i></i><i></i><i></i><i></i><i class="is-on"></i><i></i><i class="is-on"></i><i></i><i class="is-on"></i></span>`,
-  },
-  {
-    id: 'SYNTH',
-    label: 'Synth',
-    shortLabel: 'Synth',
-    iconHtml: `<span class="sc-css-icon sc-css-icon--synth"><i></i><i></i><i></i><i></i></span>`,
-  },
-  {
     id: 'DRIVE',
-    label: 'Crate',
-    shortLabel: 'Crate',
+    labelRu: 'Фонотека',
+    shortLabelRu: 'Треки',
+    labelEn: 'Track Crate',
+    shortLabelEn: 'Crate',
     iconHtml: `<span class="sc-css-icon sc-css-icon--drive"><i></i></span>`,
   },
 ];
@@ -121,6 +138,7 @@ type DeckInlineTab = 'LOOP' | 'FX' | 'STEMS' | 'EQ' | 'CUES' | null;
 type GrooveSubTab = 'LOOP' | 'STYLE' | 'BANK' | null;
 type SynthSubTab = 'LOOP' | 'FILTER' | 'SOUND' | 'SCALE' | null;
 type MobileControlMode = 'DUAL' | 'A' | 'B';
+type PioneerStageMode = 'DECKS' | 'VERTICAL_WAVE' | 'ROTARY_MIXER' | 'XY_FX';
 type OpticalMeterMode = 'SPECTRUM' | 'GONIOMETER' | 'LOUDNESS';
 
 interface PendingConfirmation {
@@ -272,6 +290,7 @@ export class SpectralCockpitUI {
   private tabsMounted = false;
   private sideStudioBtnEl: HTMLButtonElement | null = null;
   private sideVisualBtnEl: HTMLButtonElement | null = null;
+  private sideLangBtnEl: HTMLButtonElement | null = null;
   private themeDotEl: HTMLSpanElement | null = null;
   private fileInputA!: HTMLInputElement;
   private fileInputB!: HTMLInputElement;
@@ -283,6 +302,7 @@ export class SpectralCockpitUI {
   private fileInputCoverA!: HTMLInputElement;
   private fileInputCoverB!: HTMLInputElement;
   private fileInputSetSlot!: HTMLInputElement;
+  private fileInputSetBatch!: HTMLInputElement;
   private toastEl!: HTMLDivElement;
   private toastTimer = 0;
   private targetSampleLane = 0;
@@ -291,6 +311,30 @@ export class SpectralCockpitUI {
   private lastSynthViewKey = '';
   private lastTenTrackKey = '';
   private heldKeyNotes = new Map<string, number>();
+
+  private lang: AppLang = loadSavedLang();
+  private t(ru: string, en: string): string {
+    return this.lang === 'ru' ? ru : en;
+  }
+  public toggleLanguage(): void {
+    this.lang = this.lang === 'ru' ? 'en' : 'ru';
+    saveLang(this.lang);
+    document.documentElement.lang = this.lang;
+    this.tabsMounted = false;
+    this.renderTabs();
+    if (this.sideLangBtnEl) {
+      this.sideLangBtnEl.textContent = this.lang === 'ru' ? 'RU' : 'EN';
+      this.sideLangBtnEl.title = this.t('Сменить язык на English', 'Switch language to Русский');
+    }
+    this.renderActiveView();
+    if (this.commandSidebarOpen) {
+      this.renderCommandSidebar();
+    }
+    this.showToast(
+      this.t('Язык интерфейса: Русский (RU)', 'Interface language: English (EN)'),
+      'cyan'
+    );
+  }
 
   private activeView: CockpitView;
   private activeTheme: ThemeId = loadSavedTheme();
@@ -312,8 +356,21 @@ export class SpectralCockpitUI {
   private synthLatchedMidis: number[] = [];
   private synthLatchedPadIdx = -1;
   private synthVoicingMode: 'MONO' | 'CHORD' | 'POWER' = 'CHORD';
+  private multiTapMap = new Map<string, { count: number; lastMs: number }>();
+  private registerMultiTap(key: string, windowMs = 380): 1 | 2 | 3 {
+    const now = performance.now();
+    const prev = this.multiTapMap.get(key);
+    if (!prev || now - prev.lastMs > windowMs) {
+      this.multiTapMap.set(key, { count: 1, lastMs: now });
+      return 1;
+    }
+    const nextCount = prev.count >= 3 ? 1 : ((prev.count + 1) as 1 | 2 | 3);
+    this.multiTapMap.set(key, { count: nextCount, lastMs: now });
+    return nextCount;
+  }
   private sidebarCollapsed = false;
   private mobileControlMode: MobileControlMode = 'DUAL';
+  private pioneerStageMode: PioneerStageMode = 'DECKS';
   private deckPadMode: Record<DeckId, 'CUES' | 'LOOP' | 'STEMS' | 'FX'> = {
     A: 'STEMS',
     B: 'STEMS',
@@ -594,13 +651,16 @@ export class SpectralCockpitUI {
         <nav class="sc-side-tabs" data-el="tabs" aria-label="Workspace views"></nav>
 
         <div class="sc-side-footer">
-          <button type="button" class="sc-side-visual-btn" data-el="side-visual-btn" data-open-visual-studio="THEMES" title="Graphics Studio · Themes, Skins & Visuals" aria-label="Graphics Studio">
+          <button type="button" class="sc-side-visual-btn sc-side-lang-btn" data-el="side-lang-btn" title="${this.t('Сменить язык на English (RU/EN)', 'Switch language to Русский (RU/EN)')}" aria-label="Switch language RU/EN">
+            ${this.lang === 'ru' ? 'RU' : 'EN'}
+          </button>
+          <button type="button" class="sc-side-visual-btn" data-el="side-visual-btn" data-open-visual-studio="THEMES" title="${this.t('Оформление · Темы, Скины и Спектр', 'Graphics Studio · Themes, Skins & Visuals')}" aria-label="Graphics Studio">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
               <circle cx="12" cy="12" r="8"/>
               <path d="M12 4a8 8 0 0 1 0 16V4z" fill="currentColor" fill-opacity="0.22"/>
             </svg>
           </button>
-          <button type="button" class="sc-side-studio-btn" data-el="side-studio-btn" title="Open Studio Drawer (EQ · FX · Stems · AutoMix · REC · MIDI)" aria-label="Studio Drawer">
+          <button type="button" class="sc-side-studio-btn" data-el="side-studio-btn" title="${this.t('Открыть пульт микшера (EQ · FX · Стемы · Авто-DJ · REC · MIDI)', 'Open Studio Drawer (EQ · FX · Stems · AutoMix · REC · MIDI)')}" aria-label="Studio Drawer">
             <span class="sc-side-studio-ring" data-el="theme-dot" style="border-color:${currentTheme.swatchAccentA}"></span>
             <span class="sc-side-rec-ind" aria-hidden="true"></span>
           </button>
@@ -622,8 +682,10 @@ export class SpectralCockpitUI {
       <input type="file" accept="image/*" class="sc-hidden-file" data-file="COVER_A" />
       <input type="file" accept="image/*" class="sc-hidden-file" data-file="COVER_B" />
       <input type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus" class="sc-hidden-file" data-file="SET_SLOT" />
+      <input type="file" multiple accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.mp4,.m4a,.mov,.wav,.webm,.ogg,.flac,.aac,.aiff,.caf,.opus" class="sc-hidden-file" data-file="SET_BATCH" />
     `;
     root.appendChild(this.container);
+    document.documentElement.lang = this.lang;
 
     const backdropHost = this.container.querySelector<HTMLElement>('[data-el="webgl-backdrop"]');
     if (backdropHost) {
@@ -639,6 +701,7 @@ export class SpectralCockpitUI {
     this.modalHost = this.container.querySelector('[data-el="modal-host"]')!;
     this.sideStudioBtnEl = this.container.querySelector('[data-el="side-studio-btn"]');
     this.sideVisualBtnEl = this.container.querySelector('[data-el="side-visual-btn"]');
+    this.sideLangBtnEl = this.container.querySelector('[data-el="side-lang-btn"]');
     this.themeDotEl = this.container.querySelector('[data-el="theme-dot"]');
     this.fileInputA = this.container.querySelector('[data-file="A"]')!;
     this.fileInputB = this.container.querySelector('[data-file="B"]')!;
@@ -650,11 +713,16 @@ export class SpectralCockpitUI {
     this.fileInputCoverA = this.container.querySelector('[data-file="COVER_A"]')!;
     this.fileInputCoverB = this.container.querySelector('[data-file="COVER_B"]')!;
     this.fileInputSetSlot = this.container.querySelector('[data-file="SET_SLOT"]')!;
+    this.fileInputSetBatch = this.container.querySelector('[data-file="SET_BATCH"]')!;
 
     this.applyVisualStudioState(false);
 
     this.container.querySelector<HTMLElement>('[data-toggle-studio-menu="1"]')?.addEventListener('click', () => {
       this.toggleCommandSidebar();
+    });
+
+    this.sideLangBtnEl?.addEventListener('click', () => {
+      this.toggleLanguage();
     });
 
     this.sideVisualBtnEl?.addEventListener('click', () => {
@@ -675,7 +743,7 @@ export class SpectralCockpitUI {
           this.visualConfig.customBackdropDataUrl = dataUrl;
           this.visualConfig.cinematicBackdropId = 'custom';
           this.applyVisualStudioState(true);
-          this.showToast('Custom studio backdrop applied', 'cyan');
+          this.showToast(this.t('Свой фон студии применён', 'Custom studio backdrop applied'), 'cyan');
           if (this.activeView === 'STUDIO') this.renderActiveView();
           if (this.commandSidebarOpen) this.renderCommandSidebar();
         });
@@ -690,7 +758,7 @@ export class SpectralCockpitUI {
           if (!dataUrl) return;
           this.visualConfig.customCoverADataUrl = dataUrl;
           this.applyVisualStudioState(true);
-          this.showToast('Deck A cover artwork updated', 'cyan');
+          this.showToast(this.t('Обложка Деки A обновлена', 'Deck A cover artwork updated'), 'cyan');
           if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
             this.renderActiveView();
           }
@@ -707,7 +775,7 @@ export class SpectralCockpitUI {
           if (!dataUrl) return;
           this.visualConfig.customCoverBDataUrl = dataUrl;
           this.applyVisualStudioState(true);
-          this.showToast('Deck B cover artwork updated', 'orange');
+          this.showToast(this.t('Обложка Деки B обновлена', 'Deck B cover artwork updated'), 'orange');
           if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
             this.renderActiveView();
           }
@@ -718,11 +786,14 @@ export class SpectralCockpitUI {
     });
 
     const loadTrackWithFeedback = async (deckId: DeckId, f: File) => {
-      this.showToast(`Decoding "${f.name}" into Deck ${deckId}…`, deckId === 'A' ? 'cyan' : 'orange');
+      this.showToast(
+        this.t(`Загрузка «${f.name}» в Деку ${deckId}…`, `Decoding "${f.name}" into Deck ${deckId}…`),
+        deckId === 'A' ? 'cyan' : 'orange'
+      );
       await this.engine.loadCustomTrack(deckId, f);
       const d = this.engine.state.decks[deckId];
       if (f.name.toLowerCase().endsWith('.json')) {
-        this.showToast(`Session / Pattern JSON loaded`, 'violet');
+        this.showToast(this.t('DJ-сессия JSON загружена', 'Session JSON loaded'), 'violet');
         this.renderActiveView();
       } else {
         // Persist local audio/video track into IndexedDB Offline Crate
@@ -733,7 +804,10 @@ export class SpectralCockpitUI {
           duration: d.duration,
         });
         this.showToast(
-          `Deck ${deckId}: ${d.title} · ${d.bpm.toFixed(1)} BPM · ${d.key} (${d.fileFormat || 'AUDIO'}) · Saved Offline`,
+          this.t(
+            `Дека ${deckId}: ${d.title} · ${d.bpm.toFixed(1)} BPM · ${d.key} · Сохранено в Фонотеку`,
+            `Deck ${deckId}: ${d.title} · ${d.bpm.toFixed(1)} BPM · ${d.key} · Saved Offline`
+          ),
           deckId === 'A' ? 'cyan' : 'orange'
         );
       }
@@ -756,18 +830,6 @@ export class SpectralCockpitUI {
       }
       this.fileInputDriveUpload.value = '';
     });
-    this.fileInputLaneSample.addEventListener('change', () => {
-      const f = this.fileInputLaneSample.files?.[0];
-      if (f) {
-        const laneIdx = this.targetSampleLane;
-        void this.engine.loadBuilderLaneSample(laneIdx, f).then(() => {
-          const laneName = BUILDER_LANES[laneIdx]?.label ?? `Lane ${laneIdx + 1}`;
-          this.showToast(`${laneName} sample loaded: ${f.name}`, 'violet');
-          if (this.activeView === 'BUILDER') this.renderActiveView();
-        });
-      }
-      this.fileInputLaneSample.value = '';
-    });
     this.fileInputPresetJson.addEventListener('change', () => {
       const f = this.fileInputPresetJson.files?.[0];
       if (f) {
@@ -775,31 +837,74 @@ export class SpectralCockpitUI {
       }
       this.fileInputPresetJson.value = '';
     });
-    this.fileInputSampler.addEventListener('change', () => {
-      const f = this.fileInputSampler.files?.[0];
-      if (f) {
-        void this.engine.loadCustomSamplerFile(f).then((ok) => {
-          if (ok) {
-            this.showToast(`Sliced "${f.name}" into 8 sampler pads`, 'green');
-            if (this.activeView === 'SYNTH') this.renderActiveView();
-          } else {
-            this.showToast('Could not decode audio file for sampler', 'red');
-          }
-        });
-      }
-      this.fileInputSampler.value = '';
-    });
     this.fileInputSetSlot.addEventListener('change', () => {
       const f = this.fileInputSetSlot.files?.[0];
       if (f) {
         const slot = this.targetSetSlot;
-        this.showToast(`Загрузка трека в слот ${String(slot + 1).padStart(2, '0')}…`, 'cyan');
+        this.showToast(
+          this.t(
+            `Загрузка трека в слот ${String(slot + 1).padStart(2, '0')}…`,
+            `Loading track into slot ${String(slot + 1).padStart(2, '0')}…`
+          ),
+          'cyan'
+        );
         void this.engine.replaceSetTrackWithFile(slot, f).then(() => {
-          this.showToast(`Слот ${String(slot + 1).padStart(2, '0')} обновлён: ${f.name}`, 'green');
+          const tr = this.engine.state.tenTrackSet.tracks[slot];
+          void this.localCrate.saveTrack(f, {
+            format: tr?.fileFormat || 'AUDIO',
+            bpm: tr?.bpm ?? 124,
+            key: tr?.key ?? 'Am',
+            duration: 180,
+          });
+          this.showToast(
+            this.t(
+              `Слот ${String(slot + 1).padStart(2, '0')} обновлён: ${f.name}`,
+              `Slot ${String(slot + 1).padStart(2, '0')} updated: ${f.name}`
+            ),
+            'green'
+          );
           if (this.activeView === 'MIXAUTO') this.renderActiveView();
         });
       }
       this.fileInputSetSlot.value = '';
+    });
+
+    this.fileInputSetBatch.addEventListener('change', () => {
+      const files = Array.from(this.fileInputSetBatch.files ?? []);
+      this.fileInputSetBatch.value = '';
+      if (files.length === 0) return;
+      const totalSlots = this.engine.state.tenTrackSet.tracks.length;
+      const startSlot = this.targetSetSlot >= 0 && this.targetSetSlot < totalSlots ? this.targetSetSlot : 0;
+      const count = Math.min(files.length, totalSlots);
+      this.showToast(
+        this.t(
+          `Загрузка ${count} треков в Авто-DJ Трекер…`,
+          `Loading ${count} tracks into Auto-DJ Tracker…`
+        ),
+        'cyan'
+      );
+      void (async () => {
+        for (let i = 0; i < count; i++) {
+          const slotIdx = (startSlot + i) % totalSlots;
+          const file = files[i];
+          await this.engine.replaceSetTrackWithFile(slotIdx, file);
+          const tr = this.engine.state.tenTrackSet.tracks[slotIdx];
+          void this.localCrate.saveTrack(file, {
+            format: tr?.fileFormat || 'AUDIO',
+            bpm: tr?.bpm ?? 124,
+            key: tr?.key ?? 'Am',
+            duration: 180,
+          });
+        }
+        this.showToast(
+          this.t(
+            `В Авто-DJ Трекер добавлено треков: ${count}`,
+            `Loaded ${count} tracks into Auto-DJ Tracker`
+          ),
+          'green'
+        );
+        if (this.activeView === 'MIXAUTO') this.renderActiveView();
+      })();
     });
 
     // Global Drag-and-Drop onto Deck A (left half / Deck A panel) or Deck B (right half / Deck B panel)
@@ -825,12 +930,6 @@ export class SpectralCockpitUI {
       const deckId: DeckId = inB ? 'B' : 'A';
       void loadTrackWithFeedback(deckId, file);
     });
-
-    // Global Pro DJ Hardware Keyboard Shortcuts
-    const synthKeyOrder = [
-      'KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB',
-      'KeyH', 'KeyN', 'KeyJ', 'KeyM', 'Comma', 'KeyL', 'Period', 'Slash',
-    ];
 
     window.addEventListener('keydown', (e) => {
       const active = document.activeElement;
@@ -867,47 +966,6 @@ export class SpectralCockpitUI {
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      // In SYNTH view, play chromatic/scale notes or 8 sampler slices via QWERTY
-      if (this.activeView === 'SYNTH') {
-        const sIdx = synthKeyOrder.indexOf(e.code);
-        if (sIdx >= 0) {
-          e.preventDefault();
-          if (!e.repeat) {
-            if (this.engine.state.synth.mode === 'SAMPLER') {
-              void this.engine.triggerSamplerSlice(sIdx % 8, 0.92);
-            } else {
-              const notes = getKeyboardNotes(
-                this.engine.state.synth.octave,
-                this.engine.state.synth.scaleLock
-              );
-              const n = notes[sIdx];
-              if (n) {
-                this.heldKeyNotes.set(e.code, n.midi);
-                void this.engine.synthNoteOn(n.midi, 0.88);
-              }
-            }
-          }
-          return;
-        }
-      }
-
-      // In GROOVE Pad mode, map tactile drum pad hotkeys (R-U, F-J, V-M, Z-A)
-      if (
-        this.activeView === 'BUILDER' &&
-        (this.engine.state.pads.viewMode === 'PADS' ||
-          this.engine.state.pads.viewMode === 'SPLIT')
-      ) {
-        const keyChar = e.key.toUpperCase();
-        const padMatch = DRUM_PADS.find((p) => p.keyHint === keyChar);
-        if (padMatch) {
-          e.preventDefault();
-          if (!e.repeat) {
-            this.engine.triggerDrumPad(padMatch.index, 0.9);
-          }
-          return;
-        }
-      }
-
       const deck: DeckId = e.shiftKey ? 'B' : 'A';
       switch (e.code) {
         case 'Space':
@@ -935,19 +993,34 @@ export class SpectralCockpitUI {
           e.preventDefault();
           this.engine.toggleSlipMode(deck);
           this.showToast(
-            `Deck ${deck} Slip Mode ${this.engine.state.decks[deck].slipMode ? 'ON' : 'OFF'}`,
+            this.t(
+              `Дека ${deck} · Режим Слип ${this.engine.state.decks[deck].slipMode ? 'ВКЛ' : 'ВЫКЛ'}`,
+              `Deck ${deck} Slip Mode ${this.engine.state.decks[deck].slipMode ? 'ON' : 'OFF'}`
+            ),
             deck === 'A' ? 'cyan' : 'orange'
           );
           break;
         case 'KeyS':
           e.preventDefault();
           this.engine.syncDeck('A');
-          this.showToast(`Deck A synced to ${this.engine.state.decks.A.bpm.toFixed(1)} BPM`, 'cyan');
+          this.showToast(
+            this.t(
+              `Дека A синхронизирована: ${this.engine.state.decks.A.bpm.toFixed(1)} BPM`,
+              `Deck A synced to ${this.engine.state.decks.A.bpm.toFixed(1)} BPM`
+            ),
+            'cyan'
+          );
           break;
         case 'KeyD':
           e.preventDefault();
           this.engine.syncDeck('B');
-          this.showToast(`Deck B synced to ${this.engine.state.decks.B.bpm.toFixed(1)} BPM`, 'orange');
+          this.showToast(
+            this.t(
+              `Дека B синхронизирована: ${this.engine.state.decks.B.bpm.toFixed(1)} BPM`,
+              `Deck B synced to ${this.engine.state.decks.B.bpm.toFixed(1)} BPM`
+            ),
+            'orange'
+          );
           break;
         case 'Digit1':
         case 'Digit2':
@@ -966,14 +1039,6 @@ export class SpectralCockpitUI {
           e.preventDefault();
           this.engine.setCrossfader(this.engine.state.crossfader + 0.08);
           break;
-      }
-    });
-
-    window.addEventListener('keyup', (e) => {
-      const midi = this.heldKeyNotes.get(e.code);
-      if (midi !== undefined) {
-        this.heldKeyNotes.delete(e.code);
-        this.engine.synthNoteOff(midi);
       }
     });
 
@@ -1004,15 +1069,17 @@ export class SpectralCockpitUI {
       this.sideTabsHost.innerHTML = `
         <div class="sc-side-tabs-track" style="--tab-idx:${activeIdx}">
           <span class="sc-tab-glide" aria-hidden="true"></span>
-          ${VIEWS.map(
-            (v) => `
-              <button type="button" class="sc-tab ${v.id === this.activeView ? 'is-active' : ''} ${v.id === 'DRIVE' && driveOnline ? 'is-online' : ''}" data-view="${v.id}" title="${v.label}" aria-label="${v.label}">
+          ${VIEWS.map((v) => {
+            const label = this.lang === 'ru' ? v.labelRu : v.labelEn;
+            const shortLabel = this.lang === 'ru' ? v.shortLabelRu : v.shortLabelEn;
+            return `
+              <button type="button" class="sc-tab ${v.id === this.activeView ? 'is-active' : ''} ${v.id === 'DRIVE' && driveOnline ? 'is-online' : ''}" data-view="${v.id}" title="${label}" aria-label="${label}">
                 <span class="sc-tab-icon" aria-hidden="true">${v.iconHtml}</span>
-                <span class="sc-tab-label">${v.label}</span>
-                <span class="sc-tab-short">${v.shortLabel}</span>
+                <span class="sc-tab-label">${label}</span>
+                <span class="sc-tab-short">${shortLabel}</span>
               </button>
-            `
-          ).join('')}
+            `;
+          }).join('')}
         </div>
       `;
 
@@ -1132,6 +1199,7 @@ export class SpectralCockpitUI {
       visualConfig: this.visualConfig,
       recentItems: this.localCrate.state.items,
       midiConnected: this.midi.state.connected,
+      lang: this.lang,
     });
 
     const backdrop = this.commandHost.querySelector<HTMLElement>('[data-cmd-backdrop="1"]');
@@ -1155,6 +1223,9 @@ export class SpectralCockpitUI {
     const arg = colonIdx >= 0 ? cmd.slice(colonIdx + 1) : '';
 
     switch (prefix) {
+      case 'lang':
+        this.toggleLanguage();
+        return;
       case 'view':
         this.closeCommandSidebar();
         this.setView(arg as CockpitView);
@@ -1173,7 +1244,10 @@ export class SpectralCockpitUI {
         if (arg === 'sync-both') {
           this.engine.syncDeck('A');
           this.engine.syncDeck('B');
-          this.showToast('Deck A & B Beat Synced', 'green');
+          this.showToast(
+            this.t('Деки A и B синхронизированы по BPM', 'Deck A & B Beat Synced'),
+            'green'
+          );
         } else if (arg === 'tap') {
           const bpm = this.engine.tapTempo();
           this.showToast(`Tap Tempo · ${bpm.toFixed(1)} BPM`, 'cyan');
@@ -1184,16 +1258,24 @@ export class SpectralCockpitUI {
         if (arg === 'limiter') {
           this.engine.toggleMasterLimiter();
           this.showToast(
-            this.engine.state.master.limiterEnabled ? 'Master Limiter ON' : 'Master Limiter Bypass',
+            this.engine.state.master.limiterEnabled
+              ? this.t('Мастер-Лимитер ВКЛ', 'Master Limiter ON')
+              : this.t('Мастер-Лимитер ВЫКЛ', 'Master Limiter Bypass'),
             'cyan'
           );
         } else if (arg === 'drive') {
           const nextDrive = this.engine.state.master.driveAmount > 0.25 ? 0.1 : 0.48;
           this.engine.setMasterDrive(nextDrive);
-          this.showToast(`Analog Drive · ${Math.round(nextDrive * 100)}%`, 'orange');
+          this.showToast(
+            `${this.t('Аналог Драйв', 'Analog Drive')} · ${Math.round(nextDrive * 100)}%`,
+            'orange'
+          );
         } else if (arg === 'reset') {
           this.engine.resetMasterBus();
-          this.showToast('Master EQ & Limiter reset', 'cyan');
+          this.showToast(
+            this.t('Мастер EQ и Лимитер сброшены в 0dB', 'Master EQ & Limiter reset'),
+            'cyan'
+          );
         }
         this.renderCommandSidebar();
         return;
@@ -1201,32 +1283,6 @@ export class SpectralCockpitUI {
         this.engine.triggerFx(arg as ActiveFxName);
         this.showToast(`FX · ${arg.toUpperCase()}`, 'violet');
         this.renderCommandSidebar();
-        return;
-      case 'groove':
-        this.closeCommandSidebar();
-        if (arg === 'play') {
-          this.engine.toggleBuilderPlay();
-          this.showToast(this.engine.state.builder.playing ? 'Groove Playing' : 'Groove Stopped', 'green');
-        } else {
-          this.engine.setPadViewMode(arg as PadViewMode);
-          this.setView('BUILDER');
-        }
-        return;
-      case 'groove-style':
-        this.engine.setBuilderStyle(Number(arg));
-        this.closeCommandSidebar();
-        this.setView('BUILDER');
-        return;
-      case 'synth-mode':
-        this.engine.setSynthMode(arg as SynthMode);
-        this.closeCommandSidebar();
-        this.setView('SYNTH');
-        return;
-      case 'synth-preset':
-        this.engine.applySynthPreset(Number(arg));
-        this.closeCommandSidebar();
-        this.setView('SYNTH');
-        this.showToast(`Synth Patch · ${SYNTH_PRESETS[Number(arg)]?.name ?? 'Custom'}`, 'cyan');
         return;
       case 'stems':
         this.engine.setStemsDeck(arg as DeckId);
@@ -1245,7 +1301,10 @@ export class SpectralCockpitUI {
         const deck = this.engine.state.stemsDeck;
         if (arg === 'inst') {
           this.engine.toggleStemMute(deck, 'vocals');
-          this.showToast(`Deck ${deck} Instrumental Toggle`, 'cyan');
+          this.showToast(
+            this.t(`Дека ${deck}: Минус (вокал убран)`, `Deck ${deck} Instrumental Toggle`),
+            'cyan'
+          );
         }
         this.renderCommandSidebar();
         return;
@@ -1256,7 +1315,7 @@ export class SpectralCockpitUI {
       case 'spectrum':
         this.visualConfig.spectrumStyle = arg as HeroSpectrumStyle;
         this.applyVisualStudioState(true);
-        this.showToast(`Spectrum · ${arg.toUpperCase()}`, 'cyan');
+        this.showToast(`${this.t('Спектр', 'Spectrum')} · ${arg.toUpperCase()}`, 'cyan');
         this.renderCommandSidebar();
         return;
       case 'texture':
@@ -1272,7 +1331,7 @@ export class SpectralCockpitUI {
       case 'backdrop':
         this.visualConfig.cinematicBackdropId = arg;
         this.applyVisualStudioState(true);
-        this.showToast('Cinematic backdrop updated', 'cyan');
+        this.showToast(this.t('Фон сцены обновлён', 'Cinematic backdrop updated'), 'cyan');
         this.renderCommandSidebar();
         return;
       case 'upload':
@@ -1285,14 +1344,19 @@ export class SpectralCockpitUI {
           this.visualConfig.webglEnabled = !this.visualConfig.webglEnabled;
           this.applyVisualStudioState(true);
           this.showToast(
-            this.visualConfig.webglEnabled ? 'WebGL Stage Enabled' : 'Eco CSS/Canvas Mode Active',
+            this.visualConfig.webglEnabled
+              ? this.t('3D WebGL сцена включена', 'WebGL Stage Enabled')
+              : this.t('Эко-режим 2D включён', 'Eco CSS/Canvas Mode Active'),
             'cyan'
           );
           this.renderCommandSidebar();
         } else if (arg === 'reset') {
           this.visualConfig = cloneDefaultConfig();
           this.applyVisualStudioState(true);
-          this.showToast('Graphics Studio restored to defaults', 'cyan');
+          this.showToast(
+            this.t('Визуальные настройки сброшены', 'Graphics Studio restored to defaults'),
+            'cyan'
+          );
           if (this.activeView === 'CONTROL' || this.activeView === 'STUDIO') {
             this.renderActiveView();
           }
@@ -1309,7 +1373,10 @@ export class SpectralCockpitUI {
           const snapName = `ARTSS Set ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
           const payload = this.engine.exportSessionSnapshot(snapName);
           void this.localCrate.saveSession(payload).then(() => {
-            this.showToast(`Saved "${snapName}" to Offline Crate`, 'green');
+            this.showToast(
+              this.t(`Сет «${snapName}» сохранён в Фонотеку`, `Saved "${snapName}" to Offline Crate`),
+              'green'
+            );
           });
         }
         return;
@@ -1324,7 +1391,10 @@ export class SpectralCockpitUI {
             arg as MixAutoStyle
           );
           this.closeCommandSidebar();
-          this.showToast(`Стиль сведения · ${arg.replace('_', ' ')}`, 'cyan');
+          this.showToast(
+            `${this.t('Стиль сведения', 'Blend Style')} · ${arg.replace('_', ' ')}`,
+            'cyan'
+          );
         } else {
           this.engine.setMixAutoStyle(arg as MixAutoStyle);
           this.closeCommandSidebar();
@@ -1336,25 +1406,43 @@ export class SpectralCockpitUI {
         if (arg === 'toggle') {
           if (this.engine.state.tenTrackSet.isRunning) {
             this.engine.stopTenTrackSet();
-            this.showToast('Автосводка 10 треков остановлена', 'cyan');
+            this.showToast(
+              this.t('Авто-DJ Трекер (10 треков) остановлен', '10-Track Auto-DJ Set stopped'),
+              'cyan'
+            );
           } else {
             void this.engine.startTenTrackSet();
-            this.showToast('Автосводка 10 треков запущена', 'green');
+            this.showToast(
+              this.t('Авто-DJ Трекер (10 треков) запущен', '10-Track Auto-DJ Set started'),
+              'green'
+            );
           }
           this.renderCommandSidebar();
         } else if (arg === 'next') {
           this.closeCommandSidebar();
           this.setView('MIXAUTO');
           void this.engine.triggerNextSetTransition();
-          this.showToast('Запущен переход на следующий трек', 'cyan');
+          this.showToast(
+            this.t('Запущен переход на следующий трек', 'Triggered next track transition'),
+            'cyan'
+          );
         } else if (arg === 'optimize') {
           if (this.engine.state.mixAuto.active) {
-            this.showToast('Дождитесь завершения текущего перехода', 'orange');
+            this.showToast(
+              this.t('Дождитесь завершения текущего перехода', 'Wait for current transition to finish'),
+              'orange'
+            );
           } else {
             this.engine.optimizeSetHarmonicOrder();
-            this.showToast('10 треков выстроены по гармонии Камелот', 'green');
+            this.showToast(
+              this.t('10 треков выстроены по гармонии Камелот', '10 tracks sorted by Camelot harmony'),
+              'green'
+            );
           }
           this.renderCommandSidebar();
+        } else if (arg === 'batch-upload') {
+          this.closeCommandSidebar();
+          this.fileInputSetBatch.click();
         }
         return;
       case 'settings':
@@ -1365,7 +1453,12 @@ export class SpectralCockpitUI {
         } else if (arg === 'record') {
           const wasRec = this.engine.state.recorder.isRecording;
           this.engine.toggleMasterRecording();
-          this.showToast(wasRec ? 'Master WAV saved to Crate' : 'Recording Master WAV…', wasRec ? 'green' : 'red');
+          this.showToast(
+            wasRec
+              ? this.t('Мастер WAV сохранён в Фонотеку', 'Master WAV saved to Crate')
+              : this.t('Идёт запись Мастер WAV…', 'Recording Master WAV…'),
+            wasRec ? 'green' : 'red'
+          );
           this.renderCommandSidebar();
         } else if (arg === 'export-json') {
           const snap = this.engine.exportSessionSnapshot('ARTSS_Studio_Project');
@@ -1376,7 +1469,7 @@ export class SpectralCockpitUI {
           a.download = `ARTSS_Project_${Date.now()}.json`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          this.showToast('Exported Project JSON', 'cyan');
+          this.showToast(this.t('Проект экспортирован в JSON', 'Exported Project JSON'), 'cyan');
         }
         return;
     }
@@ -1394,15 +1487,14 @@ export class SpectralCockpitUI {
       try {
         const parsed = JSON.parse(await res.blob.text()) as CockpitSessionPayload;
         this.engine.applySessionSnapshot(parsed);
-        this.showToast(`Resumed project "${found.name}"`, 'green');
+        this.showToast(
+          this.t(`Восстановлен сет «${found.name}»`, `Resumed project "${found.name}"`),
+          'green'
+        );
         this.renderActiveView();
       } catch {
-        this.showToast('Could not load saved session', 'red');
+        this.showToast(this.t('Не удалось загрузить сессию', 'Could not load saved session'), 'red');
       }
-      return;
-    }
-    if (found.kind === 'pattern') {
-      await this.handleLoadLocalPatternItem(id);
       return;
     }
     await this.handleLoadLocalCrateItem(id, 'A');
@@ -1442,7 +1534,7 @@ export class SpectralCockpitUI {
     this.container.querySelectorAll<HTMLElement>('[data-select-theme]').forEach((card) => {
       card.classList.toggle('is-active', card.dataset.selectTheme === themeId);
     });
-    this.showToast(`Theme · ${def.name}`, 'cyan');
+    this.showToast(`${this.t('Тема', 'Theme')} · ${def.name}`, 'cyan');
   }
 
   public openStudioDrawer(tab: StudioDrawerTab = this.studioDrawerTab): void {
@@ -1470,7 +1562,7 @@ export class SpectralCockpitUI {
   }
 
   public setView(view: CockpitView): void {
-    // Route legacy secondary views cleanly to Decks + Studio Drawer (MIXAUTO is now a dedicated full-screen 10-Track Director!)
+    // Route legacy secondary views cleanly to Decks + Studio Drawer (MIXAUTO is now a dedicated full-screen 10-Track Multi-Player Auto-DJ Tracker!)
     if (view === 'MIX' || view === 'FX' || view === 'STEMS') {
       if (this.activeView !== 'CONTROL') {
         this.setView('CONTROL');
@@ -1480,6 +1572,9 @@ export class SpectralCockpitUI {
     }
     if (view === 'WAVE') {
       view = 'CONTROL';
+    }
+    if (view === 'BUILDER' || view === 'SYNTH') {
+      view = 'MIXAUTO';
     }
 
     const prevIdx = Math.max(0, VIEWS.findIndex((v) => v.id === this.activeView));
@@ -1532,12 +1627,6 @@ export class SpectralCockpitUI {
       case 'MIXAUTO':
         this.renderTenTrackMixView();
         break;
-      case 'BUILDER':
-        this.renderBuilderView();
-        break;
-      case 'SYNTH':
-        this.renderSynthView();
-        break;
       case 'DRIVE':
         this.renderDriveView();
         break;
@@ -1565,12 +1654,12 @@ export class SpectralCockpitUI {
     }
 
     const tabs: { id: StudioDrawerTab; label: string }[] = [
-      { id: 'PADS', label: 'Remix Pads' },
-      { id: 'AUTO', label: 'Auto-Pilot' },
-      { id: 'MIX', label: 'Mixer & EQ' },
-      { id: 'STEMS', label: 'Stems' },
-      { id: 'FX', label: 'FX Pad' },
-      { id: 'PRO', label: 'Pro Deck' },
+      { id: 'PADS', label: this.t('Пэды и Лупы', 'Remix Pads') },
+      { id: 'AUTO', label: this.t('Авто-Сведение', 'Auto-Pilot') },
+      { id: 'MIX', label: this.t('Микшер и EQ', 'Mixer & EQ') },
+      { id: 'STEMS', label: this.t('Стемы', 'Stems') },
+      { id: 'FX', label: this.t('Эффекты', 'FX Pad') },
+      { id: 'PRO', label: this.t('Про-Деки', 'Pro Deck') },
     ];
 
     let bodyHtml = '';
@@ -1643,11 +1732,17 @@ export class SpectralCockpitUI {
       const wasRecording = this.engine.state.recorder.isRecording;
       this.engine.toggleMasterRecording();
       if (wasRecording) {
-        this.showToast('Master WAV saved in Crate', 'green');
+        this.showToast(
+          this.t('Мастер WAV сохранён в Фонотеку', 'Master WAV saved in Crate'),
+          'green'
+        );
         this.closeStudioDrawer();
         this.setView('DRIVE');
       } else {
-        this.showToast('Recording lossless master WAV', 'red');
+        this.showToast(
+          this.t('Идёт запись Мастер WAV…', 'Recording lossless master WAV'),
+          'red'
+        );
         this.renderStudioDrawer();
       }
     });
@@ -1811,10 +1906,10 @@ export class SpectralCockpitUI {
     const lower = deckId.toLowerCase();
 
     let bodyHTML = '';
-    let hintText = 'TAP OR HOLD';
+    let hintText = this.t('НАЖМИ ИЛИ УДЕРЖИВАЙ', 'TAP OR HOLD');
 
     if (tab === 'LOOP') {
-      hintText = 'TAP = LATCH LOOP · HOLD = SLIP ROLL';
+      hintText = this.t('1× ЛУП · 2× ВЫКЛ · 3× ПЛЁНКА ХОЛД', '1× LOOP · 2× OFF · 3× TAPE HOLD SLOWDOWN');
       const beatsList = [0.25, 0.5, 1, 2, 4, 8];
       bodyHTML = `
         <div class="sc-wedj-pad-grid sc-wedj-pad-grid--3">
@@ -1823,10 +1918,11 @@ export class SpectralCockpitUI {
               const lbl = beats === 0.25 ? '¼' : beats === 0.5 ? '½' : `${beats}`;
               const isActive = d.loopBeats === beats;
               const isRoll = d.loopRollBeats === beats;
+              const isTapeHold = isActive && Boolean(d.tapeHoldSlowdown);
               return `
-                <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${isActive ? 'is-active' : ''} ${isRoll ? 'is-roll' : ''}" data-tactile-press="1" data-deck-loop="${deckId}:${beats}" data-el="rpad-loop-${deckId}-${beats}" title="Tap for ${lbl}B Loop · Hold for Slip Roll">
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${isActive ? 'is-active' : ''} ${isRoll ? 'is-roll' : ''}" data-tactile-press="1" data-deck-loop="${deckId}:${beats}" data-el="rpad-loop-${deckId}-${beats}" title="${this.t('1× Луп · 2× Выкл · 3× Плёнка Холд · Зажать = Ролл', '1× Loop · 2× Off · 3× Tape Hold Slowdown · Hold for Slip Roll')}">
                   <strong class="sc-wedj-pad-main">${lbl}B</strong>
-                  <small class="sc-wedj-pad-sub">${isRoll ? 'ROLLING' : isActive ? 'LOOP ON' : 'TAP / HOLD'}</small>
+                  <small class="sc-wedj-pad-sub">${isTapeHold ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : isRoll ? this.t('РОЛЛ', 'ROLLING') : isActive ? this.t('ЛУП ВКЛ', 'LOOP ON') : '1× · 2×OFF · 3×HOLD'}</small>
                 </button>
               `;
             })
@@ -1835,11 +1931,11 @@ export class SpectralCockpitUI {
         <div class="sc-wedj-sheet-actions">
           <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="loop-half-${deckId}">÷2 HALF</button>
           <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-action="loop-double-${deckId}">×2 DBL</button>
-          <button type="button" class="sc-wedj-mini-act sc-wedj-mini-act--exit" data-tactile-press="1" data-action="loop-exit-${deckId}">EXIT LOOP</button>
+          <button type="button" class="sc-wedj-mini-act sc-wedj-mini-act--exit" data-tactile-press="1" data-stop-hold="1">${this.t('СТОП ХОЛД', 'STOP HOLD')}</button>
         </div>
       `;
     } else if (tab === 'FX') {
-      hintText = 'TAP = TOGGLE FX · HOLD = MOMENTARY BLAST';
+      hintText = this.t('НАЖАТИЕ = ВКЛ FX · УДЕРЖАНИЕ = ВЗРЫВ FX', 'TAP = TOGGLE FX · HOLD = MOMENTARY BLAST');
       const fxDefs: Array<{ id: ActiveFxName; label: string }> = [
         { id: 'echo', label: 'ECHO' },
         { id: 'flanger', label: 'FLANGER' },
@@ -1856,22 +1952,22 @@ export class SpectralCockpitUI {
           ${fxDefs
             .map(
               ({ id, label }) => `
-              <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${s.activeFx === id ? 'is-active' : ''}" data-tactile-press="1" data-deck-fx="${id}" data-el="rpad-fx-${deckId}-${id}" title="Tap to toggle ${label} · Hold for momentary FX">
+              <button type="button" class="sc-wedj-pad sc-wedj-pad--${lower} ${s.activeFx === id ? 'is-active' : ''}" data-tactile-press="1" data-deck-fx="${id}" data-el="rpad-fx-${deckId}-${id}" title="${this.t(`Нажать = ${label} · Зажать = мгновенный FX`, `Tap to toggle ${label} · Hold for momentary FX`)}">
                 <strong class="sc-wedj-pad-main">${label}</strong>
-                <small class="sc-wedj-pad-sub">${s.activeFx === id ? 'ACTIVE' : 'TAP / HOLD'}</small>
+                <small class="sc-wedj-pad-sub">${s.activeFx === id ? this.t('АКТИВЕН', 'ACTIVE') : this.t('НАЖМИ / ДЕРЖИ', 'TAP / HOLD')}</small>
               </button>
             `
             )
             .join('')}
         </div>
         <div class="sc-wedj-sheet-actions">
-          <button type="button" class="sc-wedj-mini-act ${isLpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.16" title="Hold for deep Low-Pass Filter drop">LPF HOLD</button>
-          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-deck-flt-reset="${deckId}" title="Reset filter to 0%">FLAT 0%</button>
-          <button type="button" class="sc-wedj-mini-act ${isHpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.84" title="Hold for High-Pass Filter riser">HPF HOLD</button>
+          <button type="button" class="sc-wedj-mini-act ${isLpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.16" title="${this.t('Зажать для глубокого LPF фильтра', 'Hold for deep Low-Pass Filter drop')}">LPF HOLD</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-deck-flt-reset="${deckId}" title="${this.t('Сброс фильтра в 0%', 'Reset filter to 0%')}">${this.t('СБРОС 0%', 'FLAT 0%')}</button>
+          <button type="button" class="sc-wedj-mini-act ${isHpfActive ? 'is-active' : ''}" data-tactile-press="1" data-deck-flt-hold="${deckId}:0.84" title="${this.t('Зажать для HPF фильтра', 'Hold for High-Pass Filter riser')}">HPF HOLD</button>
         </div>
         <div class="sc-wedj-flt-row">
           <span class="sc-wedj-flt-lbl">LPF</span>
-          <div class="sc-flt-bar sc-flt-bar--${lower} sc-wedj-flt-bar" data-deck-filter-bar="${deckId}" title="Slide Color Filter · Double-tap to reset">
+          <div class="sc-flt-bar sc-flt-bar--${lower} sc-wedj-flt-bar" data-deck-filter-bar="${deckId}" title="${this.t('Сдвиг фильтра · Двойной тап = сброс', 'Slide Color Filter · Double-tap to reset')}">
             <span class="sc-flt-center" aria-hidden="true"></span>
             <span class="sc-flt-fill" data-el="flt-fill-${deckId}" style="left:${fltLeft.toFixed(1)}%;width:${fltWidth.toFixed(1)}%"></span>
           </div>
@@ -1879,12 +1975,12 @@ export class SpectralCockpitUI {
         </div>
       `;
     } else if (tab === 'STEMS') {
-      hintText = 'TAP = MUTE STEM · HOLD = SOLO STEM';
+      hintText = this.t('НАЖАТИЕ = MUTE ДОРОЖКИ · ЗАЖАТЬ = SOLO', 'TAP = MUTE STEM · HOLD = SOLO STEM');
       const stemDefs: Array<{ key: StemKey; label: string }> = [
-        { key: 'vocals', label: 'VOCALS' },
-        { key: 'drums', label: 'DRUMS' },
-        { key: 'bass', label: 'BASS' },
-        { key: 'music', label: 'SYNTH' },
+        { key: 'vocals', label: this.t('ВОКАЛ', 'VOCALS') },
+        { key: 'drums', label: this.t('УДАРНЫЕ', 'DRUMS') },
+        { key: 'bass', label: this.t('БАС', 'BASS') },
+        { key: 'music', label: this.t('МЕЛОДИЯ', 'MELODY') },
       ];
       bodyHTML = `
         <div class="sc-wedj-pad-grid sc-wedj-pad-grid--2">
@@ -1893,21 +1989,21 @@ export class SpectralCockpitUI {
               const st = stemsState[key];
               const muted = st.mute || st.gainDb <= -23.5;
               return `
-                <button type="button" class="sc-wedj-pad sc-wedj-pad--stem sc-wedj-pad--${lower} ${muted ? 'is-muted' : 'is-on'} ${st.solo ? 'is-solo' : ''}" data-tactile-press="1" data-deck-stem="${deckId}:${key}" data-el="rpad-stem-${deckId}-${key}" title="Tap to Mute ${label} · Hold to Solo">
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--stem sc-wedj-pad--${lower} ${muted ? 'is-muted' : 'is-on'} ${st.solo ? 'is-solo' : ''}" data-tactile-press="1" data-deck-stem="${deckId}:${key}" data-el="rpad-stem-${deckId}-${key}" title="${this.t(`Нажать = Mute ${label} · Зажать = Solo`, `Tap to Mute ${label} · Hold to Solo`)}">
                   <strong class="sc-wedj-pad-main">${label}</strong>
-                  <small class="sc-wedj-pad-sub">${st.solo ? 'SOLO HOLD' : muted ? 'MUTED' : 'ON · HOLD SOLO'}</small>
+                  <small class="sc-wedj-pad-sub">${st.solo ? 'SOLO HOLD' : muted ? 'MUTED' : this.t('ВКЛ · ДЕРЖИ SOLO', 'ON · HOLD SOLO')}</small>
                 </button>
               `;
             })
             .join('')}
         </div>
         <div class="sc-wedj-sheet-actions">
-          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-bass-swap="1">BASS SWAP A⇄B</button>
-          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-stems-reset="${deckId}">ALL STEMS ON</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-bass-swap="1">${this.t('ОБМЕН БАСА A⇄B', 'BASS SWAP A⇄B')}</button>
+          <button type="button" class="sc-wedj-mini-act" data-tactile-press="1" data-stems-reset="${deckId}">${this.t('ВСЕ СТЕМЫ ВКЛ', 'ALL STEMS ON')}</button>
         </div>
       `;
     } else if (tab === 'EQ') {
-      hintText = 'TAP = KILL BAND · HOLD = MOMENTARY CUT';
+      hintText = this.t('НАЖАТИЕ = KILL ПОЛОСЫ · ЗАЖАТЬ = МГНОВЕННЫЙ СРЕЗ', 'TAP = KILL BAND · HOLD = MOMENTARY CUT');
       const isBassBoost = d.eqLow >= 4.5 && !d.killLow;
       const isVocalAir = d.eqMid >= 3.0 && d.eqHigh >= 3.0 && !d.killMid && !d.killHigh;
       const isFlat =
@@ -1919,27 +2015,27 @@ export class SpectralCockpitUI {
         Math.abs(d.eqHigh) < 0.5;
       bodyHTML = `
         <div class="sc-wedj-pad-grid sc-wedj-pad-grid--3">
-          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killLow ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:low" data-el="kill-low-${deckId}" title="Tap to toggle Bass Kill · Hold for momentary Bass Cut">
-            <strong class="sc-wedj-pad-main">LOW KILL</strong>
-            <small class="sc-wedj-pad-sub">${d.killLow ? 'CUT' : 'TAP / HOLD'}</small>
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killLow ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:low" data-el="kill-low-${deckId}" title="${this.t('Срез НЧ (Бас Kill)', 'Tap to toggle Bass Kill · Hold for momentary Bass Cut')}">
+            <strong class="sc-wedj-pad-main">${this.t('БАС KILL', 'LOW KILL')}</strong>
+            <small class="sc-wedj-pad-sub">${d.killLow ? this.t('СРЕЗАН', 'CUT') : this.t('ТАП / ХОЛД', 'TAP / HOLD')}</small>
           </button>
-          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killMid ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:mid" data-el="kill-mid-${deckId}" title="Tap to toggle Mid Kill · Hold for momentary Mid Cut">
-            <strong class="sc-wedj-pad-main">MID KILL</strong>
-            <small class="sc-wedj-pad-sub">${d.killMid ? 'CUT' : 'TAP / HOLD'}</small>
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killMid ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:mid" data-el="kill-mid-${deckId}" title="${this.t('Срез СЧ (Mid Kill)', 'Tap to toggle Mid Kill · Hold for momentary Mid Cut')}">
+            <strong class="sc-wedj-pad-main">${this.t('СЧ KILL', 'MID KILL')}</strong>
+            <small class="sc-wedj-pad-sub">${d.killMid ? this.t('СРЕЗАН', 'CUT') : this.t('ТАП / ХОЛД', 'TAP / HOLD')}</small>
           </button>
-          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killHigh ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:high" data-el="kill-high-${deckId}" title="Tap to toggle High Kill · Hold for momentary High Cut">
-            <strong class="sc-wedj-pad-main">HI KILL</strong>
-            <small class="sc-wedj-pad-sub">${d.killHigh ? 'CUT' : 'TAP / HOLD'}</small>
+          <button type="button" class="sc-wedj-pad sc-wedj-pad--kill sc-wedj-pad--${lower} ${d.killHigh ? 'is-killed' : ''}" data-tactile-press="1" data-eq-kill-hold="${deckId}:high" data-el="kill-high-${deckId}" title="${this.t('Срез ВЧ (Hi Kill)', 'Tap to toggle High Kill · Hold for momentary High Cut')}">
+            <strong class="sc-wedj-pad-main">${this.t('ВЧ KILL', 'HI KILL')}</strong>
+            <small class="sc-wedj-pad-sub">${d.killHigh ? this.t('СРЕЗАН', 'CUT') : this.t('ТАП / ХОЛД', 'TAP / HOLD')}</small>
           </button>
         </div>
         <div class="sc-wedj-sheet-actions">
-          <button type="button" class="sc-wedj-mini-act ${isBassBoost ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:bass">BASS +6dB</button>
-          <button type="button" class="sc-wedj-mini-act ${isVocalAir ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:vocal">VOCAL AIR</button>
-          <button type="button" class="sc-wedj-mini-act ${isFlat ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:flat">FLAT 0dB</button>
+          <button type="button" class="sc-wedj-mini-act ${isBassBoost ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:bass">${this.t('БАС +6dB', 'BASS +6dB')}</button>
+          <button type="button" class="sc-wedj-mini-act ${isVocalAir ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:vocal">${this.t('ВОКАЛ AIR', 'VOCAL AIR')}</button>
+          <button type="button" class="sc-wedj-mini-act ${isFlat ? 'is-active' : ''}" data-tactile-press="1" data-eq-preset="${deckId}:flat">${this.t('СБРОС 0dB', 'FLAT 0dB')}</button>
         </div>
       `;
     } else if (tab === 'CUES') {
-      hintText = 'TAP = SET / JUMP CUE · HOLD = CLEAR';
+      hintText = this.t('НАЖАТИЕ = METKA CUE · ЗАЖАТЬ = ОЧИСТИТЬ', 'TAP = SET / JUMP CUE · HOLD = CLEAR');
       bodyHTML = `
         <div class="sc-wedj-pad-grid sc-wedj-pad-grid--2">
           ${[0, 1, 2, 3]
@@ -1947,9 +2043,9 @@ export class SpectralCockpitUI {
               const cueSec = d.hotCues[slot];
               const armed = cueSec !== null;
               return `
-                <button type="button" class="sc-wedj-pad sc-wedj-pad--cue sc-wedj-pad--${lower} ${armed ? 'is-armed' : ''}" data-tactile-press="1" data-deck-cue="${deckId}:${slot}" data-el="rpad-cue-${deckId}-${slot}" title="Tap to set/jump Cue ${slot + 1} · Hold to clear">
+                <button type="button" class="sc-wedj-pad sc-wedj-pad--cue sc-wedj-pad--${lower} ${armed ? 'is-armed' : ''}" data-tactile-press="1" data-deck-cue="${deckId}:${slot}" data-el="rpad-cue-${deckId}-${slot}" title="${this.t(`Нажать = Cue ${slot + 1} · Зажать = сбросить`, `Tap to set/jump Cue ${slot + 1} · Hold to clear`)}">
                   <strong class="sc-wedj-pad-main">CUE ${slot + 1}</strong>
-                  <small class="sc-wedj-pad-sub">${armed ? formatTime(cueSec!) : 'TAP SET'}</small>
+                  <small class="sc-wedj-pad-sub">${armed ? formatTime(cueSec!) : this.t('СТАВИТЬ', 'TAP SET')}</small>
                 </button>
               `;
             })
@@ -1967,7 +2063,7 @@ export class SpectralCockpitUI {
       <div class="sc-wedj-sheet sc-wedj-sheet--${lower} is-open" role="region" aria-label="Deck ${deckId} ${tab} controls">
         <div class="sc-wedj-sheet-head">
           <div class="sc-wedj-sheet-head-left">
-            <span class="sc-wedj-sheet-title">DECK ${deckId} · ${tab}</span>
+            <span class="sc-wedj-sheet-title">${this.t(`ДЕКА ${deckId}`, `DECK ${deckId}`)} · ${tab}</span>
             <span class="sc-wedj-sheet-hint">${hintText}</span>
           </div>
           <button type="button" class="sc-wedj-sheet-close" data-wedj-sheet-close="${deckId}" aria-label="Close ${tab} panel">×</button>
@@ -2052,7 +2148,7 @@ export class SpectralCockpitUI {
       const pitchRailHTML = `
         <div class="sc-wedj-pitch" aria-label="Deck ${deckId} tempo pitch">
           <span class="sc-wedj-pitch-val" data-el="pitch-val-${deckId}">${pitchPctStr}</span>
-          <div class="sc-studio-pitch-track sc-wedj-pitch-track" data-pitch-deck="${deckId}" title="Drag tempo · Double-tap to reset 0%">
+          <div class="sc-studio-pitch-track sc-wedj-pitch-track" data-pitch-deck="${deckId}" title="${this.t('Питч / Темп · Двойной тап = сброс 0%', 'Drag tempo · Double-tap to reset 0%')}">
             <span class="sc-studio-pitch-detent" aria-hidden="true"></span>
             <span class="sc-studio-pitch-groove" aria-hidden="true"></span>
             <span class="sc-studio-pitch-cap" data-el="pitch-thumb-${deckId}"></span>
@@ -2061,9 +2157,9 @@ export class SpectralCockpitUI {
       `;
 
       const tabs: Array<{ id: Exclude<DeckInlineTab, null>; label: string; lit: boolean }> = [
-        { id: 'LOOP', label: 'LOOP', lit: hasLoop },
+        { id: 'LOOP', label: this.t('ЛУПЫ', 'LOOP'), lit: hasLoop },
         { id: 'FX', label: 'FX', lit: hasFx },
-        { id: 'STEMS', label: 'STEMS', lit: hasStemsMod },
+        { id: 'STEMS', label: this.t('СТЕМЫ', 'STEMS'), lit: hasStemsMod },
         { id: 'EQ', label: 'EQ', lit: hasEqMod },
         { id: 'CUES', label: 'CUES', lit: hasCue },
       ];
@@ -2073,12 +2169,12 @@ export class SpectralCockpitUI {
           <header class="sc-wedj-deck-head">
             <div class="sc-wedj-title-group">
               <span class="sc-deck-dot sc-deck-dot--${lower}">${deckId}</span>
-              <button type="button" class="sc-track-btn sc-wedj-track-btn" data-load-deck="${deckId}" title="Tap to load track into Deck ${deckId}">
+              <button type="button" class="sc-track-btn sc-wedj-track-btn" data-load-deck="${deckId}" title="${this.t(`Загрузить аудиофайл в Деку ${deckId}`, `Tap to load track into Deck ${deckId}`)}">
                 <span class="sc-track-title" data-el="title-${deckId}">${escapeHtml(d.title)}</span>
               </button>
             </div>
             <div class="sc-wedj-meta">
-              <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--${lower} ${d.isSync ? 'is-synced' : ''}" data-bpm-sync="${deckId}" title="Double-tap BPM to Sync Deck ${deckId}">
+              <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--${lower} ${d.isSync ? 'is-synced' : ''}" data-bpm-sync="${deckId}" title="${this.t(`Двойной тап по BPM = Синхронизация Деки ${deckId}`, `Double-tap BPM to Sync Deck ${deckId}`)}">
                 <span data-el="bpm-${deckId}">${d.bpm.toFixed(1)}</span>
               </button>
               <span class="sc-time" data-el="rem-${deckId}">${formatTime(d.duration - d.currentTime, true)}</span>
@@ -2088,7 +2184,7 @@ export class SpectralCockpitUI {
           <div class="sc-wedj-platter-zone sc-wedj-platter-zone--${lower}">
             ${deckId === 'A' ? pitchRailHTML : ''}
             <div class="sc-wedj-jog-shell">
-              <div class="sc-jog sc-jog--${lower} sc-jog--studio sc-jog--wedj" data-jog="${deckId}" data-el="jog-wrap-${deckId}" title="Drag to scratch · Hold Play for Vinyl Brake">
+              <div class="sc-jog sc-jog--${lower} sc-jog--studio sc-jog--wedj" data-jog="${deckId}" data-el="jog-wrap-${deckId}" title="${this.t('Вращайте джог для скретча · Зажмите Play для винил-тормоза', 'Drag to scratch · Hold Play for Vinyl Brake')}">
                 <canvas class="sc-jog-led-canvas sc-wedj-ring-canvas" data-canvas="ctrl-jog-ring-${lower}" aria-hidden="true"></canvas>
                 <div class="sc-jog-platter sc-jog-platter--studio sc-jog-platter--wedj" data-el="jog-platter-${deckId}">
                   <span class="sc-cdj-knurled-rim sc-vinyl-strobe-rim" aria-hidden="true"></span>
@@ -2132,10 +2228,10 @@ export class SpectralCockpitUI {
             <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--cue sc-wedj-btn-cue" data-tactile-press="1" data-action="cue-${deckId}" title="Cue">
               <span>CUE</span>
             </button>
-            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--play sc-cdj-ring-btn--${lower} sc-wedj-btn-play ${d.isPlaying ? 'is-playing' : ''}" data-tactile-press="1" data-action="play-${deckId}" data-el="play-${deckId}" data-brake-hold="${deckId}" title="Tap Play/Pause · Hold for Vinyl Brake">
-              ${d.isPlaying ? 'PAUSE' : 'PLAY'}
+            <button type="button" class="sc-cdj-ring-btn sc-cdj-ring-btn--play sc-cdj-ring-btn--${lower} sc-wedj-btn-play ${d.isPlaying ? 'is-playing' : ''}" data-tactile-press="1" data-action="play-${deckId}" data-el="play-${deckId}" data-brake-hold="${deckId}" title="${this.t('1× Старт · 2× Стоп · 3× Плёнка Холд · Удержание = Винил-тормоз', '1× Play · 2× Off · 3× Tape Hold Slowdown · Hold for Vinyl Brake')}">
+              ${d.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : d.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
             </button>
-            <button type="button" class="sc-hw-keycap sc-hw-keycap--sync sc-wedj-btn-sync ${d.isSync ? 'is-synced' : ''}" data-tactile-press="1" data-action="sync-${deckId}" data-el="sync-${deckId}" title="Sync Deck ${deckId} BPM">
+            <button type="button" class="sc-hw-keycap sc-hw-keycap--sync sc-wedj-btn-sync ${d.isSync ? 'is-synced' : ''}" data-tactile-press="1" data-action="sync-${deckId}" data-el="sync-${deckId}" title="${this.t(`Синхронизировать BPM Деки ${deckId}`, `Sync Deck ${deckId} BPM`)}">
               <span>SYNC</span>
             </button>
           </footer>
@@ -2143,41 +2239,369 @@ export class SpectralCockpitUI {
       `;
     };
 
-    const autoBtnLabel = ma.active ? `${ma.barsRemaining}B` : 'AUTO';
+    const autoBtnLabel = ma.active ? `${ma.barsRemaining}B` : this.t('АВТО', 'AUTO');
+    const accentA = this.visualConfig.colors.deckAccentA ?? pal.deckA;
+    const accentB = this.visualConfig.colors.deckAccentB ?? pal.deckB;
 
-    this.viewHost.innerHTML = `
-      <div class="sc-control-layout sc-control-layout--wedj" data-mobile-mode="${this.mobileControlMode}">
-        <section class="sc-dual-wave-header sc-wedj-waves">
-          <div class="sc-wave-strip" data-scrub-deck="A">
-            <span class="sc-wave-tag sc-wave-tag--a">A</span>
-            <canvas class="sc-wave-canvas" data-canvas="ctrl-wave-a"></canvas>
+    const pioneerModeBarHTML = `
+      <nav class="sc-pioneer-mode-bar" role="tablist" aria-label="${this.t('4 режима отображения Pioneer DJ', '4 Pioneer DJ display modes')}">
+        <button type="button" class="sc-pioneer-mode-btn ${this.pioneerStageMode === 'DECKS' ? 'is-active' : ''}" data-pioneer-mode="DECKS" role="tab" aria-selected="${this.pioneerStageMode === 'DECKS' ? 'true' : 'false'}">
+          <span class="sc-pioneer-mode-num">01</span>
+          <span class="sc-pioneer-mode-lbl">${this.t('ДЕКИ', 'DECKS')}</span>
+        </button>
+        <button type="button" class="sc-pioneer-mode-btn ${this.pioneerStageMode === 'VERTICAL_WAVE' ? 'is-active' : ''}" data-pioneer-mode="VERTICAL_WAVE" role="tab" aria-selected="${this.pioneerStageMode === 'VERTICAL_WAVE' ? 'true' : 'false'}">
+          <span class="sc-pioneer-mode-num">02</span>
+          <span class="sc-pioneer-mode-lbl">${this.t('ВЕРТ. ВОЛНЫ', 'VERT WAVE')}</span>
+        </button>
+        <button type="button" class="sc-pioneer-mode-btn ${this.pioneerStageMode === 'ROTARY_MIXER' ? 'is-active' : ''}" data-pioneer-mode="ROTARY_MIXER" role="tab" aria-selected="${this.pioneerStageMode === 'ROTARY_MIXER' ? 'true' : 'false'}">
+          <span class="sc-pioneer-mode-num">03</span>
+          <span class="sc-pioneer-mode-lbl">${this.t('РОТОРНЫЙ МИКШЕР', 'ROTARY MIXER')}</span>
+        </button>
+        <button type="button" class="sc-pioneer-mode-btn ${this.pioneerStageMode === 'XY_FX' ? 'is-active' : ''}" data-pioneer-mode="XY_FX" role="tab" aria-selected="${this.pioneerStageMode === 'XY_FX' ? 'true' : 'false'}">
+          <span class="sc-pioneer-mode-num">04</span>
+          <span class="sc-pioneer-mode-lbl">${this.t('XY ЭФФЕКТЫ', 'XY FX PAD')}</span>
+        </button>
+      </nav>
+    `;
+
+    const dualWaveHeaderHTML = `
+      <section class="sc-dual-wave-header sc-wedj-waves">
+        <div class="sc-wave-strip" data-scrub-deck="A">
+          <span class="sc-wave-tag sc-wave-tag--a">A</span>
+          <canvas class="sc-wave-canvas" data-canvas="ctrl-wave-a"></canvas>
+        </div>
+        <div class="sc-phase-strip" aria-hidden="true">
+          <div class="sc-phase-group sc-phase-group--a">
+            <span class="sc-phase-bar" data-el="phase-a-0"></span>
+            <span class="sc-phase-bar" data-el="phase-a-1"></span>
+            <span class="sc-phase-bar" data-el="phase-a-2"></span>
+            <span class="sc-phase-bar" data-el="phase-a-3"></span>
           </div>
-          <div class="sc-phase-strip" aria-hidden="true">
-            <div class="sc-phase-group sc-phase-group--a">
-              <span class="sc-phase-bar" data-el="phase-a-0"></span>
-              <span class="sc-phase-bar" data-el="phase-a-1"></span>
-              <span class="sc-phase-bar" data-el="phase-a-2"></span>
-              <span class="sc-phase-bar" data-el="phase-a-3"></span>
+          <span class="sc-phase-lock" data-el="phase-lock-ind"></span>
+          <div class="sc-phase-group sc-phase-group--b">
+            <span class="sc-phase-bar" data-el="phase-b-0"></span>
+            <span class="sc-phase-bar" data-el="phase-b-1"></span>
+            <span class="sc-phase-bar" data-el="phase-b-2"></span>
+            <span class="sc-phase-bar" data-el="phase-b-3"></span>
+          </div>
+        </div>
+        <div class="sc-wave-strip" data-scrub-deck="B">
+          <span class="sc-wave-tag sc-wave-tag--b">B</span>
+          <canvas class="sc-wave-canvas" data-canvas="ctrl-wave-b"></canvas>
+        </div>
+        <div class="sc-wave-center-line" aria-hidden="true"></div>
+      </section>
+    `;
+
+    let stageContentHTML = '';
+
+    if (this.pioneerStageMode === 'VERTICAL_WAVE') {
+      stageContentHTML = `
+        <section class="sc-pioneer-vert-stage">
+          <header class="sc-pioneer-vert-head">
+            <div class="sc-pioneer-vert-deck sc-pioneer-vert-deck--a">
+              <div class="sc-pioneer-vert-top">
+                <span class="sc-deck-dot sc-deck-dot--a">A</span>
+                <button type="button" class="sc-track-btn sc-wedj-track-btn" data-load-deck="A" title="${this.t('Загрузить аудиофайл в Деку A', 'Load track into Deck A')}">
+                  <span class="sc-track-title" data-el="title-A">${escapeHtml(dA.title)}</span>
+                </button>
+                <span class="sc-time" data-el="rem-A">${formatTime(dA.duration - dA.currentTime, true)}</span>
+              </div>
+              <div class="sc-pioneer-vert-ctrls">
+                <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--a ${dA.isSync ? 'is-synced' : ''}" data-bpm-sync="A">
+                  <span data-el="bpm-A">${dA.bpm.toFixed(1)}</span> BPM
+                </button>
+                <button type="button" class="sc-pioneer-mini-btn sc-pioneer-mini-btn--a ${dA.isPlaying ? 'is-playing' : ''}" data-action="play-A" data-el="play-A" data-brake-hold="A">
+                  ${dA.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : dA.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-pioneer-mini-btn ${dA.isSync ? 'is-synced' : ''}" data-action="sync-A" data-el="sync-A">SYNC</button>
+              </div>
             </div>
-            <span class="sc-phase-lock" data-el="phase-lock-ind"></span>
-            <div class="sc-phase-group sc-phase-group--b">
-              <span class="sc-phase-bar" data-el="phase-b-0"></span>
-              <span class="sc-phase-bar" data-el="phase-b-1"></span>
-              <span class="sc-phase-bar" data-el="phase-b-2"></span>
-              <span class="sc-phase-bar" data-el="phase-b-3"></span>
+
+            <div class="sc-pioneer-vert-center">
+              <div class="sc-phase-strip sc-pioneer-vert-phase" aria-hidden="true">
+                <div class="sc-phase-group sc-phase-group--a">
+                  <span class="sc-phase-bar" data-el="phase-a-0"></span>
+                  <span class="sc-phase-bar" data-el="phase-a-1"></span>
+                  <span class="sc-phase-bar" data-el="phase-a-2"></span>
+                  <span class="sc-phase-bar" data-el="phase-a-3"></span>
+                </div>
+                <span class="sc-phase-lock" data-el="phase-lock-ind"></span>
+                <div class="sc-phase-group sc-phase-group--b">
+                  <span class="sc-phase-bar" data-el="phase-b-0"></span>
+                  <span class="sc-phase-bar" data-el="phase-b-1"></span>
+                  <span class="sc-phase-bar" data-el="phase-b-2"></span>
+                  <span class="sc-phase-bar" data-el="phase-b-3"></span>
+                </div>
+              </div>
+              <button type="button" class="sc-wedj-auto-btn ${ma.active ? 'is-live' : ''}" data-action="toggle-mixauto" data-el="ctrl-auto-btn">
+                <span class="sc-autopilot-prog" data-el="ctrl-auto-prog"></span>
+                <span class="sc-autopilot-lbl" data-el="ctrl-auto-lbl">${autoBtnLabel}</span>
+              </button>
+            </div>
+
+            <div class="sc-pioneer-vert-deck sc-pioneer-vert-deck--b">
+              <div class="sc-pioneer-vert-top">
+                <span class="sc-deck-dot sc-deck-dot--b">B</span>
+                <button type="button" class="sc-track-btn sc-wedj-track-btn" data-load-deck="B" title="${this.t('Загрузить аудиофайл в Деку B', 'Load track into Deck B')}">
+                  <span class="sc-track-title" data-el="title-B">${escapeHtml(dB.title)}</span>
+                </button>
+                <span class="sc-time" data-el="rem-B">${formatTime(dB.duration - dB.currentTime, true)}</span>
+              </div>
+              <div class="sc-pioneer-vert-ctrls">
+                <button type="button" class="sc-bpm-gesture-btn sc-bpm sc-bpm--b ${dB.isSync ? 'is-synced' : ''}" data-bpm-sync="B">
+                  <span data-el="bpm-B">${dB.bpm.toFixed(1)}</span> BPM
+                </button>
+                <button type="button" class="sc-pioneer-mini-btn sc-pioneer-mini-btn--b ${dB.isPlaying ? 'is-playing' : ''}" data-action="play-B" data-el="play-B" data-brake-hold="B">
+                  ${dB.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : dB.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-pioneer-mini-btn ${dB.isSync ? 'is-synced' : ''}" data-action="sync-B" data-el="sync-B">SYNC</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="sc-pioneer-vert-canvas-wrap" data-vscrub="1" title="${this.t('Тяните вверх/вниз слева (Дека A) или справа (Дека B) для подгона фазы', 'Drag up/down on left (Deck A) or right (Deck B) to nudge phase')}">
+            <canvas class="sc-pioneer-vert-canvas" data-canvas="flow-vertical"></canvas>
+            <div class="sc-pioneer-vert-legend" aria-hidden="true">
+              <span class="sc-vband sc-vband--sub">SUB</span>
+              <span class="sc-vband sc-vband--low">LOW</span>
+              <span class="sc-vband sc-vband--mid">MID</span>
+              <span class="sc-vband sc-vband--high">HIGH</span>
             </div>
           </div>
-          <div class="sc-wave-strip" data-scrub-deck="B">
-            <span class="sc-wave-tag sc-wave-tag--b">B</span>
-            <canvas class="sc-wave-canvas" data-canvas="ctrl-wave-b"></canvas>
-          </div>
-          <div class="sc-wave-center-line" aria-hidden="true"></div>
         </section>
+      `;
+    } else if (this.pioneerStageMode === 'ROTARY_MIXER') {
+      const renderRotaryColumn = (deckId: DeckId, d: DeckRuntimeState, accent: string) => {
+        const lower = deckId.toLowerCase();
+        const gainNorm = Math.max(0, Math.min(1, (d.gainDb + 12) / 24));
+        const hiNorm = Math.max(0, Math.min(1, (d.eqHigh + 12) / 24));
+        const midNorm = Math.max(0, Math.min(1, (d.eqMid + 12) / 24));
+        const lowNorm = Math.max(0, Math.min(1, (d.eqLow + 12) / 24));
+        const fltNorm = Math.max(0, Math.min(1, d.filter));
+        const fltDelta = Math.round((d.filter - 0.5) * 200);
+        const fltReadout = Math.abs(fltDelta) <= 4 ? 'FLAT' : fltDelta < 0 ? `LPF ${Math.abs(fltDelta)}%` : `HPF ${fltDelta}%`;
+        return `
+          <article class="sc-pioneer-rotary-col sc-pioneer-rotary-col--${lower}">
+            <header class="sc-pioneer-rotary-head">
+              <span class="sc-deck-dot sc-deck-dot--${lower}">${deckId}</span>
+              <button type="button" class="sc-track-btn sc-wedj-track-btn" data-load-deck="${deckId}">
+                <span class="sc-track-title" data-el="title-${deckId}">${escapeHtml(d.title)}</span>
+              </button>
+              <span class="sc-bpm sc-bpm--${lower}" data-el="bpm-${deckId}">${d.bpm.toFixed(1)}</span>
+            </header>
+
+            <div class="sc-pioneer-rotary-knobs">
+              ${renderKnobHTML({
+                id: `gain-${deckId}`,
+                label: 'TRIM',
+                accent,
+                valueNorm: gainNorm,
+                size: 54,
+                bipolar: true,
+                readout: `${d.gainDb >= 0 ? '+' : ''}${d.gainDb.toFixed(1)} dB`,
+              })}
+              ${renderKnobHTML({
+                id: `eq-high-${deckId}`,
+                label: 'HIGH',
+                accent,
+                valueNorm: hiNorm,
+                size: 54,
+                bipolar: true,
+                readout: `${d.eqHigh >= 0 ? '+' : ''}${d.eqHigh.toFixed(1)} dB`,
+              })}
+              ${renderKnobHTML({
+                id: `eq-mid-${deckId}`,
+                label: 'MID',
+                accent,
+                valueNorm: midNorm,
+                size: 54,
+                bipolar: true,
+                readout: `${d.eqMid >= 0 ? '+' : ''}${d.eqMid.toFixed(1)} dB`,
+              })}
+              ${renderKnobHTML({
+                id: `eq-low-${deckId}`,
+                label: 'LOW',
+                accent,
+                valueNorm: lowNorm,
+                size: 54,
+                bipolar: true,
+                readout: `${d.eqLow >= 0 ? '+' : ''}${d.eqLow.toFixed(1)} dB`,
+              })}
+              ${renderKnobHTML({
+                id: `filter-${deckId}`,
+                label: 'COLOR FLT',
+                accent: '#f1d247',
+                valueNorm: fltNorm,
+                size: 56,
+                bipolar: true,
+                readout: fltReadout,
+              })}
+            </div>
+
+            <div class="sc-kill-strip sc-pioneer-kill-strip">
+              <button type="button" class="sc-kill-btn ${d.killHigh ? 'is-killed' : ''}" data-action="kill-high-${deckId}" data-el="kill-high-${deckId}">KILL HI</button>
+              <button type="button" class="sc-kill-btn ${d.killMid ? 'is-killed' : ''}" data-action="kill-mid-${deckId}" data-el="kill-mid-${deckId}">KILL MID</button>
+              <button type="button" class="sc-kill-btn ${d.killLow ? 'is-killed' : ''}" data-action="kill-low-${deckId}" data-el="kill-low-${deckId}">KILL LOW</button>
+            </div>
+
+            <footer class="sc-pioneer-rotary-foot">
+              <button type="button" class="sc-pioneer-mini-btn sc-pioneer-mini-btn--${lower} ${d.isPlaying ? 'is-playing' : ''}" data-action="play-${deckId}" data-el="play-${deckId}" data-brake-hold="${deckId}">
+                ${d.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : d.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+              </button>
+              <button type="button" class="sc-pioneer-mini-btn ${d.isSync ? 'is-synced' : ''}" data-action="sync-${deckId}" data-el="sync-${deckId}">SYNC</button>
+            </footer>
+          </article>
+        `;
+      };
+
+      stageContentHTML = `
+        ${dualWaveHeaderHTML}
+        <section class="sc-pioneer-rotary-grid" aria-label="${this.t('Роторный микшер Pioneer DJ', 'Pioneer DJ Rotary Mixer')}">
+          ${renderRotaryColumn('A', dA, accentA)}
+
+          <div class="sc-pioneer-rotary-center">
+            <div class="sc-pioneer-meter-bridge">
+              <div class="sc-ch-strip sc-wedj-ch">
+                <div class="sc-fader-lane sc-fader-lane--hw sc-wedj-fader-lane" data-vol-deck="A">
+                  ${renderLedLadderHTML('ctrl-A1', 12)}
+                  ${renderLedLadderHTML('ctrl-A2', 12)}
+                  <div class="sc-fader-cap sc-fader-cap--hw" data-el="vol-cap-A"></div>
+                </div>
+                <span class="sc-ch-lbl sc-ch-lbl--a">CH A</span>
+              </div>
+
+              <div class="sc-pioneer-center-tools">
+                ${renderKnobHTML({
+                  id: 'master-drive',
+                  label: 'MASTER',
+                  accent: '#f1d247',
+                  valueNorm: Math.max(0, Math.min(1, s.master.driveAmount)),
+                  size: 52,
+                  readout: `${Math.round(s.master.driveAmount * 100)}%`,
+                })}
+                <button type="button" class="sc-pioneer-bass-swap-btn" data-swap-bass="1" title="${this.t('Мгновенный обмен саб-баса A ⇄ B без конфликта фаз', 'Instant Club Bass Swap A ⇄ B')}">
+                  <span>BASS SWAP</span>
+                  <small>A ⇄ B</small>
+                </button>
+                <button type="button" class="sc-wedj-auto-btn ${ma.active ? 'is-live' : ''}" data-action="toggle-mixauto" data-el="ctrl-auto-btn">
+                  <span class="sc-autopilot-prog" data-el="ctrl-auto-prog"></span>
+                  <span class="sc-autopilot-lbl" data-el="ctrl-auto-lbl">${autoBtnLabel}</span>
+                </button>
+                <button type="button" class="sc-wedj-10m-btn ${dA.tapeHoldSlowdown || dB.tapeHoldSlowdown ? 'is-active' : ''}" data-stop-hold="1">${this.t('СТОП ХОЛД', 'STOP HOLD')}</button>
+              </div>
+
+              <div class="sc-ch-strip sc-wedj-ch">
+                <div class="sc-fader-lane sc-fader-lane--hw sc-wedj-fader-lane" data-vol-deck="B">
+                  ${renderLedLadderHTML('ctrl-B1', 12)}
+                  ${renderLedLadderHTML('ctrl-B2', 12)}
+                  <div class="sc-fader-cap sc-fader-cap--hw" data-el="vol-cap-B"></div>
+                </div>
+                <span class="sc-ch-lbl sc-ch-lbl--b">CH B</span>
+              </div>
+            </div>
+          </div>
+
+          ${renderRotaryColumn('B', dB, accentB)}
+        </section>
+      `;
+    } else if (this.pioneerStageMode === 'XY_FX') {
+      const fxUnits: Array<{
+        id: ActiveFxName;
+        canvasKey: string;
+        name: string;
+        sub: string;
+      }> = [
+        { id: 'echo', canvasKey: 'fx-echo', name: 'BEAT ECHO', sub: '1/8 Dotted Dub Tail' },
+        { id: 'flanger', canvasKey: 'fx-flanger', name: 'JET FLANGER', sub: 'Bar-Synced Comb Sweep' },
+        { id: 'phaser', canvasKey: 'fx-phaser', name: 'SPIRAL PHASER', sub: 'All-Pass Phase Mod' },
+        { id: 'gate', canvasKey: 'fx-gate', name: 'TRANCE GATE', sub: '16th Chopper Stutter' },
+        { id: 'crush', canvasKey: 'fx-crush', name: 'VINYL CRUSH', sub: 'Lo-Fi Bit Decimator' },
+        { id: 'riser', canvasKey: 'fx-riser', name: 'SYNTH RISER', sub: 'Drop Tension Sweep' },
+      ];
+
+      stageContentHTML = `
+        ${dualWaveHeaderHTML}
+        <section class="sc-pioneer-xyfx-stage" aria-label="${this.t('Блок эффектов и 2D XY-пэд Pioneer DJ', 'Pioneer DJ Beat FX & 2D XY Touch Pad')}">
+          <div class="sc-pioneer-fx-left">
+            <header class="sc-pioneer-fx-bar">
+              <div class="sc-pioneer-fx-cats">
+                ${(['BUILD', 'RHYTHM', 'SPACE'] as FxCategory[])
+                  .map(
+                    (cat) => `
+                    <button type="button" class="sc-pioneer-cat-chip ${s.fxCategory === cat ? 'is-active' : ''}" data-fx-cat="${cat}">${cat}</button>
+                  `
+                  )
+                  .join('')}
+              </div>
+              <div class="sc-pioneer-riser-ctrl">
+                <span>RISER</span>
+                <input type="range" min="0" max="100" value="${Math.round(s.riserIntensity)}" class="sc-swing-slider" data-el="riser-slider" />
+                <strong data-el="riser-pct">${Math.round(s.riserIntensity)}%</strong>
+              </div>
+            </header>
+
+            <div class="sc-pioneer-fx-cards">
+              ${fxUnits
+                .map(
+                  (fx) => `
+                  <button type="button" class="sc-pioneer-fx-card ${s.activeFx === fx.id ? 'is-active' : ''}" data-fx-trigger="${fx.id}" data-el="fx-card-${fx.id}">
+                    <div class="sc-pioneer-fx-card-top">
+                      <span class="sc-pioneer-fx-name">${fx.name}</span>
+                      <span class="sc-pioneer-fx-led ${s.activeFx === fx.id ? 'is-on' : ''}"></span>
+                    </div>
+                    <canvas class="sc-pioneer-fx-canvas" data-canvas="${fx.canvasKey}"></canvas>
+                    <span class="sc-pioneer-fx-sub">${fx.sub}</span>
+                  </button>
+                `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="sc-pioneer-xy-right">
+            <div class="sc-pioneer-xy-box" data-xy-pad="1" title="${this.t('Касайтесь и ведите по 2D XY-пэду: X = частота LPF/HPF · Y = резонанс и глубина FX', 'Touch & drag 2D XY Pad: X = LPF/HPF cutoff · Y = Resonance & FX Send')}">
+              <canvas class="sc-pioneer-xy-canvas" data-canvas="fx-xy"></canvas>
+              <div class="sc-pioneer-xy-crosshair-x" aria-hidden="true"></div>
+              <div class="sc-pioneer-xy-crosshair-y" aria-hidden="true"></div>
+              <div class="sc-pioneer-xy-labels" aria-hidden="true">
+                <span class="sc-xy-tag sc-xy-tag--tl">LPF + RES</span>
+                <span class="sc-xy-tag sc-xy-tag--tr">HPF + RES</span>
+                <span class="sc-xy-tag sc-xy-tag--bl">SUB WARM</span>
+                <span class="sc-xy-tag sc-xy-tag--br">AIR SWEEP</span>
+              </div>
+              <div class="sc-pioneer-xy-puck ${s.xyPad.active ? 'is-active' : ''}" data-el="xy-puck" style="left:${(s.xyPad.x * 100).toFixed(1)}%;top:${((1 - s.xyPad.y) * 100).toFixed(1)}%"></div>
+            </div>
+
+            <div class="sc-pioneer-xy-transport">
+              <div class="sc-pioneer-xy-deck-pill sc-pioneer-xy-deck-pill--a">
+                <span class="sc-deck-dot sc-deck-dot--a">A</span>
+                <button type="button" class="sc-pioneer-mini-btn sc-pioneer-mini-btn--a ${dA.isPlaying ? 'is-playing' : ''}" data-action="play-A" data-el="play-A" data-brake-hold="A">
+                  ${dA.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-pioneer-roll-chip" data-roll-deck="A" data-roll-beats="0.25">1/4</button>
+                <button type="button" class="sc-pioneer-roll-chip" data-roll-deck="A" data-roll-beats="0.5">1/2</button>
+              </div>
+              <div class="sc-pioneer-xy-deck-pill sc-pioneer-xy-deck-pill--b">
+                <span class="sc-deck-dot sc-deck-dot--b">B</span>
+                <button type="button" class="sc-pioneer-mini-btn sc-pioneer-mini-btn--b ${dB.isPlaying ? 'is-playing' : ''}" data-action="play-B" data-el="play-B" data-brake-hold="B">
+                  ${dB.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-pioneer-roll-chip" data-roll-deck="B" data-roll-beats="0.25">1/4</button>
+                <button type="button" class="sc-pioneer-roll-chip" data-roll-deck="B" data-roll-beats="0.5">1/2</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    } else {
+      stageContentHTML = `
+        ${dualWaveHeaderHTML}
 
         <div class="sc-mobile-mode-bar sc-wedj-mobile-mode" role="tablist" aria-label="Deck layout mode">
-          <button type="button" class="sc-mmode-btn ${this.mobileControlMode === 'DUAL' ? 'is-active' : ''}" data-mobile-ctrl="DUAL">Dual</button>
-          <button type="button" class="sc-mmode-btn sc-mmode-btn--a ${this.mobileControlMode === 'A' ? 'is-active' : ''}" data-mobile-ctrl="A">Deck A</button>
-          <button type="button" class="sc-mmode-btn sc-mmode-btn--b ${this.mobileControlMode === 'B' ? 'is-active' : ''}" data-mobile-ctrl="B">Deck B</button>
+          <button type="button" class="sc-mmode-btn ${this.mobileControlMode === 'DUAL' ? 'is-active' : ''}" data-mobile-ctrl="DUAL">${this.t('2 Деки', 'Dual')}</button>
+          <button type="button" class="sc-mmode-btn sc-mmode-btn--a ${this.mobileControlMode === 'A' ? 'is-active' : ''}" data-mobile-ctrl="A">${this.t('Дека A', 'Deck A')}</button>
+          <button type="button" class="sc-mmode-btn sc-mmode-btn--b ${this.mobileControlMode === 'B' ? 'is-active' : ''}" data-mobile-ctrl="B">${this.t('Дека B', 'Deck B')}</button>
         </div>
 
         <section class="sc-wedj-grid">
@@ -2202,25 +2626,33 @@ export class SpectralCockpitUI {
             </div>
 
             <div class="sc-wedj-spine-actions">
-              <button type="button" class="sc-wedj-auto-btn ${ma.active ? 'is-live' : ''}" data-action="toggle-mixauto" data-el="ctrl-auto-btn" title="Phrase-locked Auto-Pilot Blend">
+              <button type="button" class="sc-wedj-auto-btn ${ma.active ? 'is-live' : ''}" data-action="toggle-mixauto" data-el="ctrl-auto-btn" title="${this.t('Плавный авто-переход A ⇄ B', 'Phrase-locked Auto-Pilot Blend')}">
                 <span class="sc-autopilot-prog" data-el="ctrl-auto-prog"></span>
                 <span class="sc-autopilot-lbl" data-el="ctrl-auto-lbl">${autoBtnLabel}</span>
               </button>
-              <button type="button" class="sc-wedj-10m-btn" data-open-view="MIXAUTO" title="Open 10-Track Harmonic Auto-Mix Director">10M</button>
+              <button type="button" class="sc-wedj-10m-btn ${dA.tapeHoldSlowdown || dB.tapeHoldSlowdown ? 'is-active' : ''}" data-stop-hold="1" title="${this.t('Сбросить удержание и плёночное замедление', 'Stop Hold / Reset 3-tap Tape Slowdown')}">${this.t('СТОП ХОЛД', 'STOP HOLD')}</button>
+              <button type="button" class="sc-wedj-10m-btn" data-open-view="MIXAUTO" title="${this.t('Открыть Авто-DJ Трекер (Мультиплеер 10 треков)', 'Open 10-Track Multi-Player Auto-DJ Tracker')}">${this.t('АВТО-СЕТ', '10-MIX')}</button>
             </div>
           </div>
 
           ${renderWeDjDeck('B', dB)}
         </section>
+      `;
+    }
+
+    this.viewHost.innerHTML = `
+      <div class="sc-control-layout sc-control-layout--wedj" data-mobile-mode="${this.mobileControlMode}" data-pioneer-stage="${this.pioneerStageMode}">
+        ${pioneerModeBarHTML}
+        ${stageContentHTML}
 
         <footer class="sc-wedj-xf-dock">
           <span class="sc-xf-label sc-xf-label--a">A</span>
-          <div class="sc-xf-track sc-xf-track--magvel sc-wedj-xf-track" data-crossfader="1" title="Drag crossfader · Double-tap center">
+          <div class="sc-xf-track sc-xf-track--magvel sc-wedj-xf-track" data-crossfader="1" title="${this.t('Кроссфейдер A ⟷ B · Двойной тап = центр', 'Drag crossfader · Double-tap center')}">
             <div class="sc-xf-slot"></div>
             <div class="sc-xf-thumb sc-xf-thumb--magvel" data-el="xf-thumb"></div>
           </div>
           <span class="sc-xf-label sc-xf-label--b">B</span>
-          <button type="button" class="sc-wedj-rec-btn ${isRec ? 'is-recording' : ''}" data-wedj-rec="1" data-el="wedj-rec-btn" title="Record Master WAV to Offline Crate">
+          <button type="button" class="sc-wedj-rec-btn ${isRec ? 'is-recording' : ''}" data-wedj-rec="1" data-el="wedj-rec-btn" title="${this.t('Запись Мастер WAV в Фонотеку', 'Record Master WAV to Offline Crate')}">
             <i class="sc-wedj-rec-dot" aria-hidden="true"></i>
             <span data-el="wedj-rec-lbl">${isRec ? formatTime(s.recorder.durationSec) : 'REC'}</span>
           </button>
@@ -2239,10 +2671,10 @@ export class SpectralCockpitUI {
       const padModes: Array<'CUES' | 'LOOP' | 'STEMS' | 'FX'> = ['CUES', 'LOOP', 'STEMS', 'FX'];
       const loopBeatsList = [0.5, 1, 2, 4];
       const stemDefs: Array<{ key: StemKey; label: string }> = [
-        { key: 'vocals', label: 'VOC' },
-        { key: 'drums', label: 'DRM' },
-        { key: 'bass', label: 'BAS' },
-        { key: 'music', label: 'INS' },
+        { key: 'vocals', label: this.t('ВОК', 'VOC') },
+        { key: 'drums', label: this.t('БИТ', 'DRM') },
+        { key: 'bass', label: this.t('БАС', 'BAS') },
+        { key: 'music', label: this.t('МЕЛ', 'INS') },
       ];
       const fxDefs: Array<{ id: ActiveFxName; label: string }> = [
         { id: 'echo', label: 'ECHO' },
@@ -2305,7 +2737,7 @@ export class SpectralCockpitUI {
       return `
         <section class="sc-drawer-pads-deck sc-drawer-pads-deck--${lower}">
           <div class="sc-drawer-pads-head">
-            <strong class="sc-col-tag sc-col-tag--${lower}">Deck ${deckId} · ${escapeHtml(d.title)}</strong>
+            <strong class="sc-col-tag sc-col-tag--${lower}">${this.t('Дека', 'Deck')} ${deckId} · ${escapeHtml(d.title)}</strong>
             <div class="sc-remix-modes" role="tablist">
               ${padModes
                 .map(
@@ -2323,7 +2755,7 @@ export class SpectralCockpitUI {
           <div class="sc-flt-bar sc-flt-bar--${lower} sc-flt-bar--drawer" data-deck-filter-bar="${deckId}" title="Deck ${deckId} Bipolar Color Filter · Drag LPF/HPF · Double-tap to reset">
             <span class="sc-flt-center" aria-hidden="true"></span>
             <span class="sc-flt-fill sc-flt-fill--${lower}" data-el="flt-fill-${deckId}"></span>
-            <span class="sc-flt-lbl">COLOR FILTER ${deckId} · LPF ⟷ HPF</span>
+            <span class="sc-flt-lbl">${this.t('ФИЛЬТР ДЕКИ', 'COLOR FILTER')} ${deckId} · LPF ⟷ HPF</span>
           </div>
         </section>
       `;
@@ -2348,6 +2780,7 @@ export class SpectralCockpitUI {
       visualConfig: this.visualConfig,
       recentItems: this.localCrate.state.items,
       midiConnected: this.midi.state.connected,
+      lang: this.lang,
       tab: this.visualStudioTab,
     });
     this.bindVisualStudioInteractions();
@@ -2373,7 +2806,10 @@ export class SpectralCockpitUI {
     root.querySelector<HTMLElement>('[data-vs-reset-all="1"]')?.addEventListener('click', () => {
       this.visualConfig = cloneDefaultConfig();
       this.applyVisualStudioState(true);
-      this.showToast('Graphics Studio restored to defaults', 'cyan');
+      this.showToast(
+        this.t('Визуальные настройки сброшены', 'Graphics Studio restored to defaults'),
+        'cyan'
+      );
       this.renderActiveView();
     });
 
@@ -2399,7 +2835,7 @@ export class SpectralCockpitUI {
           el.classList.toggle('is-active', el.dataset.vsBackdrop === id);
         });
         root.querySelector('.sc-vs-backdrop-tile--custom')?.classList.remove('is-active');
-        this.showToast('Backdrop updated', 'cyan');
+        this.showToast(this.t('Фон обновлён', 'Backdrop updated'), 'cyan');
       });
     });
 
@@ -2459,7 +2895,7 @@ export class SpectralCockpitUI {
         buttonAccent: null,
       };
       this.applyVisualStudioState(true);
-      this.showToast('Panel & button colors reset', 'cyan');
+      this.showToast(this.t('Цвета панелей и кнопок сброшены', 'Panel & button colors reset'), 'cyan');
       this.renderActiveView();
     });
 
@@ -2522,7 +2958,9 @@ export class SpectralCockpitUI {
       this.visualConfig.webglEnabled = !this.visualConfig.webglEnabled;
       this.applyVisualStudioState(true);
       this.showToast(
-        this.visualConfig.webglEnabled ? 'WebGL Stage Enabled' : 'Eco CSS/Canvas Mode Active',
+        this.visualConfig.webglEnabled
+          ? this.t('3D WebGL сцена включена', 'WebGL Stage Enabled')
+          : this.t('Эко-режим 2D включён', 'Eco CSS/Canvas Mode Active'),
         'cyan'
       );
       this.renderActiveView();
@@ -2551,8 +2989,8 @@ export class SpectralCockpitUI {
       <div class="sc-drawer-stack">
         <section class="sc-mix-decks-card">
           <div class="sc-mix-cols-head">
-            <span class="sc-col-tag sc-col-tag--a">Deck A</span>
-            <span class="sc-col-tag sc-col-tag--b">Deck B</span>
+            <span class="sc-col-tag sc-col-tag--a">${this.t('Дека A', 'Deck A')}</span>
+            <span class="sc-col-tag sc-col-tag--b">${this.t('Дека B', 'Deck B')}</span>
           </div>
 
           <div class="sc-mix-matrix">
@@ -2596,17 +3034,17 @@ export class SpectralCockpitUI {
         <section class="sc-master-bus-panel" aria-label="Master bus 3-band EQ and limiter">
           <header class="sc-master-bus-head">
             <div class="sc-master-bus-title">
-              <strong>Master Bus</strong>
-              <span>3-Band EQ · Limiter · Analog Drive</span>
+              <strong>${this.t('Мастер-шина', 'Master Bus')}</strong>
+              <span>${this.t('3-полосный EQ · Лимитер · Аналог Драйв', '3-Band EQ · Limiter · Analog Drive')}</span>
             </div>
             <div class="sc-master-bus-toggles">
               <button type="button" class="sc-mono-btn ${m.eqBypass ? 'is-warn' : 'is-active'}" data-master-eq-bypass="1" data-el="master-eq-bypass">
                 ${m.eqBypass ? 'EQ Off' : 'EQ On'}
               </button>
               <button type="button" class="sc-mono-btn ${m.limiterEnabled ? 'is-active' : ''}" data-master-limiter-toggle="1" data-el="master-lim-toggle">
-                ${m.limiterEnabled ? 'Limiter' : 'Bypass'}
+                ${m.limiterEnabled ? this.t('Лимитер', 'Limiter') : 'Bypass'}
               </button>
-              <button type="button" class="sc-mono-btn" data-master-reset="1">Reset</button>
+              <button type="button" class="sc-mono-btn" data-master-reset="1">${this.t('Сброс', 'Reset')}</button>
             </div>
           </header>
 
@@ -2660,12 +3098,12 @@ export class SpectralCockpitUI {
         <div class="sc-fx-card sc-fx-card--xy sc-fx-card--xy-drawer" data-xy-pad="1">
           <canvas class="sc-xy-canvas" data-canvas="fx-xy"></canvas>
           <span class="sc-xy-puck" data-el="xy-puck"></span>
-          <span class="sc-xy-hint">Touch &amp; Drag Filter XY</span>
+          <span class="sc-xy-hint">${this.t('Касайтесь и ведите XY-фильтр', 'Touch & Drag Filter XY')}</span>
         </div>
 
         <div class="sc-fx-card sc-fx-card--intensity">
           <div class="sc-fx-int-head">
-            <span class="sc-fx-title">Riser Intensity</span>
+            <span class="sc-fx-title">${this.t('Интенсивность Разгона (Riser)', 'Riser Intensity')}</span>
             <span class="sc-fx-pct" data-el="riser-pct">${s.riserIntensity.toFixed(0)}%</span>
           </div>
           <input type="range" min="0" max="100" step="0.5" value="${s.riserIntensity}" class="sc-range-cyan" data-el="riser-slider" aria-label="Riser intensity" />
@@ -2710,8 +3148,8 @@ export class SpectralCockpitUI {
     return `
       <div class="sc-drawer-stack">
         <div class="sc-seg-group sc-seg-group--full">
-          <button type="button" class="sc-seg-btn ${deckId === 'A' ? 'is-active' : ''}" data-stems-deck="A">Deck A · ${escapeHtml(s.decks.A.title)}</button>
-          <button type="button" class="sc-seg-btn ${deckId === 'B' ? 'is-active' : ''}" data-stems-deck="B">Deck B · ${escapeHtml(s.decks.B.title)}</button>
+          <button type="button" class="sc-seg-btn ${deckId === 'A' ? 'is-active' : ''}" data-stems-deck="A">${this.t('Дека A', 'Deck A')} · ${escapeHtml(s.decks.A.title)}</button>
+          <button type="button" class="sc-seg-btn ${deckId === 'B' ? 'is-active' : ''}" data-stems-deck="B">${this.t('Дека B', 'Deck B')} · ${escapeHtml(s.decks.B.title)}</button>
         </div>
 
         <div class="sc-stem-list">
@@ -2753,39 +3191,39 @@ export class SpectralCockpitUI {
     const s = this.engine.state;
     const ma = s.mixAuto;
     const styles: Array<{ id: MixAutoStyle; label: string }> = [
-      { id: 'SMOOTH', label: 'Smooth' },
-      { id: 'BASS_SWAP', label: 'Bass Swap' },
-      { id: 'FILTER_SWEEP', label: 'Filter Sweep' },
-      { id: 'ECHO_OUT', label: 'Echo Out' },
-      { id: 'STEM_DROP', label: 'Stem Drop' },
-      { id: 'CUT', label: 'Cut Slam' },
+      { id: 'SMOOTH', label: this.t('Плавный', 'Smooth') },
+      { id: 'BASS_SWAP', label: this.t('Обмен баса', 'Bass Swap') },
+      { id: 'FILTER_SWEEP', label: this.t('Фильтр-свип', 'Filter Sweep') },
+      { id: 'ECHO_OUT', label: this.t('Эхо-уход', 'Echo Out') },
+      { id: 'STEM_DROP', label: this.t('Стем-дроп', 'Stem Drop') },
+      { id: 'CUT', label: this.t('Резкий кат', 'Cut Slam') },
     ];
     const barOptions: Array<4 | 8 | 16> = [4, 8, 16];
     const remixPresets: Array<{ id: AutoRemixPreset; label: string }> = [
-      { id: 'OFF', label: 'Off' },
-      { id: 'BUILD_UP', label: 'Build Up' },
-      { id: 'STUTTER_ROLL', label: 'Stutter' },
-      { id: 'VOCAL_CHOP', label: 'Vocal Chop' },
-      { id: 'BASS_DROP', label: 'Bass Drop' },
+      { id: 'OFF', label: this.t('Выкл', 'Off') },
+      { id: 'BUILD_UP', label: this.t('Разгон', 'Build Up') },
+      { id: 'STUTTER_ROLL', label: this.t('Статтер', 'Stutter') },
+      { id: 'VOCAL_CHOP', label: this.t('Вокал-чоп', 'Vocal Chop') },
+      { id: 'BASS_DROP', label: this.t('Бас-дроп', 'Bass Drop') },
     ];
 
     return `
       <div class="sc-drawer-stack sc-autopilot-drawer">
         <div class="sc-ma-drawer-head">
           <div>
-            <strong data-el="ma-title">${ma.active ? 'Auto-Pilot Active' : 'Auto-Pilot Director'}</strong>
+            <strong data-el="ma-title">${ma.active ? this.t('Авто-Сведение активно', 'Auto-Pilot Active') : this.t('Авто-Сведение A ⇄ B', 'Auto-Pilot Director')}</strong>
             <span data-el="ma-sub">${escapeHtml(ma.statusText)}</span>
           </div>
           <div class="sc-ma-counter sc-ma-counter--sm">
             <strong data-el="ma-bars">${ma.barsRemaining}</strong>
-            <span>BARS</span>
+            <span>${this.t('ТАКТОВ', 'BARS')}</span>
           </div>
         </div>
 
         <button type="button" class="sc-tset-drawer-launch ${s.tenTrackSet.isRunning ? 'is-live' : ''}" data-jump-view="MIXAUTO">
           <div class="sc-tset-drawer-launch-copy">
-            <span>10-TRACK HARMONIC DIRECTOR · ${String(s.tenTrackSet.activeIndex + 1).padStart(2, '0')}/10</span>
-            <strong>${s.tenTrackSet.isRunning ? 'В эфире · Открыть студию 10-Сет →' : 'Открыть большой сет автосводки →'}</strong>
+            <span>${this.t('АВТО-DJ ТРЕКЕР · МУЛЬТИПЛЕЕР', '10-TRACK AUTO-DJ TRACKER')} · ${String(s.tenTrackSet.activeIndex + 1).padStart(2, '0')}/10</span>
+            <strong>${s.tenTrackSet.isRunning ? this.t('В эфире · Открыть Авто-DJ Трекер →', 'Live · Open Auto-DJ Tracker →') : this.t('Открыть сводящий Авто-DJ Трекер →', 'Open 10-Track Auto-DJ Tracker →')}</strong>
           </div>
           <em class="sc-tset-drawer-badge">${s.tenTrackSet.isRunning ? 'LIVE' : '10-MIX'}</em>
         </button>
@@ -2800,13 +3238,13 @@ export class SpectralCockpitUI {
               .map(
                 (b) => `
               <button type="button" class="sc-ap-bar-btn ${ma.transitionBars === b ? 'is-active' : ''}" data-ma-bars="${b}">
-                ${b} Bars
+                ${b} ${this.t('Тактов', 'Bars')}
               </button>`
               )
               .join('')}
           </div>
           <button type="button" class="sc-ap-cont-btn ${ma.continuousMode ? 'is-armed' : ''}" data-toggle-continuous-auto="1" data-el="ma-cont-btn">
-            ${ma.continuousMode ? 'Continuous Set · ON' : 'Continuous Set · OFF'}
+            ${ma.continuousMode ? this.t('Нон-стоп сет · ВКЛ', 'Continuous Set · ON') : this.t('Нон-стоп сет · ВЫКЛ', 'Continuous Set · OFF')}
           </button>
         </div>
 
@@ -2822,12 +3260,12 @@ export class SpectralCockpitUI {
         </div>
 
         <button type="button" class="sc-ma-takeover ${ma.active ? 'is-live' : ''}" data-action="toggle-mixauto" data-el="ma-btn">
-          ${ma.active ? 'Manual Takeover' : 'Launch Auto-Pilot Blend'}
+          ${ma.active ? this.t('Взять управление вручную', 'Manual Takeover') : this.t('Запустить Авто-Сведение A ⇄ B', 'Launch Auto-Pilot Blend')}
         </button>
 
         <section class="sc-autore-section" aria-label="4-Bar Phrase Auto-Remix Macros">
           <div class="sc-autore-head">
-            <span class="sc-autore-k">4-Bar Live Auto-Remix</span>
+            <span class="sc-autore-k">${this.t('4-тактовый Авто-Ремикс', '4-Bar Live Auto-Remix')}</span>
             <span class="sc-autore-val" data-el="autore-label">${escapeHtml(ma.autoRemixLabel)}</span>
           </div>
           <div class="sc-autore-phase-track">
@@ -2858,7 +3296,7 @@ export class SpectralCockpitUI {
       return `
         <section class="sc-pro-deck-card">
           <div class="sc-pro-deck-head">
-            <strong class="sc-col-tag sc-col-tag--${lower}">Deck ${deckId} · ${escapeHtml(d.title)}</strong>
+            <strong class="sc-col-tag sc-col-tag--${lower}">${this.t('Дека', 'Deck')} ${deckId} · ${escapeHtml(d.title)}</strong>
             <span class="sc-tempo-val" data-el="pitch-val-${deckId}">${d.pitchOffsetPercent >= 0 ? '+' : ''}${d.pitchOffsetPercent.toFixed(1)}%</span>
           </div>
 
@@ -2886,7 +3324,7 @@ export class SpectralCockpitUI {
           </div>
 
           <div class="sc-pro-pitch-row">
-            <span class="sc-studio-k">Tempo</span>
+            <span class="sc-studio-k">${this.t('Темп', 'Tempo')}</span>
             <input type="range" min="-12" max="12" step="0.1" value="${d.pitchOffsetPercent.toFixed(1)}" class="sc-range-cyan" data-pitch-slider="${deckId}" aria-label="Deck ${deckId} tempo pitch" />
             <button type="button" class="sc-mono-btn" data-action="key-${deckId}">0%</button>
           </div>
@@ -2898,7 +3336,7 @@ export class SpectralCockpitUI {
       <div class="sc-drawer-stack">
         <section class="sc-pro-phase-card">
           <div class="sc-pro-deck-head">
-            <span class="sc-studio-k">Beat Phase Alignment</span>
+            <span class="sc-studio-k">${this.t('Выравнивание бит-фазы', 'Beat Phase Alignment')}</span>
             <button type="button" class="sc-mono-btn" data-tap-tempo="1">Tap Tempo</button>
           </div>
           <div class="sc-phase-bar-wrap sc-phase-bar-wrap--drawer">
@@ -2913,12 +3351,14 @@ export class SpectralCockpitUI {
   }
 
   // =========================================================================
-  // VIEW 1B: 10-TRACK HARMONIC AUTO-MIX DIRECTOR (DEEP MIXING & VISUALS)
+  // VIEW 1B: MULTI-PLAYER TRACKER AUTO-DJ & LIVE DJ MIXER CONSOLE (10 TRACKS)
   // =========================================================================
   private renderTenTrackMixView(): void {
     const s = this.engine.state;
     const set = s.tenTrackSet;
     const ma = s.mixAuto;
+    const dA = s.decks.A;
+    const dB = s.decks.B;
     const activeTrack = set.tracks[set.activeIndex] ?? set.tracks[0];
     const nextTrack = set.tracks[set.nextIndex] ?? set.tracks[1] ?? set.tracks[0];
     const ins = set.currentInsight;
@@ -2932,22 +3372,22 @@ export class SpectralCockpitUI {
     this.lastRenderedTenTrackActiveIdx = set.activeIndex;
 
     const styles: Array<{ id: MixAutoStyle; label: string; short: string }> = [
-      { id: 'BASS_SWAP', label: 'Bass Swap', short: 'BASS' },
-      { id: 'FILTER_SWEEP', label: 'Filter Sweep', short: 'FLT' },
-      { id: 'STEM_DROP', label: 'Stem Drop', short: 'STEM' },
-      { id: 'ECHO_OUT', label: 'Echo Out', short: 'ECHO' },
-      { id: 'ENERGY', label: 'Energy Lift', short: 'LIFT' },
-      { id: 'CUT', label: 'Cut Slam', short: 'CUT' },
+      { id: 'BASS_SWAP', label: this.t('Обмен баса', 'Bass Swap'), short: 'BASS' },
+      { id: 'FILTER_SWEEP', label: this.t('Фильтр-свип', 'Filter Sweep'), short: 'FLT' },
+      { id: 'STEM_DROP', label: this.t('Стем-дроп', 'Stem Drop'), short: 'STEM' },
+      { id: 'ECHO_OUT', label: this.t('Эхо-уход', 'Echo Out'), short: 'ECHO' },
+      { id: 'ENERGY', label: this.t('Разгон', 'Energy Lift'), short: 'LIFT' },
+      { id: 'CUT', label: this.t('Резкий кат', 'Cut Slam'), short: 'CUT' },
     ];
     const barOptions: Array<4 | 8 | 16> = [4, 8, 16];
 
     const stageLabels: Record<typeof set.phaseStage, string> = {
-      STANDBY: 'ОЖИДАНИЕ',
-      PLAYING: 'В ЭФИРЕ',
-      CUE_LOCK: 'ЗАХВАТ ФАЗЫ',
-      PHRASE_BLEND: 'ВХОД ФРАЗЫ',
-      BASS_SWAP: 'ОБМЕН БАСА',
-      RELEASE: 'ВЫХОД НА ТРЕК',
+      STANDBY: this.t('ОЖИДАНИЕ', 'STANDBY'),
+      PLAYING: this.t('В ЭФИРЕ', 'ON AIR'),
+      CUE_LOCK: this.t('ЗАХВАТ ФАЗЫ', 'PHASE LOCK'),
+      PHRASE_BLEND: this.t('ВХОД ФРАЗЫ', 'PHRASE BLEND'),
+      BASS_SWAP: this.t('ОБМЕН БАСА', 'BASS SWAP'),
+      RELEASE: this.t('ВЫХОД НА ТРЕК', 'TRACK RELEASE'),
     };
 
     const styleShort = (st: MixAutoStyle): string =>
@@ -2960,14 +3400,14 @@ export class SpectralCockpitUI {
         const isDone = set.isRunning && idx < set.activeIndex;
         const statusLabel = isCurrent
           ? ma.active
-            ? 'УХОДИТ'
-            : 'В ЭФИРЕ'
+            ? this.t('УХОДИТ', 'OUTGOING')
+            : this.t('В ЭФИРЕ', 'ON AIR')
           : isNext
             ? ma.active
-              ? 'ВХОДИТ'
-              : 'СЛЕДУЮЩИЙ'
+              ? this.t('ВХОДИТ', 'INCOMING')
+              : this.t('СЛЕДУЮЩИЙ', 'NEXT UP')
             : isDone
-              ? 'СВЕДЁН'
+              ? this.t('СВЕДЁН', 'MIXED')
               : tr.role;
 
         const bridgeInsight = set.transitionInsights[idx];
@@ -2978,7 +3418,7 @@ export class SpectralCockpitUI {
                 type="button"
                 class="sc-tset-bridge ${isCurrent ? 'is-live' : ''} is-tag-${bridgeInsight.camelotTag.toLowerCase()}"
                 data-set-bridge-style="${idx}"
-                title="Нажмите, чтобы сменить стиль перехода ${String(idx + 1).padStart(2, '0')}→${String(idx + 2).padStart(2, '0')}: ${escapeHtml(bridgeInsight.camelotRelation)}"
+                title="${this.t(`Нажмите, чтобы сменить стиль перехода ${String(idx + 1).padStart(2, '0')}→${String(idx + 2).padStart(2, '0')}`, `Click to cycle transition style ${String(idx + 1).padStart(2, '0')}→${String(idx + 2).padStart(2, '0')}`)}: ${escapeHtml(bridgeInsight.camelotRelation)}"
               >
                 <span class="sc-tset-bridge-style">${styleShort(tr.transitionStyle)}</span>
                 <span class="sc-tset-bridge-score">${bridgeInsight.harmonicScore}%</span>
@@ -2990,7 +3430,7 @@ export class SpectralCockpitUI {
                 type="button"
                 class="sc-tset-bridge sc-tset-bridge--loop ${isCurrent ? 'is-live' : ''}"
                 data-set-bridge-style="${idx}"
-                title="Переход в начало сета 10→01 (цикл)"
+                title="${this.t('Переход в начало сета 10→01 (цикл)', 'Loop transition 10→01')}"
               >
                 <span class="sc-tset-bridge-style">${styleShort(tr.transitionStyle)}</span>
                 <span class="sc-tset-bridge-score">↻ 01</span>
@@ -3005,7 +3445,7 @@ export class SpectralCockpitUI {
               data-set-jump="${idx}"
               role="button"
               tabindex="0"
-              aria-label="Трек ${idx + 1}: ${escapeHtml(tr.title)}"
+              aria-label="${this.t('Трек', 'Track')} ${idx + 1}: ${escapeHtml(tr.title)}"
             >
               <div class="sc-tset-track-top">
                 <span class="sc-tset-num">${String(idx + 1).padStart(2, '0')}</span>
@@ -3013,20 +3453,20 @@ export class SpectralCockpitUI {
                 <div class="sc-tset-slot-tools">
                   ${
                     idx > 0
-                      ? `<button type="button" class="sc-tset-move-btn" data-set-swap-a="${idx}" data-set-swap-b="${idx - 1}" title="Сдвинуть левее" aria-label="Сдвинуть трек ${idx + 1} влево">‹</button>`
+                      ? `<button type="button" class="sc-tset-move-btn" data-set-swap-a="${idx}" data-set-swap-b="${idx - 1}" title="${this.t('Сдвинуть левее', 'Move earlier')}" aria-label="Move track ${idx + 1} left">‹</button>`
                       : ''
                   }
                   ${
                     idx < set.tracks.length - 1
-                      ? `<button type="button" class="sc-tset-move-btn" data-set-swap-a="${idx}" data-set-swap-b="${idx + 1}" title="Сдвинуть правее" aria-label="Сдвинуть трек ${idx + 1} вправо">›</button>`
+                      ? `<button type="button" class="sc-tset-move-btn" data-set-swap-a="${idx}" data-set-swap-b="${idx + 1}" title="${this.t('Сдвинуть правее', 'Move later')}" aria-label="Move track ${idx + 1} right">›</button>`
                       : ''
                   }
                   <button
                     type="button"
                     class="sc-tset-upload-btn ${tr.isCustomFile ? 'has-file' : ''}"
                     data-set-upload-slot="${idx}"
-                    title="Загрузить свой аудиофайл в слот ${String(idx + 1).padStart(2, '0')}"
-                    aria-label="Загрузить файл в слот ${idx + 1}"
+                    title="${this.t(`Загрузить свой аудиофайл в слот ${String(idx + 1).padStart(2, '0')}`, `Load custom audio file into slot ${String(idx + 1).padStart(2, '0')}`)}"
+                    aria-label="Load file into slot ${idx + 1}"
                   >+</button>
                 </div>
               </div>
@@ -3050,21 +3490,21 @@ export class SpectralCockpitUI {
     const subSafe = set.bassClashRisk < 0.32;
 
     this.viewHost.innerHTML = `
-      <section class="sc-tset-view" aria-label="10-Track Harmonic Auto-Mix Director">
+      <section class="sc-tset-view" aria-label="Multi-Player Tracker Auto-DJ & Live DJ Mixer">
         <header class="sc-tset-topbar">
           <div class="sc-tset-brand">
             <div class="sc-tset-title-row">
-              <span class="sc-tset-kicker">10-TRACK AUTO-MIX</span>
+              <span class="sc-tset-kicker">${this.t('СВОДЯЩИЙ МУЛЬТИПЛЕЕР · АВТО-DJ ТРЕКЕР', 'MULTI-PLAYER TRACKER · AUTO-DJ MIXER')}</span>
               <span class="sc-tset-progress-badge ${set.isRunning ? 'is-live' : ''}" data-el="tset-progress">
-                ТРЕК ${String(set.activeIndex + 1).padStart(2, '0')} / 10
+                ${this.t('ТРЕК', 'TRACK')} ${String(set.activeIndex + 1).padStart(2, '0')} / 10
               </span>
             </div>
             <p class="sc-tset-status" data-el="tset-status">${escapeHtml(ma.statusText)}</p>
           </div>
 
           <div class="sc-tset-actions">
-            <div class="sc-tset-hold-group" role="group" aria-label="Длина соло-участка перед сведением">
-              <span class="sc-tset-hold-lbl">СОЛО</span>
+            <div class="sc-tset-hold-group" role="group" aria-label="${this.t('Длина соло-участка перед сведением', 'Solo hold bars before transition')}">
+              <span class="sc-tset-hold-lbl">${this.t('СОЛО', 'HOLD')}</span>
               ${barOptions
                 .map(
                   (b) => `
@@ -3072,23 +3512,93 @@ export class SpectralCockpitUI {
                 )
                 .join('')}
             </div>
-            <button type="button" class="sc-tset-btn" data-set-optimize="1" title="Авто-сортировка 10 треков по колесу Камелот и кривой энергии">
-              Камелот Сорт
+            <button type="button" class="sc-tset-btn" data-set-batch-upload="1" title="${this.t('Загрузить сразу несколько своих треков (MP3/WAV/FLAC) в очередь мультиплеера', 'Batch-load multiple audio tracks into the 10-track set queue')}">
+              ${this.t('+ Загрузить треки в сет', '+ Load Tracks to Set')}
+            </button>
+            <button type="button" class="sc-tset-btn" data-set-optimize="1" title="${this.t('Авто-сортировка 10 треков по колесу Камелот и кривой энергии', 'Auto-sort 10 tracks by Camelot wheel & energy curve')}">
+              ${this.t('Камелот Сорт', 'Camelot Sort')}
             </button>
             <button type="button" class="sc-tset-btn sc-tset-btn--next ${ma.active ? 'is-busy' : ''}" data-set-next="1" data-el="tset-next-btn">
-              ${ma.active ? `Идёт · ${ma.barsRemaining}B` : 'Свести сейчас'}
+              ${ma.active ? `${this.t('Идёт', 'Mixing')} · ${ma.barsRemaining}B` : this.t('Свести сейчас →', 'Mix Next Now →')}
             </button>
             <button type="button" class="sc-tset-btn sc-tset-btn--primary ${set.isRunning ? 'is-live' : ''}" data-set-start="1" data-el="tset-start-btn">
-              ${set.isRunning ? 'Стоп 10-Сет' : 'Старт 10-Сет'}
+              ${set.isRunning ? this.t('■ Стоп Авто-DJ', '■ Stop Auto-DJ') : this.t('▶ Старт Авто-DJ Сет', '▶ Start Auto-DJ Set')}
             </button>
           </div>
         </header>
 
-        <section class="sc-tset-journey-card" aria-label="Панорамная карта энергии и гармонии 10 треков">
+        <!-- EMBEDDED LIVE DUAL-DECK DJ MIXER CONSOLE INSIDE AUTO-DJ TRACKER -->
+        <section class="sc-tset-journey-card" aria-label="${this.t('Живой пульт DJ-микшера Дека A ⇄ Дека B', 'Live Dual-Deck DJ Mixer Console A ⇄ B')}">
           <div class="sc-tset-card-head">
             <div class="sc-tset-card-title">
-              <strong>АРКА 10 ТРЕКОВ · ГАРМОНИЯ И ЭНЕРГИЯ</strong>
-              <span>Клик по узлу 01–10 — быстрый переход · Цвет моста показывает родство по Камелот</span>
+              <strong>${this.t('ЖИВОЙ ПУЛЬТ DJ-МИКШЕРА · ДЕКА A ⇄ ДЕКА B + КРОССФЕЙДЕР', 'LIVE DJ MIXER CONSOLE · DECK A ⇄ DECK B + CROSSFADER')}</strong>
+              <span>${this.t('Управляйте деками, эквалайзером (Kill), обменом баса, 3× Плёнка-Холд и кроссфейдером прямо в Авто-DJ трекере', 'Control Deck A/B transport, EQ Kills, Bass Swap, 3× Tape Hold Slowdown, and Crossfader directly inside the tracker')}</span>
+            </div>
+            <div class="sc-tset-actions">
+              <button type="button" class="sc-tset-btn" data-tactile-press="1" data-bass-swap="1">${this.t('ОБМЕН БАСА A⇄B', 'BASS SWAP A⇄B')}</button>
+              <button type="button" class="sc-tset-btn ${dA.tapeHoldSlowdown || dB.tapeHoldSlowdown ? 'sc-tset-btn--next' : ''}" data-tactile-press="1" data-stop-hold="1">${this.t('СТОП ХОЛД', 'STOP HOLD')}</button>
+              <button type="button" class="sc-tset-btn" data-open-view="CONTROL">${this.t('Открыть 2 винил-деки →', 'Open Full Vinyl Decks →')}</button>
+            </div>
+          </div>
+
+          <div class="sc-tset-micro-head" style="gap:12px;flex-wrap:wrap;margin-top:6px;">
+            <!-- DECK A MINI MIXER STRIP -->
+            <div style="flex:1 1 260px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span class="sc-deck-dot sc-deck-dot--a">A</span>
+                <button type="button" class="sc-track-btn" data-load-deck="A" title="${this.t('Загрузить трек в Деку A', 'Load track into Deck A')}" style="max-width:160px;">
+                  <span class="sc-track-title" data-el="title-A">${escapeHtml(dA.title)}</span>
+                </button>
+                <span class="sc-bpm sc-bpm--a" data-el="bpm-A">${dA.bpm.toFixed(1)}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="sc-tset-hold-btn ${dA.isPlaying ? 'is-active' : ''}" data-tactile-press="1" data-action="play-A" data-el="play-A" title="${this.t('1× Старт · 2× Стоп · 3× Плёнка Холд', '1× Play · 2× Off · 3× Tape Hold Slowdown')}">
+                  ${dA.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : dA.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-tset-hold-btn ${dA.isSync ? 'is-active' : ''}" data-tactile-press="1" data-action="sync-A" data-el="sync-A">SYNC</button>
+                <button type="button" class="sc-tset-hold-btn ${dA.killLow ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="A:low" data-el="kill-low-A" title="${this.t('Срез Баса Деки A', 'Deck A Low Kill')}">LOW</button>
+                <button type="button" class="sc-tset-hold-btn ${dA.killMid ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="A:mid" data-el="kill-mid-A" title="${this.t('Срез СЧ Деки A', 'Deck A Mid Kill')}">MID</button>
+                <button type="button" class="sc-tset-hold-btn ${dA.killHigh ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="A:high" data-el="kill-high-A" title="${this.t('Срез ВЧ Деки A', 'Deck A High Kill')}">HI</button>
+              </div>
+            </div>
+
+            <!-- LIVE CROSSFADER A <-> B -->
+            <div style="flex:1 1 220px;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+              <span class="sc-xf-label sc-xf-label--a">A</span>
+              <div class="sc-xf-track sc-xf-track--magvel sc-wedj-xf-track" data-crossfader="1" style="flex:1;min-width:110px;" title="${this.t('Кроссфейдер A ⟷ B · Двойной тап = центр', 'Crossfader A ⟷ B · Double-tap center')}">
+                <div class="sc-xf-slot"></div>
+                <div class="sc-xf-thumb sc-xf-thumb--magvel" data-el="xf-thumb"></div>
+              </div>
+              <span class="sc-xf-label sc-xf-label--b">B</span>
+            </div>
+
+            <!-- DECK B MINI MIXER STRIP -->
+            <div style="flex:1 1 260px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span class="sc-deck-dot sc-deck-dot--b">B</span>
+                <button type="button" class="sc-track-btn" data-load-deck="B" title="${this.t('Загрузить трек в Деку B', 'Load track into Deck B')}" style="max-width:160px;">
+                  <span class="sc-track-title" data-el="title-B">${escapeHtml(dB.title)}</span>
+                </button>
+                <span class="sc-bpm sc-bpm--b" data-el="bpm-B">${dB.bpm.toFixed(1)}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="sc-tset-hold-btn ${dB.isPlaying ? 'is-active' : ''}" data-tactile-press="1" data-action="play-B" data-el="play-B" title="${this.t('1× Старт · 2× Стоп · 3× Плёнка Холд', '1× Play · 2× Off · 3× Tape Hold Slowdown')}">
+                  ${dB.tapeHoldSlowdown ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD') : dB.isPlaying ? this.t('ПАУЗА', 'PAUSE') : this.t('СТАРТ', 'PLAY')}
+                </button>
+                <button type="button" class="sc-tset-hold-btn ${dB.isSync ? 'is-active' : ''}" data-tactile-press="1" data-action="sync-B" data-el="sync-B">SYNC</button>
+                <button type="button" class="sc-tset-hold-btn ${dB.killLow ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="B:low" data-el="kill-low-B" title="${this.t('Срез Баса Деки B', 'Deck B Low Kill')}">LOW</button>
+                <button type="button" class="sc-tset-hold-btn ${dB.killMid ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="B:mid" data-el="kill-mid-B" title="${this.t('Срез СЧ Деки B', 'Deck B Mid Kill')}">MID</button>
+                <button type="button" class="sc-tset-hold-btn ${dB.killHigh ? 'is-active' : ''}" data-tactile-press="1" data-eq-kill-hold="B:high" data-el="kill-high-B" title="${this.t('Срез ВЧ Деки B', 'Deck B High Kill')}">HI</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="sc-tset-journey-card" aria-label="${this.t('Панорамная карта энергии и гармонии 10 треков', 'Panoramic 10-Track Harmony & Energy Map')}">
+          <div class="sc-tset-card-head">
+            <div class="sc-tset-card-title">
+              <strong>${this.t('КАРТА СЕТА 10 ТРЕКОВ · ГАРМОНИЯ КАМЕЛОТ И ЭНЕРГИЯ', '10-TRACK SET ARC · CAMELOT HARMONY & ENERGY')}</strong>
+              <span>${this.t('Клик по узлу 01–10 — мгновенный переход к треку · Цвет моста показывает родство тональностей', 'Click node 01–10 to jump directly · Bridge color indicates Camelot harmonic compatibility')}</span>
             </div>
             <div class="sc-tset-legend">
               <span class="is-lime"><i></i>LOCK / LIFT</span>
@@ -3102,7 +3612,7 @@ export class SpectralCockpitUI {
         </section>
 
         <div class="sc-tset-core-grid">
-          <section class="sc-tset-micro-card" aria-label="4-слойный микроскоп текущего сведения">
+          <section class="sc-tset-micro-card" aria-label="4-layer active transition microscope">
             <div class="sc-tset-micro-head">
               <div class="sc-tset-pair">
                 <span class="sc-tset-pair-out">
@@ -3128,7 +3638,7 @@ export class SpectralCockpitUI {
             </div>
 
             <div class="sc-tset-micro-controls">
-              <div class="sc-tset-style-row" role="group" aria-label="Стиль сведения активной пары">
+              <div class="sc-tset-style-row" role="group" aria-label="${this.t('Стиль сведения активной пары', 'Active transition style')}">
                 ${styles
                   .map(
                     (st) => `
@@ -3138,12 +3648,12 @@ export class SpectralCockpitUI {
                   )
                   .join('')}
               </div>
-              <div class="sc-tset-bars-row" role="group" aria-label="Длина фразы сведения">
+              <div class="sc-tset-bars-row" role="group" aria-label="${this.t('Длина фразы сведения', 'Transition phrase length')}">
                 ${barOptions
                   .map(
                     (b) => `
                   <button type="button" class="sc-tset-bar-btn ${activeTrack.transitionBars === b ? 'is-active' : ''}" data-set-active-bars="${b}">
-                    ${b} Тактов
+                    ${b} ${this.t('Тактов', 'Bars')}
                   </button>`
                   )
                   .join('')}
@@ -3151,10 +3661,10 @@ export class SpectralCockpitUI {
             </div>
           </section>
 
-          <aside class="sc-tset-meaning-card" aria-label="Смысл сведения и спектральный баланс">
+          <aside class="sc-tset-meaning-card" aria-label="Mix intelligence and spectral band balance">
             <div class="sc-tset-meaning-top">
               <div>
-                <span class="sc-tset-kicker">СМЫСЛ СВЕДЕНИЯ</span>
+                <span class="sc-tset-kicker">${this.t('АНАЛИЗ СВЕДЕНИЯ', 'MIX INTELLIGENCE')}</span>
                 <strong class="sc-tset-rel">${escapeHtml(ins.camelotRelation)}</strong>
               </div>
               <div class="sc-tset-score-box is-tag-${ins.camelotTag.toLowerCase()}">
@@ -3165,15 +3675,15 @@ export class SpectralCockpitUI {
 
             <div class="sc-tset-telemetry-strip" aria-label="Live mix quality telemetry">
               <div class="sc-tset-stat">
-                <span>ФАЗА</span>
+                <span>${this.t('ФАЗА', 'PHASE')}</span>
                 <strong data-el="tset-phase">${phasePct}%</strong>
               </div>
               <div class="sc-tset-stat">
-                <span>САБ-БАС</span>
-                <strong data-el="tset-subsafe" class="${subSafe ? 'is-good' : 'is-warn'}">${subSafe ? 'ЧИСТО' : 'КОНТРОЛЬ'}</strong>
+                <span>${this.t('САБ-БАС', 'SUB-BASS')}</span>
+                <strong data-el="tset-subsafe" class="${subSafe ? 'is-good' : 'is-warn'}">${subSafe ? this.t('ЧИСТО', 'CLEAN') : this.t('КОНТРОЛЬ', 'GUARD')}</strong>
               </div>
               <div class="sc-tset-stat">
-                <span>ХЭДРУМ</span>
+                <span>${this.t('ХЭДРУМ', 'HEADROOM')}</span>
                 <strong data-el="tset-headroom">${set.headroomDb.toFixed(1)} dB</strong>
               </div>
             </div>
@@ -3182,23 +3692,23 @@ export class SpectralCockpitUI {
 
             <div class="sc-tset-logic-list">
               <div class="sc-tset-logic-row">
-                <span>ТЕМП И СЕТКА</span>
+                <span>${this.t('ТЕМП И СЕТКА', 'TEMPO & GRID')}</span>
                 <p>${escapeHtml(ins.tempoStrategy)}</p>
               </div>
               <div class="sc-tset-logic-row">
-                <span>ПЕРЕДАЧА САБА</span>
+                <span>${this.t('ПЕРЕДАЧА САБА', 'BASS HANDOFF')}</span>
                 <p>${escapeHtml(ins.bassStrategy)}</p>
               </div>
               <div class="sc-tset-logic-row">
-                <span>ВОКАЛ И СЕРЕДИНА</span>
+                <span>${this.t('ВОКАЛ И СЕРЕДИНА', 'VOCALS & MIDS')}</span>
                 <p>${escapeHtml(ins.vocalStrategy)}</p>
               </div>
             </div>
 
-            <div class="sc-tset-bands-panel" aria-label="Живой баланс полос исходящего и входящего треков">
+            <div class="sc-tset-bands-panel" aria-label="Live band handoff">
               <div class="sc-tset-bands-head">
-                <span>ЖИВОЙ ОБМЕН ПОЛОС (OUT → IN)</span>
-                <span data-el="tset-clash-pct">КОНФЛИКТ САБА: ${Math.round(set.bassClashRisk * 100)}%</span>
+                <span>${this.t('ЖИВОЙ ОБМЕН ПОЛОС (OUT → IN)', 'LIVE BAND HANDOFF (OUT → IN)')}</span>
+                <span data-el="tset-clash-pct">${this.t('КОНФЛИКТ САБА', 'BASS CLASH')}: ${Math.round(set.bassClashRisk * 100)}%</span>
               </div>
               ${(['low', 'mid', 'high'] as const)
                 .map((band) => {
@@ -3222,11 +3732,11 @@ export class SpectralCockpitUI {
           </aside>
         </div>
 
-        <section class="sc-tset-conveyor-card" aria-label="Очередь из 10 треков и настройка мостов сведения">
+        <section class="sc-tset-conveyor-card" aria-label="${this.t('Очередь из 10 треков и настройка мостов сведения', '10-Track Multi-Player Queue & Transition Bridges')}">
           <div class="sc-tset-card-head">
             <div class="sc-tset-card-title">
-              <strong>ОЧЕРЕДЬ 10 ТРЕКОВ · ГАРМОНИЧЕСКИЕ МОСТЫ</strong>
-              <span>Клик по треку — переход · ‹ › — поменять порядок · Мост — стиль сведения · «+» — свой трек</span>
+              <strong>${this.t('ОЧЕРЕДЬ МУЛЬТИПЛЕЕРА (10 ТРЕКОВ) · МОСТЫ СВЕДЕНИЯ', 'MULTI-PLAYER QUEUE (10 TRACKS) · TRANSITION BRIDGES')}</strong>
+              <span>${this.t('Клик по треку — переход · ‹ › — поменять порядок · Мост — стиль сведения · «+» — загрузить свой файл', 'Click track to jump · ‹ › reorder · Bridge cycles transition style · "+" loads your audio file')}</span>
             </div>
           </div>
           <div class="sc-tset-conveyor">${conveyorHTML}</div>
@@ -3252,14 +3762,26 @@ export class SpectralCockpitUI {
 
     // Bind 10-Track Mix Director controls
     this.viewHost
+      .querySelector<HTMLElement>('[data-set-batch-upload]')
+      ?.addEventListener('click', () => {
+        this.fileInputSetBatch.click();
+      });
+
+    this.viewHost
       .querySelector<HTMLElement>('[data-set-start]')
       ?.addEventListener('click', () => {
         if (this.engine.state.tenTrackSet.isRunning) {
           this.engine.stopTenTrackSet();
-          this.showToast('Автосводка 10 треков остановлена', 'cyan');
+          this.showToast(
+            this.t('Авто-DJ Трекер остановлен', 'Auto-DJ Tracker stopped'),
+            'cyan'
+          );
         } else {
           void this.engine.startTenTrackSet();
-          this.showToast('Автосводка 10 треков запущена', 'green');
+          this.showToast(
+            this.t('Авто-DJ Трекер запущен', 'Auto-DJ Tracker started'),
+            'green'
+          );
         }
       });
 
@@ -3273,11 +3795,20 @@ export class SpectralCockpitUI {
       .querySelector<HTMLElement>('[data-set-optimize]')
       ?.addEventListener('click', () => {
         if (this.engine.state.mixAuto.active) {
-          this.showToast('Дождитесь завершения текущего перехода', 'orange');
+          this.showToast(
+            this.t('Дождитесь завершения текущего перехода', 'Wait for current transition to finish'),
+            'orange'
+          );
           return;
         }
         this.engine.optimizeSetHarmonicOrder();
-        this.showToast('10 треков выстроены по гармонии Камелот и кривой энергии', 'green');
+        this.showToast(
+          this.t(
+            '10 треков выстроены по гармонии Камелот и кривой энергии',
+            '10 tracks sorted by Camelot harmony & energy curve'
+          ),
+          'green'
+        );
       });
 
     this.viewHost.querySelectorAll<HTMLElement>('[data-set-hold]').forEach((btn) => {
@@ -3327,7 +3858,10 @@ export class SpectralCockpitUI {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (this.engine.state.mixAuto.active) {
-          this.showToast('Нельзя менять порядок во время перехода', 'orange');
+          this.showToast(
+            this.t('Нельзя менять порядок во время перехода', 'Cannot reorder tracks during active transition'),
+            'orange'
+          );
           return;
         }
         const a = Number(btn.dataset.setSwapA);
@@ -3429,7 +3963,7 @@ export class SpectralCockpitUI {
       </div>
     `;
 
-    const repeatRateLabel = p.noteRepeatRate === 0 ? 'TAP / HOLD' : `HOLD 1/${p.noteRepeatRate}`;
+    const repeatRateLabel = p.noteRepeatRate === 0 ? '1× · 2×OFF · 3×HOLD' : `1/${p.noteRepeatRate} · 3×HOLD`;
     const padsHTML = `
       <section class="sc-pad-surface sc-pad-surface--minimal sc-pad-surface--edjing" aria-label="16-pad velocity drum grid">
         <div class="sc-drum-pad-grid sc-drum-pad-grid--edjing">
@@ -3442,12 +3976,14 @@ export class SpectralCockpitUI {
               pad.voice === 'bass'
                 ? b.customSampleNames[pad.laneIndex]
                 : null;
+            const isLatched = this.engine.isDrumPadLatched(pad.index);
             return `
               <button type="button"
-                class="sc-drum-pad sc-drum-pad--edjing ${customName ? 'has-custom-sample' : ''}"
+                class="sc-drum-pad sc-drum-pad--edjing ${customName ? 'has-custom-sample' : ''} ${isLatched ? 'is-active' : ''}"
                 data-drum-pad="${pad.index}"
+                title="1 Tap = Normal · 2 Taps = Off · 3 Taps = Hold & Tape Slowdown"
                 aria-label="Drum pad ${pad.label}, key ${pad.keyHint}">
-                <span class="sc-drum-pad-key">${pad.keyHint} · ${repeatRateLabel}</span>
+                <span class="sc-drum-pad-key">${isLatched ? 'TAPE HOLD' : `${pad.keyHint} · ${repeatRateLabel}`}</span>
                 <strong class="sc-drum-pad-name">${escapeHtml(customName ? customName.slice(0, 10) : pad.label)}</strong>
                 <span class="sc-drum-pad-vel-track" aria-hidden="true">
                   <span class="sc-drum-pad-vel-fill"></span>
@@ -3570,6 +4106,9 @@ export class SpectralCockpitUI {
           </div>
 
           <div class="sc-minimal-topbar-right">
+            <button type="button" class="sc-mono-btn sc-mono-btn--red sc-touch-btn" data-tactile-press="1" data-stop-hold="1" title="Stop all 3-tap Hold & Tape Slowdown">
+              STOP HOLD
+            </button>
             <button type="button" class="sc-route-btn sc-route-btn--play sc-touch-btn ${b.playing ? 'is-active' : ''}" data-tactile-press="1" data-builder-play="1">
               ${b.playing ? 'STOP' : 'PLAY'}
             </button>
@@ -3818,11 +4357,14 @@ export class SpectralCockpitUI {
         : this.synthVoicingMode === 'POWER'
           ? '5TH'
           : 'CHORD';
-    const actionHint = this.synthHoldLatch
-      ? 'TAP LATCH'
-      : this.synthArpLoopRate > 0
-        ? `HOLD 1/${this.synthArpLoopRate}`
-        : 'HOLD PLAY';
+    const isTapeSlow = this.engine.isSynthTapeSlowdownActive();
+    const actionHint = isTapeSlow
+      ? 'TAPE HOLD'
+      : this.synthHoldLatch
+        ? '1× · 2×OFF · 3×TAPE'
+        : this.synthArpLoopRate > 0
+          ? `1/${this.synthArpLoopRate} · 3×TAPE`
+          : '1× · 2×OFF · 3×HOLD';
 
     const polySynthHTML = `
       <section class="sc-synth-status-strip">
@@ -3933,8 +4475,8 @@ export class SpectralCockpitUI {
         ${Array.from({ length: 8 }, (_, idx) => {
           const isHot = sm.activeSliceIndex === idx;
           return `
-            <button type="button" class="sc-sampler-pad sc-sampler-pad--edjing ${isHot ? 'is-active' : ''}" data-sampler-slice="${idx}">
-              <span class="sc-sampler-pad-idx">0${idx + 1} · ${sm.playbackMode === 'loop' ? 'HOLD LOOP' : 'TAP / HOLD'}</span>
+            <button type="button" class="sc-sampler-pad sc-sampler-pad--edjing ${isHot ? 'is-active' : ''}" data-sampler-slice="${idx}" title="1 Tap = Normal · 2 Taps = Off · 3 Taps = Hold & Tape Slowdown">
+              <span class="sc-sampler-pad-idx">0${idx + 1} · ${isHot && isTapeSlow ? 'TAPE HOLD' : '1× · 2×OFF · 3×HOLD'}</span>
               <strong class="sc-sampler-pad-label">SLICE ${idx + 1}</strong>
             </button>`;
         }).join('')}
@@ -3982,8 +4524,8 @@ export class SpectralCockpitUI {
             `
                 : ''
             }
-            <button type="button" class="sc-mono-btn sc-mono-btn--red sc-touch-btn" data-tactile-press="1" data-synth-panic="1" title="Stop all active synth/sampler voices">
-              STOP
+            <button type="button" class="sc-mono-btn sc-mono-btn--red sc-touch-btn" data-tactile-press="1" data-stop-hold="1" data-synth-panic="1" title="Stop Hold & silence all active voices">
+              STOP HOLD
             </button>
           </div>
         </header>
@@ -4007,31 +4549,29 @@ export class SpectralCockpitUI {
       `ARTSS_Mix_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.wav`;
 
     const isLocal = this.crateSource === 'LOCAL';
-    const localItems = this.localCrate.getFilteredItems();
+    const localItems = this.localCrate.getFilteredItems().filter((it) => it.kind !== 'pattern');
 
     const localCats: { id: LocalCrateFilter; label: string }[] = [
-      { id: 'ALL', label: 'All' },
-      { id: 'TRACKS', label: 'Tracks' },
-      { id: 'MIXES', label: 'Mixes' },
-      { id: 'PATTERNS', label: 'Patterns' },
-      { id: 'SESSIONS', label: 'Sessions' },
+      { id: 'ALL', label: this.t('Все', 'All') },
+      { id: 'TRACKS', label: this.t('Треки', 'Tracks') },
+      { id: 'MIXES', label: this.t('Миксы', 'Mixes') },
+      { id: 'SESSIONS', label: this.t('Сессии', 'Sessions') },
     ];
 
     const driveCats: { id: DriveItemCategory; label: string }[] = [
-      { id: 'ALL', label: 'All' },
-      { id: 'TRACKS', label: 'Tracks' },
-      { id: 'RECORDINGS', label: 'Mixes' },
-      { id: 'BUILDER_PRESETS', label: 'Patterns' },
-      { id: 'SESSIONS', label: 'Sessions' },
+      { id: 'ALL', label: this.t('Все', 'All') },
+      { id: 'TRACKS', label: this.t('Треки', 'Tracks') },
+      { id: 'RECORDINGS', label: this.t('Миксы', 'Mixes') },
+      { id: 'SESSIONS', label: this.t('Сессии', 'Sessions') },
     ];
 
     this.viewHost.innerHTML = `
       <div class="sc-drive-layout sc-minimal-workspace sc-edjing-workspace">
         <!-- ULTRA-CLEAN CRATE HEADER WITH COMPACT THEME SWATCHES -->
         <header class="sc-minimal-topbar sc-minimal-topbar--edjing sc-crate-topbar">
-          <div class="sc-seg-group sc-seg-group--touch" role="tablist" aria-label="Crate source">
+          <div class="sc-seg-group sc-seg-group--touch" role="tablist" aria-label="${this.t('Источник фонотеки', 'Crate source')}">
             <button type="button" class="sc-seg-btn ${isLocal ? 'is-active' : ''}" data-crate-source="LOCAL">
-              Offline · ${lc.items.length}
+              ${this.t('Офлайн', 'Offline')} · ${lc.items.filter((it) => it.kind !== 'pattern').length}
             </button>
             <button type="button" class="sc-seg-btn ${!isLocal ? 'is-active' : ''}" data-crate-source="DRIVE">
               Drive
@@ -4042,15 +4582,16 @@ export class SpectralCockpitUI {
             ${
               isLocal
                 ? `
-                  <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-load-deck="A">+ Deck A</button>
-                  <button type="button" class="sc-mono-btn sc-mono-btn--b sc-touch-btn" data-load-deck="B">+ Deck B</button>
+                  <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-load-deck="A">${this.t('+ В Деку A', '+ Deck A')}</button>
+                  <button type="button" class="sc-mono-btn sc-mono-btn--b sc-touch-btn" data-load-deck="B">${this.t('+ В Деку B', '+ Deck B')}</button>
+                  <button type="button" class="sc-mono-btn sc-touch-btn" data-set-batch-upload="1" title="${this.t('Пакетная загрузка нескольких треков сразу в Авто-DJ Сет', 'Batch load multiple tracks directly into Auto-DJ Set')}">${this.t('+ В Сет (10)', '+ Set Tracks')}</button>
                 `
                 : ds.needsAuth
                   ? renderGoogleSignInButtonHTML(ds.isSigningIn)
                   : `
-                    <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-drive-upload-audio="1" ${ds.isBusy || ds.isSigningIn ? 'disabled' : ''}>+ Upload</button>
-                    <button type="button" class="sc-mono-btn sc-touch-btn" data-drive-refresh="1" ${ds.isLoadingFiles || ds.isBusy ? 'disabled' : ''}>Refresh</button>
-                    <button type="button" class="sc-mono-btn sc-touch-btn" data-drive-signout="1">Sign Out</button>
+                    <button type="button" class="sc-mono-btn sc-mono-btn--a sc-touch-btn" data-drive-upload-audio="1" ${ds.isBusy || ds.isSigningIn ? 'disabled' : ''}>${this.t('+ Загрузить', '+ Upload')}</button>
+                    <button type="button" class="sc-mono-btn sc-touch-btn" data-drive-refresh="1" ${ds.isLoadingFiles || ds.isBusy ? 'disabled' : ''}>${this.t('Обновить', 'Refresh')}</button>
+                    <button type="button" class="sc-mono-btn sc-touch-btn" data-drive-signout="1">${this.t('Выйти', 'Sign Out')}</button>
                   `
             }
           </div>
@@ -4077,7 +4618,7 @@ export class SpectralCockpitUI {
                       type="text"
                       class="sc-drive-input"
                       data-el="local-search-input"
-                      placeholder="Search tracks, mixes, patterns…"
+                      placeholder="${this.t('Поиск треков, миксов, сессий…', 'Search tracks, mixes, sessions…')}"
                       value="${escapeHtml(lc.searchQuery)}"
                     />
                   </div>
@@ -4087,8 +4628,8 @@ export class SpectralCockpitUI {
                       localItems.length === 0
                         ? `
                           <div class="sc-drive-empty">
-                            <strong>Your Offline Crate is ready</strong>
-                            <span>Add any MP3, WAV, M4A, FLAC, or MP4 track to play and keep it saved locally.</span>
+                            <strong>${this.t('Офлайн-фонотека готова', 'Your Offline Crate is ready')}</strong>
+                            <span>${this.t('Добавьте любой MP3, WAV, M4A, FLAC или MP4 трек — он сохранится локально для Деки A, Деки B и 10-трекового Авто-DJ сета.', 'Add any MP3, WAV, M4A, FLAC, or MP4 track to play on Deck A, Deck B, or the 10-Track Auto-DJ Set.')}</span>
                           </div>
                         `
                         : localItems.map((item, idx) => this.renderLocalCrateRowHTML(item, idx)).join('')
@@ -4099,8 +4640,8 @@ export class SpectralCockpitUI {
                   <div class="sc-drive-controls">
                     <div class="sc-drive-filter-bar">
                       <div class="sc-drive-scopes">
-                        <button type="button" class="sc-scope-btn ${ds.scopeFilter === 'COCKPIT_FOLDER' ? 'is-active' : ''}" data-drive-scope="COCKPIT_FOLDER">Crate</button>
-                        <button type="button" class="sc-scope-btn ${ds.scopeFilter === 'ALL_DRIVE' ? 'is-active' : ''}" data-drive-scope="ALL_DRIVE">All Drive</button>
+                        <button type="button" class="sc-scope-btn ${ds.scopeFilter === 'COCKPIT_FOLDER' ? 'is-active' : ''}" data-drive-scope="COCKPIT_FOLDER">${this.t('Фонотека', 'Crate')}</button>
+                        <button type="button" class="sc-scope-btn ${ds.scopeFilter === 'ALL_DRIVE' ? 'is-active' : ''}" data-drive-scope="ALL_DRIVE">${this.t('Весь Drive', 'All Drive')}</button>
                       </div>
                       <div class="sc-drive-cats">
                         ${driveCats
@@ -4118,10 +4659,10 @@ export class SpectralCockpitUI {
                         type="text"
                         class="sc-drive-input"
                         data-el="drive-search-input"
-                        placeholder="Search Google Drive…"
+                        placeholder="${this.t('Поиск в Google Drive…', 'Search Google Drive…')}"
                         value="${escapeHtml(ds.searchQuery)}"
                       />
-                      <button type="button" class="sc-mono-btn sc-mono-btn--a" data-drive-search-btn="1" ${ds.needsAuth ? 'disabled' : ''}>Find</button>
+                      <button type="button" class="sc-mono-btn sc-mono-btn--a" data-drive-search-btn="1" ${ds.needsAuth ? 'disabled' : ''}>${this.t('Найти', 'Find')}</button>
                     </div>
                   </div>
 
@@ -4130,8 +4671,8 @@ export class SpectralCockpitUI {
                       ds.needsAuth
                         ? `
                           <div class="sc-drive-auth-card">
-                            <h3>Google Drive Sync</h3>
-                            <p>Connect your Google Drive to access cloud tracks, mixes, and session backups.</p>
+                            <h3>${this.t('Синхронизация с Google Drive', 'Google Drive Sync')}</h3>
+                            <p>${this.t('Подключите Google Drive для доступа к облачным трекам, записанным миксам и резервным копиям сессий.', 'Connect your Google Drive to access cloud tracks, mixes, and session backups.')}</p>
                             <div class="sc-drive-auth-cta">
                               ${renderGoogleSignInButtonHTML(ds.isSigningIn)}
                             </div>
@@ -4140,8 +4681,8 @@ export class SpectralCockpitUI {
                         : ds.files.length === 0
                           ? `
                             <div class="sc-drive-empty">
-                              <strong>No files found</strong>
-                              <span>Upload a track or switch scope to All Drive.</span>
+                              <strong>${this.t('Файлы не найдены', 'No files found')}</strong>
+                              <span>${this.t('Загрузите трек или переключите фильтр на «Весь Drive».', 'Upload a track or switch scope to All Drive.')}</span>
                             </div>
                           `
                           : ds.files.map((item, idx) => this.renderDriveFileRowHTML(item, idx)).join('')
@@ -4155,13 +4696,13 @@ export class SpectralCockpitUI {
           <aside class="sc-drive-studio-col">
             <div class="sc-studio-card">
               <div class="sc-studio-card-head">
-                <span class="sc-studio-k sc-studio-k--red">Master Recorder</span>
+                <span class="sc-studio-k sc-studio-k--red">${this.t('Запись мастер-микса', 'Master Recorder')}</span>
                 <span class="sc-studio-timer ${rec.isRecording ? 'is-rec' : ''}" data-el="drive-rec-timer">
-                  ${rec.isRecording ? `● ${formatTime(rec.durationSec)}` : rec.lastRecordingBlob ? formatTime(rec.durationSec) : 'Ready'}
+                  ${rec.isRecording ? `● ${formatTime(rec.durationSec)}` : rec.lastRecordingBlob ? formatTime(rec.durationSec) : this.t('Готов', 'Ready')}
                 </span>
               </div>
               <button type="button" class="sc-rec-toggle-btn ${rec.isRecording ? 'is-recording' : ''}" data-drive-rec-toggle="1">
-                ${rec.isRecording ? '■ Stop Recording' : '● Record Master WAV'}
+                ${rec.isRecording ? this.t('■ Остановить запись', '■ Stop Recording') : this.t('● Записать Мастер WAV', '● Record Master WAV')}
               </button>
               ${
                 rec.lastRecordingUrl
@@ -4179,17 +4720,12 @@ export class SpectralCockpitUI {
 
             <div class="sc-studio-card">
               <div class="sc-studio-card-head">
-                <span class="sc-studio-k">Save Snapshot</span>
+                <span class="sc-studio-k">${this.t('Снимок DJ-сессии', 'Save DJ Session')}</span>
                 <span class="sc-meta-inline">${s.decks.A.bpm.toFixed(0)} BPM</span>
               </div>
               <div class="sc-studio-row">
-                <input type="text" class="sc-drive-input" data-el="preset-name-input" value="${escapeHtml(this.draftPresetName)}" placeholder="Groove pattern name" />
-                <button type="button" class="sc-mono-btn" data-local-save-preset="1">Local</button>
-                <button type="button" class="sc-mono-btn sc-mono-btn--a" data-drive-save-preset="1" ${ds.isBusy || ds.isSigningIn ? 'disabled' : ''}>Drive</button>
-              </div>
-              <div class="sc-studio-row">
-                <input type="text" class="sc-drive-input" data-el="session-name-input" value="${escapeHtml(this.draftSessionName)}" placeholder="Session snapshot name" />
-                <button type="button" class="sc-mono-btn" data-local-save-session="1">Local</button>
+                <input type="text" class="sc-drive-input" data-el="session-name-input" value="${escapeHtml(this.draftSessionName)}" placeholder="${this.t('Название DJ-сессии', 'Session snapshot name')}" />
+                <button type="button" class="sc-mono-btn" data-local-save-session="1">${this.t('Локально', 'Local')}</button>
                 <button type="button" class="sc-mono-btn sc-mono-btn--a" data-drive-save-session="1" ${ds.isBusy || ds.isSigningIn ? 'disabled' : ''}>Drive</button>
               </div>
             </div>
@@ -4216,21 +4752,20 @@ export class SpectralCockpitUI {
 
         <div class="sc-drive-file-actions">
           ${
-            item.kind === 'pattern'
-              ? `<button type="button" class="sc-fbtn sc-fbtn--violet" data-local-load-pattern="${escapeHtml(item.id)}">Load</button>`
-              : item.kind === 'session'
-                ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-local-load-session="${escapeHtml(item.id)}">Restore</button>`
-                : `
-                <button type="button" class="sc-fbtn sc-fbtn--a" data-local-load-a="${escapeHtml(item.id)}">A</button>
-                <button type="button" class="sc-fbtn sc-fbtn--b" data-local-load-b="${escapeHtml(item.id)}">B</button>
+            item.kind === 'session'
+              ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-local-load-session="${escapeHtml(item.id)}">${this.t('Восст.', 'Restore')}</button>`
+              : `
+                <button type="button" class="sc-fbtn sc-fbtn--a" data-local-load-a="${escapeHtml(item.id)}" title="${this.t('Загрузить в Деку A', 'Load into Deck A')}">A</button>
+                <button type="button" class="sc-fbtn sc-fbtn--b" data-local-load-b="${escapeHtml(item.id)}" title="${this.t('Загрузить в Деку B', 'Load into Deck B')}">B</button>
+                <button type="button" class="sc-fbtn sc-fbtn--violet" data-local-load-set="${escapeHtml(item.id)}" title="${this.t('Отправить трек в очередь 10-трекового Авто-DJ сета', 'Add track to 10-Track Auto-DJ Set queue')}">${this.t('→ СЕТ', '→ SET')}</button>
                 ${
                   item.kind === 'mix'
-                    ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-local-export-item="${escapeHtml(item.id)}" title="Download WAV">↓</button>`
+                    ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-local-export-item="${escapeHtml(item.id)}" title="${this.t('Скачать WAV', 'Download WAV')}">↓</button>`
                     : ''
                 }
               `
           }
-          <button type="button" class="sc-fbtn sc-fbtn--del" data-local-delete="${escapeHtml(item.id)}" title="Remove">✕</button>
+          <button type="button" class="sc-fbtn sc-fbtn--del" data-local-delete="${escapeHtml(item.id)}" title="${this.t('Удалить', 'Remove')}">✕</button>
         </div>
       </div>
     `;
@@ -4246,7 +4781,11 @@ export class SpectralCockpitUI {
       cType === 'recording' || item.name.startsWith('Spectral_Mix_') || item.name.startsWith('ARTSS_Mix_');
 
     const sizeStr = formatBytes(item.size);
-    const kindStr = isPreset ? 'Pattern' : isSession ? 'Session' : isRecording ? 'Mix WAV' : 'Audio';
+    const kindStr = isSession
+      ? this.t('Сессия', 'Session')
+      : isRecording
+        ? this.t('Микс WAV', 'Mix WAV')
+        : this.t('Аудио', 'Audio');
     const kindKey = isPreset ? 'pattern' : isSession ? 'session' : isRecording ? 'mix' : 'track';
 
     return `
@@ -4259,16 +4798,14 @@ export class SpectralCockpitUI {
 
         <div class="sc-drive-file-actions">
           ${
-            isPreset
-              ? `<button type="button" class="sc-fbtn sc-fbtn--violet" data-drive-load-preset="${escapeHtml(item.id)}">Load</button>`
-              : isSession
-                ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-drive-load-session="${escapeHtml(item.id)}">Restore</button>`
-                : `
-                  <button type="button" class="sc-fbtn sc-fbtn--a" data-drive-load-a="${escapeHtml(item.id)}">A</button>
-                  <button type="button" class="sc-fbtn sc-fbtn--b" data-drive-load-b="${escapeHtml(item.id)}">B</button>
-                `
+            isSession
+              ? `<button type="button" class="sc-fbtn sc-fbtn--green" data-drive-load-session="${escapeHtml(item.id)}">${this.t('Восст.', 'Restore')}</button>`
+              : `
+                <button type="button" class="sc-fbtn sc-fbtn--a" data-drive-load-a="${escapeHtml(item.id)}">A</button>
+                <button type="button" class="sc-fbtn sc-fbtn--b" data-drive-load-b="${escapeHtml(item.id)}">B</button>
+              `
           }
-          <button type="button" class="sc-fbtn sc-fbtn--del" data-drive-delete="${escapeHtml(item.id)}" title="Delete from Google Drive">✕</button>
+          <button type="button" class="sc-fbtn sc-fbtn--del" data-drive-delete="${escapeHtml(item.id)}" title="${this.t('Удалить из Google Drive', 'Delete from Google Drive')}">✕</button>
         </div>
       </div>
     `;
@@ -4863,7 +5400,7 @@ export class SpectralCockpitUI {
       btn.addEventListener('pointercancel', cancelHold);
     });
 
-    // Live Beat-Loop / Momentary Slip-Roll Pads (Tap = toggle loop, Hold > 220ms = Slip Roll)
+    // Live Beat-Loop / Momentary Slip-Roll Pads (1× = normal loop, 2× = turn off, 3× = hold + tape slowdown, Hold > 220ms = Slip Roll)
     root.querySelectorAll<HTMLElement>('[data-deck-loop]').forEach((btn) => {
       const [deckRaw, beatsRaw] = (btn.dataset.deckLoop ?? '').split(':');
       const deck = deckRaw as DeckId;
@@ -4887,7 +5424,30 @@ export class SpectralCockpitUI {
           rolling = false;
           this.engine.endLoopRoll(deck);
         } else if (triggerTap) {
-          this.engine.toggleLoop(deck, beats);
+          const tapCount = this.registerMultiTap(`deck-loop:${deck}:${beats}`);
+          if (tapCount === 2) {
+            this.engine.toggleLoop(deck, 0);
+            if (this.engine.state.decks[deck].tapeHoldSlowdown) {
+              void this.engine.playDeck(deck);
+            }
+            this.showToast(`Deck ${deck} Loop OFF`, 'cyan');
+          } else if (tapCount === 3) {
+            if (this.engine.state.decks[deck].loopBeats !== beats) {
+              this.engine.toggleLoop(deck, beats);
+            }
+            this.engine.triggerTapeHoldSlowdown(deck);
+            this.showToast(`Deck ${deck} · 3× Tape Hold Slowdown (Warm Bass)`, deck === 'A' ? 'cyan' : 'orange');
+          } else {
+            if (this.engine.state.decks[deck].tapeHoldSlowdown) {
+              void this.engine.playDeck(deck);
+            }
+            if (this.engine.state.decks[deck].loopBeats !== beats) {
+              this.engine.toggleLoop(deck, beats);
+            }
+          }
+          if (this.deckInlineTab[deck] === 'LOOP') {
+            this.syncDeckInlineSheetDom(deck);
+          }
         }
       };
 
@@ -5215,6 +5775,30 @@ export class SpectralCockpitUI {
       });
     });
 
+    // 4-Mode Pioneer DJ Stage Switcher (DECKS · VERTICAL_WAVE · ROTARY_MIXER · XY_FX)
+    root.querySelectorAll<HTMLElement>('[data-pioneer-mode]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const nextMode = btn.dataset.pioneerMode as PioneerStageMode;
+        if (nextMode && nextMode !== this.pioneerStageMode) {
+          this.pioneerStageMode = nextMode;
+          this.renderActiveView();
+        }
+      });
+    });
+
+    // Instant Club Bass Swap A ⇄ B inside Rotary Mixer mode
+    root.querySelectorAll<HTMLElement>('[data-swap-bass]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const owner = this.engine.swapBassStems();
+        this.showToast(
+          this.t(`Саб-бас передан на Деку ${owner}`, `Sub-Bass swapped to Deck ${owner}`),
+          owner === 'A' ? 'cyan' : 'orange'
+        );
+      });
+    });
+
     // Mobile Deck Focus Mode Switcher (iPhone Portrait in CONTROL view)
     root.querySelectorAll<HTMLElement>('[data-mobile-ctrl]').forEach((btn) => {
       btn.addEventListener('pointerdown', (e) => {
@@ -5305,25 +5889,40 @@ export class SpectralCockpitUI {
       if (brakeDeck && (act === 'play-A' || act === 'play-B')) {
         let holdTimer = 0;
         let brakedOnHold = false;
-        let startedOnDown = false;
 
         el.addEventListener('pointerdown', (e) => {
           e.preventDefault();
           el.setPointerCapture(e.pointerId);
           brakedOnHold = false;
-          startedOnDown = false;
-          const d = this.engine.state.decks[brakeDeck];
-          if (!d.isPlaying || d.isBraking) {
-            // Instant zero-latency playback launch
-            startedOnDown = true;
-            void this.engine.playDeck(brakeDeck);
+          const tapCount = this.registerMultiTap(`deck-play:${brakeDeck}`);
+
+          if (tapCount === 2) {
+            // 2 taps = Turn OFF
+            this.engine.pauseDeck(brakeDeck);
+            el.textContent = 'PLAY';
+            this.showToast(`Deck ${brakeDeck} · 2× OFF`, 'cyan');
             return;
           }
+
+          if (tapCount === 3) {
+            // 3 taps = Hold + Automatic Tape Slowdown (louder bass, quieter highs)
+            this.engine.triggerTapeHoldSlowdown(brakeDeck);
+            el.textContent = 'TAPE HOLD';
+            this.showToast(
+              `Deck ${brakeDeck} · 3× Tape Hold Slowdown`,
+              brakeDeck === 'A' ? 'cyan' : 'orange'
+            );
+            return;
+          }
+
+          // 1 tap = Normal Play (or hold > 260ms for Vinyl Brake)
+          void this.engine.playDeck(brakeDeck);
+          el.textContent = 'PAUSE';
           holdTimer = window.setTimeout(() => {
             holdTimer = 0;
             brakedOnHold = true;
             this.engine.triggerVinylBrake(brakeDeck);
-          }, 240);
+          }, 260);
         });
 
         const releasePlay = (e: PointerEvent) => {
@@ -5333,9 +5932,9 @@ export class SpectralCockpitUI {
           if (holdTimer) {
             window.clearTimeout(holdTimer);
             holdTimer = 0;
-            if (!startedOnDown && !brakedOnHold) {
-              this.engine.pauseDeck(brakeDeck);
-            }
+          }
+          if (brakedOnHold) {
+            el.textContent = 'PLAY';
           }
         };
 
@@ -5583,12 +6182,23 @@ export class SpectralCockpitUI {
     root.querySelectorAll<HTMLElement>('[data-fx-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.setFxCategory(btn.dataset.fxCat as FxCategory);
+        if (this.activeView === 'CONTROL' && this.pioneerStageMode === 'XY_FX') {
+          this.renderActiveView();
+        }
       });
     });
     root.querySelectorAll<HTMLElement>('[data-fx-trigger]').forEach((btn) => {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        this.engine.triggerFx(btn.dataset.fxTrigger as ActiveFxName);
+        const fxId = btn.dataset.fxTrigger as ActiveFxName;
+        this.engine.triggerFx(fxId);
+        if (this.activeView === 'CONTROL' && this.pioneerStageMode === 'XY_FX') {
+          root.querySelectorAll<HTMLElement>('[data-fx-trigger]').forEach((card) => {
+            const active = this.engine.state.activeFx === card.dataset.fxTrigger;
+            card.classList.toggle('is-active', active);
+            card.querySelector('.sc-pioneer-fx-led')?.classList.toggle('is-on', active);
+          });
+        }
       });
     });
     const riserSlider = root.querySelector<HTMLInputElement>('[data-el="riser-slider"]');
@@ -5990,7 +6600,29 @@ export class SpectralCockpitUI {
       bindCachedPointerDrag(padEl, {
         onStart: (s) => {
           triggerTactilePress(padEl, 0.95);
-          this.engine.startPadHold(idx, velocityFromSample(s.nyInv, s.event.pressure));
+          const vel = velocityFromSample(s.nyInv, s.event.pressure);
+          const tapCount = this.registerMultiTap(`drum-pad:${idx}`);
+          const keyBadge = padEl.querySelector<HTMLElement>('.sc-drum-pad-key');
+          if (tapCount === 2) {
+            this.engine.stopDrumPadHold(idx);
+            padEl.classList.remove('is-active');
+            if (keyBadge) keyBadge.textContent = `${DRUM_PADS[idx]?.keyHint ?? ''} · OFF`;
+            this.showToast(`${DRUM_PADS[idx]?.label ?? 'Pad'} · 2× OFF`, 'cyan');
+            return;
+          }
+          if (tapCount === 3) {
+            this.engine.latchDrumPadTapeHold(idx, vel);
+            padEl.classList.add('is-active');
+            if (keyBadge) keyBadge.textContent = 'TAPE HOLD · SLOW';
+            this.showToast(`${DRUM_PADS[idx]?.label ?? 'Pad'} · 3× Tape Hold Slowdown`, 'orange');
+            return;
+          }
+          // 1 tap = normal hit
+          if (this.engine.isDrumPadLatched(idx)) {
+            this.engine.stopDrumPadHold(idx);
+            padEl.classList.remove('is-active');
+          }
+          this.engine.startPadHold(idx, vel);
         },
         onMove: (s) => {
           this.engine.updatePadHoldVelocity(idx, velocityFromSample(s.nyInv, s.event.pressure));
@@ -6028,6 +6660,11 @@ export class SpectralCockpitUI {
     root.querySelectorAll<HTMLElement>('[data-local-load-b]').forEach((btn) => {
       btn.addEventListener('click', () => {
         void this.handleLoadLocalCrateItem(btn.dataset.localLoadB!, 'B');
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-local-load-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.handleLoadLocalCrateItemToSet(btn.dataset.localLoadSet!);
       });
     });
     root.querySelectorAll<HTMLElement>('[data-local-load-pattern]').forEach((btn) => {
@@ -6286,17 +6923,19 @@ export class SpectralCockpitUI {
         this.engine.setSynthScaleLock(btn.dataset.synthScale as SynthScaleMode);
       });
     });
-    root.querySelectorAll<HTMLElement>('[data-synth-panic]').forEach((btn) => {
+    root.querySelectorAll<HTMLElement>('[data-stop-hold], [data-synth-panic]').forEach((btn) => {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         this.stopSynthArpLoop();
+        this.synthHoldLatch = false;
         this.synthLatchedMidis = [];
         this.synthLatchedPadIdx = -1;
-        this.engine.synthAllNotesOff();
+        this.engine.stopAllHoldSlowdowns();
         root
-          .querySelectorAll<HTMLElement>('[data-synth-pad]')
+          .querySelectorAll<HTMLElement>('[data-synth-pad], [data-sampler-slice], [data-drum-pad]')
           .forEach((p) => p.classList.remove('is-active'));
-        this.showToast('All Synth voices silenced', 'violet');
+        this.showToast('Stop Hold · All held sounds silenced', 'violet');
+        this.renderActiveView();
       });
     });
 
@@ -6390,20 +7029,29 @@ export class SpectralCockpitUI {
         if (!hit) return;
         e.preventDefault();
 
-        // In HOLD LATCH mode, tapping the already-latched pad turns it off
-        if (this.synthHoldLatch && this.synthLatchedPadIdx === hit.idx && activePadPointers.size === 0) {
+        const tapCount = this.registerMultiTap(`synth-pad:${hit.idx}`);
+        const modeBadge = hit.el.querySelector<HTMLElement>('.sc-synth-pad-mode');
+
+        // 2 Taps = Turn OFF / Stop Hold
+        if (tapCount === 2) {
           this.stopSynthArpLoop();
+          this.engine.setSynthTapeSlowdown(false, 1.0);
           for (const m of this.synthLatchedMidis) {
+            this.engine.synthNoteOff(m);
+          }
+          for (const m of hit.midis) {
             this.engine.synthNoteOff(m);
           }
           this.synthLatchedMidis = [];
           this.synthLatchedPadIdx = -1;
           hit.el.classList.remove('is-active');
+          if (modeBadge) modeBadge.textContent = 'OFF';
+          this.showToast(`Pad ${hit.el.dataset.padLabel ?? hit.idx + 1} · 2× OFF`, 'cyan');
           return;
         }
 
         // Release any previous latched notes when pressing a new pad
-        if (this.synthLatchedMidis.length > 0) {
+        if (this.synthLatchedMidis.length > 0 && this.synthLatchedPadIdx !== hit.idx) {
           this.stopSynthArpLoop();
           for (const m of this.synthLatchedMidis) {
             this.engine.synthNoteOff(m);
@@ -6413,12 +7061,36 @@ export class SpectralCockpitUI {
             .forEach((p) => p.classList.remove('is-active'));
         }
 
+        // 3 Taps = Hold + Automatic Tape Slowdown (louder lows, quieter highs)
+        if (tapCount === 3) {
+          padMatrixEl.setPointerCapture(e.pointerId);
+          activePadPointers.set(e.pointerId, { idx: hit.idx, midis: hit.midis, el: hit.el });
+          hit.el.classList.add('is-active');
+          this.synthLatchedMidis = [...hit.midis];
+          this.synthLatchedPadIdx = hit.idx;
+          triggerPadNotes(hit.midis);
+          this.engine.setSynthTapeSlowdown(true, 0.68);
+          if (modeBadge) modeBadge.textContent = 'TAPE HOLD';
+          this.showToast(
+            `Pad ${hit.el.dataset.padLabel ?? hit.idx + 1} · 3× Tape Hold Slowdown`,
+            'orange'
+          );
+          return;
+        }
+
+        // 1 Tap = Normal Play (100% tape speed)
+        this.engine.setSynthTapeSlowdown(false, 1.0);
         padMatrixEl.setPointerCapture(e.pointerId);
         activePadPointers.set(e.pointerId, { idx: hit.idx, midis: hit.midis, el: hit.el });
         hit.el.classList.add('is-active');
         if (this.synthHoldLatch) {
           this.synthLatchedMidis = [...hit.midis];
           this.synthLatchedPadIdx = hit.idx;
+          if (modeBadge) modeBadge.textContent = 'HOLD ON';
+        } else {
+          this.synthLatchedMidis = [];
+          this.synthLatchedPadIdx = -1;
+          if (modeBadge) modeBadge.textContent = '1× · 2×OFF · 3×HOLD';
         }
         triggerPadNotes(hit.midis);
       });
@@ -6428,21 +7100,24 @@ export class SpectralCockpitUI {
         if (!prev) return;
         const hit = findPadAt(e.clientX, e.clientY);
         if (!hit || hit.el === prev.el) return;
-        if (!isElHeldByOtherPad(prev.el, e.pointerId)) {
+        if (!isElHeldByOtherPad(prev.el, e.pointerId) && this.synthLatchedPadIdx !== prev.idx) {
           prev.el.classList.remove('is-active');
         }
         for (const m of prev.midis) {
-          if (!isMidiHeldByOtherPad(m, e.pointerId)) {
+          if (!isMidiHeldByOtherPad(m, e.pointerId) && !this.synthLatchedMidis.includes(m)) {
             this.engine.synthNoteOff(m);
           }
         }
         activePadPointers.set(e.pointerId, { idx: hit.idx, midis: hit.midis, el: hit.el });
         hit.el.classList.add('is-active');
-        if (this.synthHoldLatch) {
+        if (this.synthHoldLatch || this.engine.isSynthTapeSlowdownActive()) {
           this.synthLatchedMidis = [...hit.midis];
           this.synthLatchedPadIdx = hit.idx;
         }
         triggerPadNotes(hit.midis);
+        if (this.engine.isSynthTapeSlowdownActive()) {
+          this.engine.setSynthTapeSlowdown(true, 0.68);
+        }
       });
 
       const releasePad = (e: PointerEvent) => {
@@ -6453,8 +7128,8 @@ export class SpectralCockpitUI {
           padMatrixEl.releasePointerCapture(e.pointerId);
         }
 
-        if (this.synthHoldLatch && this.synthLatchedPadIdx === entry.idx) {
-          // Keep playing hands-free when Hold Latch is active!
+        if (this.synthLatchedPadIdx === entry.idx) {
+          // Keep playing hands-free when latched via 3 taps or Hold Latch!
           if (activePadPointers.size === 0) cachedPads = [];
           return;
         }
@@ -6514,16 +7189,48 @@ export class SpectralCockpitUI {
     });
     root.querySelectorAll<HTMLElement>('[data-sampler-slice]').forEach((padEl) => {
       const sliceIdx = Number(padEl.dataset.samplerSlice);
+      let sliceLatched = false;
       bindCachedPointerDrag(padEl, {
         onStart: (s) => {
           const relY = Math.max(0.25, Math.min(1, s.nyInv));
-          padEl.classList.add('is-active');
           triggerTactilePress(padEl, 0.95);
-          void this.engine.triggerSamplerSlice(sliceIdx, 0.4 + relY * 0.6);
+          const tapCount = this.registerMultiTap(`sampler-slice:${sliceIdx}`);
+          const idxBadge = padEl.querySelector<HTMLElement>('.sc-sampler-pad-idx');
+
+          if (tapCount === 2) {
+            sliceLatched = false;
+            this.engine.stopSamplerSlices();
+            padEl.classList.remove('is-active');
+            if (idxBadge) idxBadge.textContent = `0${sliceIdx + 1} · OFF`;
+            this.showToast(`Slice ${sliceIdx + 1} · 2× OFF`, 'cyan');
+            return;
+          }
+
+          if (tapCount === 3) {
+            sliceLatched = true;
+            root
+              .querySelectorAll<HTMLElement>('[data-sampler-slice]')
+              .forEach((p) => p.classList.remove('is-active'));
+            padEl.classList.add('is-active');
+            if (idxBadge) idxBadge.textContent = `0${sliceIdx + 1} · TAPE HOLD`;
+            void this.engine.triggerSamplerSlice(sliceIdx, 0.4 + relY * 0.6, true);
+            this.showToast(`Slice ${sliceIdx + 1} · 3× Tape Hold Slowdown`, 'orange');
+            return;
+          }
+
+          sliceLatched = false;
+          this.engine.setSynthTapeSlowdown(false, 1.0);
+          padEl.classList.add('is-active');
+          if (idxBadge) idxBadge.textContent = `0${sliceIdx + 1} · 1× · 2×OFF · 3×HOLD`;
+          void this.engine.triggerSamplerSlice(sliceIdx, 0.4 + relY * 0.6, false);
         },
         onEnd: () => {
-          padEl.classList.remove('is-active');
           releaseTactilePress(padEl, 0.95);
+          if (sliceLatched) {
+            // Keep looping in 3-tap Tape Hold Slowdown mode
+            return;
+          }
+          padEl.classList.remove('is-active');
           this.engine.releaseSamplerSlice(sliceIdx);
         },
       });
@@ -6602,6 +7309,29 @@ export class SpectralCockpitUI {
     this.showToast(
       `Deck ${deckId}: ${d.title} · ${d.bpm.toFixed(1)} BPM · ${d.key}`,
       deckId === 'A' ? 'cyan' : 'orange'
+    );
+  }
+
+  private async handleLoadLocalCrateItemToSet(id: string): Promise<void> {
+    const res = await this.localCrate.getItemWithBlob(id);
+    if (!res) {
+      this.showToast(
+        this.t('Не удалось загрузить файл из фонотеки', 'Could not read offline audio blob from IndexedDB'),
+        'red'
+      );
+      return;
+    }
+    const file = new File([res.blob], res.meta.name, { type: res.meta.mimeType });
+    const set = this.engine.state.tenTrackSet;
+    const customBrokenIdx = set.tracks.findIndex((tr, idx) => idx !== set.activeIndex && !tr.isCustomFile);
+    const slotIdx = customBrokenIdx >= 0 ? customBrokenIdx : (set.activeIndex + 1) % 10;
+    await this.engine.replaceSetTrackWithFile(slotIdx, file);
+    this.showToast(
+      this.t(
+        `Слот ${String(slotIdx + 1).padStart(2, '0')} Авто-DJ Сета ← ${res.meta.name}`,
+        `Auto-DJ Set Slot ${String(slotIdx + 1).padStart(2, '0')} ← ${res.meta.name}`
+      ),
+      'violet'
     );
   }
 
@@ -6827,23 +7557,27 @@ export class SpectralCockpitUI {
     this.setText('jog-bpm-A', dA.bpm.toFixed(1));
     this.setText('jog-bpm-B', dB.bpm.toFixed(1));
     const subA = dA.isBraking
-      ? 'BRAKE'
-      : dA.loopRollBeats > 0
-        ? `ROLL ${dA.loopRollBeats}B`
-        : dA.slipMode
-          ? `${dA.key} · SLIP`
-          : dA.loopBeats > 0
-            ? `${dA.key} · ${dA.loopBeats}B`
-            : dA.key;
+      ? this.t('ТОРМОЗ', 'BRAKE')
+      : dA.tapeHoldSlowdown
+        ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD')
+        : dA.loopRollBeats > 0
+          ? `ROLL ${dA.loopRollBeats}B`
+          : dA.slipMode
+            ? `${dA.key} · SLIP`
+            : dA.loopBeats > 0
+              ? `${dA.key} · ${dA.loopBeats}B`
+              : dA.key;
     const subB = dB.isBraking
-      ? 'BRAKE'
-      : dB.loopRollBeats > 0
-        ? `ROLL ${dB.loopRollBeats}B`
-        : dB.slipMode
-          ? `${dB.key} · SLIP`
-          : dB.loopBeats > 0
-            ? `${dB.key} · ${dB.loopBeats}B`
-            : dB.key;
+      ? this.t('ТОРМОЗ', 'BRAKE')
+      : dB.tapeHoldSlowdown
+        ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD')
+        : dB.loopRollBeats > 0
+          ? `ROLL ${dB.loopRollBeats}B`
+          : dB.slipMode
+            ? `${dB.key} · SLIP`
+            : dB.loopBeats > 0
+              ? `${dB.key} · ${dB.loopBeats}B`
+              : dB.key;
     this.setText('jog-sub-A', subA);
     this.setText('jog-sub-B', subB);
     this.setText('rem-A', formatTime(dA.duration - dA.currentTime, true));
@@ -6870,14 +7604,26 @@ export class SpectralCockpitUI {
     }
     if (showAuto) {
       this.setText('ma-bars', String(s.mixAuto.barsRemaining));
-      this.setText('ma-title', s.mixAuto.active ? 'Auto-Pilot Active' : 'Auto-Pilot Director');
+      this.setText(
+        'ma-title',
+        s.mixAuto.active
+          ? this.t('Авто-Пилот активен', 'Auto-Pilot Active')
+          : this.t('Авто-Пилот Сведения', 'Auto-Pilot Director')
+      );
       this.setText('ma-sub', s.mixAuto.statusText);
-      this.setText('ma-btn', s.mixAuto.active ? 'Manual Takeover' : 'Launch Auto-Pilot Blend');
+      this.setText(
+        'ma-btn',
+        s.mixAuto.active
+          ? this.t('Ручной перехват', 'Manual Takeover')
+          : this.t('Запустить Авто-Сведение', 'Launch Auto-Pilot Blend')
+      );
       this.toggleClass('ma-btn', 'is-live', s.mixAuto.active);
       this.toggleClass('ma-cont-btn', 'is-armed', s.mixAuto.continuousMode);
       this.setText(
         'ma-cont-btn',
-        s.mixAuto.continuousMode ? 'Continuous Set · ON' : 'Continuous Set · OFF'
+        s.mixAuto.continuousMode
+          ? this.t('Непрерывный сет · ВКЛ', 'Continuous Set · ON')
+          : this.t('Непрерывный сет · ВЫКЛ', 'Continuous Set · OFF')
       );
       this.setText('autore-label', s.mixAuto.autoRemixLabel);
       this.setStyleProp(
@@ -6890,18 +7636,24 @@ export class SpectralCockpitUI {
       const set = s.tenTrackSet;
       const ma = s.mixAuto;
       const stageLabels: Record<typeof set.phaseStage, string> = {
-        STANDBY: 'ОЖИДАНИЕ',
-        PLAYING: 'В ЭФИРЕ',
-        CUE_LOCK: 'ЗАХВАТ ФАЗЫ',
-        PHRASE_BLEND: 'ВХОД ФРАЗЫ',
-        BASS_SWAP: 'ОБМЕН БАСА',
-        RELEASE: 'ВЫХОД НА ТРЕК',
+        STANDBY: this.t('ОЖИДАНИЕ', 'STANDBY'),
+        PLAYING: this.t('В ЭФИРЕ', 'ON AIR'),
+        CUE_LOCK: this.t('ЗАХВАТ ФАЗЫ', 'CUE LOCK'),
+        PHRASE_BLEND: this.t('ВХОД ФРАЗЫ', 'PHRASE BLEND'),
+        BASS_SWAP: this.t('ОБМЕН БАСА', 'BASS SWAP'),
+        RELEASE: this.t('ВЫХОД НА ТРЕК', 'RELEASE'),
       };
-      this.setText('tset-progress', `ТРЕК ${String(set.activeIndex + 1).padStart(2, '0')} / 10`);
+      this.setText(
+        'tset-progress',
+        `${this.t('ТРЕК', 'TRACK')} ${String(set.activeIndex + 1).padStart(2, '0')} / 10`
+      );
       this.setText('tset-status', ma.statusText);
       this.setText('tset-phase', `${Math.round(set.phaseCoherence * 100)}%`);
       const subSafe = set.bassClashRisk < 0.32;
-      this.setText('tset-subsafe', subSafe ? 'ЧИСТО' : 'КОНТРОЛЬ');
+      this.setText(
+        'tset-subsafe',
+        subSafe ? this.t('ЧИСТО', 'CLEAN') : this.t('КОНТРОЛЬ', 'GUARD')
+      );
       this.toggleClass('tset-subsafe', 'is-good', subSafe);
       this.toggleClass('tset-subsafe', 'is-warn', !subSafe);
       this.setText('tset-headroom', `${set.headroomDb.toFixed(1)} dB`);
@@ -6911,21 +7663,28 @@ export class SpectralCockpitUI {
         ma.active
           ? `${ma.barsRemaining}B`
           : set.isRunning && ma.nextPhraseCountdownBars > 0
-            ? `ДО МИКСА ${ma.nextPhraseCountdownBars}B`
+            ? `${this.t('ДО МИКСА', 'TO MIX')} ${ma.nextPhraseCountdownBars}B`
             : `${ma.transitionBars}B`
       );
       this.setText(
         'tset-next-btn',
-        ma.active ? `Идёт · ${ma.barsRemaining}B` : 'Свести сейчас'
+        ma.active
+          ? `${this.t('Идёт', 'Mixing')} · ${ma.barsRemaining}B`
+          : this.t('Свести сейчас', 'Mix Now')
       );
       this.toggleClass('tset-next-btn', 'is-busy', ma.active);
       this.setText(
         'tset-start-btn',
-        set.isRunning ? 'Стоп 10-Сет' : 'Старт 10-Сет'
+        set.isRunning
+          ? this.t('Стоп 10-Сет', 'Stop 10-Set')
+          : this.t('Старт 10-Сет', 'Start 10-Set')
       );
       this.toggleClass('tset-start-btn', 'is-live', set.isRunning);
       this.toggleClass('tset-progress', 'is-live', set.isRunning);
-      this.setText('tset-clash-pct', `КОНФЛИКТ САБА: ${Math.round(set.bassClashRisk * 100)}%`);
+      this.setText(
+        'tset-clash-pct',
+        `${this.t('КОНФЛИКТ САБА', 'SUB CLASH')}: ${Math.round(set.bassClashRisk * 100)}%`
+      );
       this.setStyleProp('tset-out-low', 'width', `${(set.outBands.low * 100).toFixed(1)}%`);
       this.setStyleProp('tset-out-mid', 'width', `${(set.outBands.mid * 100).toFixed(1)}%`);
       this.setStyleProp('tset-out-high', 'width', `${(set.outBands.high * 100).toFixed(1)}%`);
@@ -6933,15 +7692,28 @@ export class SpectralCockpitUI {
       this.setStyleProp('tset-in-mid', 'width', `${(set.inBands.mid * 100).toFixed(1)}%`);
       this.setStyleProp('tset-in-high', 'width', `${(set.inBands.high * 100).toFixed(1)}%`);
     }
-    if (this.activeView === 'BUILDER') {
-      this.setText('builder-swing-val', `${s.builder.swingPercent}%`);
-    }
-
-
 
     // Cached class & label toggles
-    this.setText('play-A', dA.isBraking ? 'BRAKE' : dA.isPlaying ? 'PAUSE' : 'PLAY');
-    this.setText('play-B', dB.isBraking ? 'BRAKE' : dB.isPlaying ? 'PAUSE' : 'PLAY');
+    this.setText(
+      'play-A',
+      dA.isBraking
+        ? this.t('ТОРМОЗ', 'BRAKE')
+        : dA.tapeHoldSlowdown
+          ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD')
+          : dA.isPlaying
+            ? this.t('ПАУЗА', 'PAUSE')
+            : this.t('СТАРТ', 'PLAY')
+    );
+    this.setText(
+      'play-B',
+      dB.isBraking
+        ? this.t('ТОРМОЗ', 'BRAKE')
+        : dB.tapeHoldSlowdown
+          ? this.t('ПЛЁНКА ХОЛД', 'TAPE HOLD')
+          : dB.isPlaying
+            ? this.t('ПАУЗА', 'PAUSE')
+            : this.t('СТАРТ', 'PLAY')
+    );
     this.toggleClass('play-A', 'is-playing', dA.isPlaying && !dA.isBraking);
     this.toggleClass('play-B', 'is-playing', dB.isPlaying && !dB.isBraking);
     this.toggleClass('play-A', 'is-braking', dA.isBraking);
@@ -6997,7 +7769,12 @@ export class SpectralCockpitUI {
     this.setText('play-both', anyPlay ? '❚❚' : '▶');
     this.toggleClass('play-both', 'is-playing', anyPlay);
 
-    this.setText('ma-btn', s.mixAuto.active ? 'Manual Takeover' : 'Launch Auto-Pilot Blend');
+    this.setText(
+      'ma-btn',
+      s.mixAuto.active
+        ? this.t('Ручной перехват', 'Manual Takeover')
+        : this.t('Запустить Авто-Сведение', 'Launch Auto-Pilot Blend')
+    );
     this.toggleClass('ma-btn', 'is-live', s.mixAuto.active);
 
     // GPU-composited transforms & positions (diff-checked)
@@ -7081,7 +7858,7 @@ export class SpectralCockpitUI {
       this.toggleClass('ctrl-auto-btn', 'is-live', ma.active);
       this.toggleClass('ctrl-auto-btn', 'is-remix', !ma.active && ma.autoRemixPreset !== 'OFF');
       this.toggleClass('ctrl-auto-set', 'is-armed', ma.continuousMode);
-      const apLbl = ma.active ? `${ma.barsRemaining}B` : 'AUTO';
+      const apLbl = ma.active ? `${ma.barsRemaining}B` : this.t('АВТО', 'AUTO');
       this.setText('ctrl-auto-lbl', apLbl);
       const apProgPct = ma.active
         ? ma.progress * 100
@@ -7235,8 +8012,17 @@ export class SpectralCockpitUI {
           k.cap.style.transform = `translate3d(0,0,0) rotate(${(-135 + norm * 270).toFixed(1)}deg)`;
         }
         if (k.valEl) {
-          if (k.id.startsWith('stem-') || k.id.startsWith('master-eq-')) {
+          if (
+            k.id.startsWith('stem-') ||
+            k.id.startsWith('master-eq-') ||
+            k.id.startsWith('eq-') ||
+            k.id.startsWith('gain-')
+          ) {
             k.valEl.textContent = `${raw >= 0 ? '+' : ''}${raw.toFixed(1)} dB`;
+          } else if (k.id.startsWith('filter-')) {
+            const delta = Math.round((raw - 0.5) * 200);
+            k.valEl.textContent =
+              Math.abs(delta) <= 4 ? 'FLAT' : delta < 0 ? `LPF ${Math.abs(delta)}%` : `HPF ${delta}%`;
           } else if (k.id === 'master-thresh' || k.id === 'master-ceil') {
             k.valEl.textContent = `${raw.toFixed(1)} dB`;
           } else if (k.id === 'master-makeup') {
@@ -7285,8 +8071,9 @@ export class SpectralCockpitUI {
       this.setStyleProp('master-gr-bar', 'width', `${grPct.toFixed(1)}%`);
     }
 
-    // FX XY Pad & active states (Studio Drawer FX)
-    if (showFx) {
+    // FX XY Pad & active states (Studio Drawer FX or Pioneer Mode 4 XY_FX)
+    if (showFx || (this.activeView === 'CONTROL' && this.pioneerStageMode === 'XY_FX')) {
+      this.setText('riser-pct', `${s.riserIntensity.toFixed(0)}%`);
       this.setStyleProp('xy-puck', 'left', `${(s.xyPad.x * 100).toFixed(1)}%`);
       this.setStyleProp('xy-puck', 'top', `${((1 - s.xyPad.y) * 100).toFixed(1)}%`);
       this.toggleClass('xy-puck', 'is-active', s.xyPad.active);
@@ -7794,65 +8581,69 @@ export class SpectralCockpitUI {
     const drawVWave = (
       deck: DeckRuntimeState,
       axisX: number,
-      outerColor: string,
-      midColor: string,
-      coreColor: string
+      deckAccent: string
     ) => {
       const prog = deck.duration > 0 ? deck.currentTime / deck.duration : 0;
       const bins = deck.waveformBins;
       const len = bins.length;
 
-      // Batched Layer 1: Outer Peak Body
-      ctx.fillStyle = outerColor;
+      // Batched Layer 1: Sub-Bass Envelope (Pioneer Crimson Red #ff2a54)
+      ctx.fillStyle = 'rgba(255, 42, 84, 0.72)';
       ctx.beginPath();
       for (let i = 0; i < rows; i++) {
         const rel = i / rows - 0.5;
         const pos = (prog + rel * 0.25 + 10) % 1;
         const bin = bins[((pos * len) | 0) % len];
-        const amp = Math.max(1.2, (bin?.peak ?? 0.2) * maxAmp);
+        const amp = Math.max(1.4, (bin?.peak ?? 0.2) * maxAmp);
         ctx.rect(axisX - amp, i * rowH, amp * 2, barH);
       }
       ctx.fill();
 
-      // Batched Layer 2: Harmonic Sub/Mid Density
-      ctx.fillStyle = midColor;
+      // Batched Layer 2: Low-Mid Punch (Pioneer Solar Gold #facc15)
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.84)';
       ctx.beginPath();
       for (let i = 0; i < rows; i++) {
         const rel = i / rows - 0.5;
         const pos = (prog + rel * 0.25 + 10) % 1;
         const bin = bins[((pos * len) | 0) % len];
-        const midAmp = Math.max(0.8, (bin?.low ?? 0.2) * maxAmp * 0.64);
+        const lowAmp = Math.max(1.0, (bin?.low ?? 0.2) * maxAmp * 0.76);
+        ctx.rect(axisX - lowAmp, i * rowH, lowAmp * 2, barH);
+      }
+      ctx.fill();
+
+      // Batched Layer 3: Vocal & Harmonic Mids (Electric Violet #a855f7)
+      ctx.fillStyle = 'rgba(168, 85, 247, 0.88)';
+      ctx.beginPath();
+      for (let i = 0; i < rows; i++) {
+        const rel = i / rows - 0.5;
+        const pos = (prog + rel * 0.25 + 10) % 1;
+        const bin = bins[((pos * len) | 0) % len];
+        const midAmp = Math.max(0.8, (bin?.mid ?? 0.18) * maxAmp * 0.52);
         ctx.rect(axisX - midAmp, i * rowH, midAmp * 2, barH);
       }
       ctx.fill();
 
-      // Batched Layer 3: XDR Specular Transient Spine
-      ctx.fillStyle = coreColor;
+      // Batched Layer 4: High-Frequency Transients (Emerald Mint #10b981)
+      ctx.fillStyle = '#34d399';
       ctx.beginPath();
       for (let i = 0; i < rows; i++) {
         const rel = i / rows - 0.5;
         const pos = (prog + rel * 0.25 + 10) % 1;
         const bin = bins[((pos * len) | 0) % len];
-        const hiAmp = Math.max(0.5, (bin?.high ?? 0.14) * maxAmp * 0.3);
+        const hiAmp = Math.max(0.5, (bin?.high ?? 0.14) * maxAmp * 0.28);
         ctx.rect(axisX - hiAmp, i * rowH, hiAmp * 2, barH);
       }
       ctx.fill();
+
+      // Deck Axis Spine & Center Playhead Sync Dot
+      ctx.fillStyle = deckAccent;
+      ctx.beginPath();
+      ctx.arc(axisX, centerY, 4.5, 0, Math.PI * 2);
+      ctx.fill();
     };
 
-    drawVWave(
-      deckA,
-      leftX,
-      'rgba(78, 216, 235, 0.58)',
-      'rgba(78, 216, 235, 0.88)',
-      '#E2FAFF'
-    );
-    drawVWave(
-      deckB,
-      rightX,
-      'rgba(255, 134, 92, 0.58)',
-      'rgba(255, 134, 92, 0.88)',
-      '#FFF0E8'
-    );
+    drawVWave(deckA, leftX, '#00e5ff');
+    drawVWave(deckB, rightX, '#ff7700');
 
     // Playhead laser line
     ctx.strokeStyle = '#FFFFFF';

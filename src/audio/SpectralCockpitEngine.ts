@@ -43,6 +43,10 @@ import {
   PolySynthSamplerEngine,
   SYNTH_PRESETS,
 } from './polySynthSampler';
+import {
+  analyzeBuffer as analyzeAutoMixBuffer,
+  normalizeGain as normalizeAutoMixGain,
+} from './automixDsp';
 
 type StateListener = (state: CockpitEngineState) => void;
 
@@ -63,6 +67,8 @@ interface DeckAudioGraph {
   eqMid: BiquadFilterNode;
   eqHigh: BiquadFilterNode;
   djFilter: BiquadFilterNode;
+  tapeBassShelf: BiquadFilterNode;
+  tapeHighRoll: BiquadFilterNode;
   trimGain: GainNode;
   channelFader: GainNode;
   crossfadeGain: GainNode;
@@ -486,7 +492,16 @@ export class SpectralCockpitEngine {
   private brakeTimer: Record<DeckId, number> = { A: 0, B: 0 };
   private noiseBuffer: AudioBuffer | null = null;
   private activeHatGain: GainNode | null = null;
-  private heldPads = new Map<number, { velocity: number; repeatAcc: number }>();
+  private heldPads = new Map<
+    number,
+    {
+      velocity: number;
+      repeatAcc: number;
+      latched?: boolean;
+      slowdown?: boolean;
+      speedRatio?: number;
+    }
+  >();
   private pcmRecorderNode: ScriptProcessorNode | null = null;
   private pcmSilenceGain: GainNode | null = null;
   private pcmLeftChunks: Float32Array[] = [];
@@ -1036,6 +1051,18 @@ export class SpectralCockpitEngine {
     djFilter.type = 'allpass';
     djFilter.frequency.setValueAtTime(20000, t);
 
+    // Analog Vinyl / Tape Voicing Stage: lower sounds warmer/louder (+5.0 dB shelf @ 155 Hz),
+    // higher sounds smoothly quieter (7.4 kHz analog head lowpass roll-off)
+    const tapeBassShelf = ctx.createBiquadFilter();
+    tapeBassShelf.type = 'lowshelf';
+    tapeBassShelf.frequency.setValueAtTime(155, t);
+    tapeBassShelf.gain.setValueAtTime(5.0, t);
+
+    const tapeHighRoll = ctx.createBiquadFilter();
+    tapeHighRoll.type = 'lowpass';
+    tapeHighRoll.frequency.setValueAtTime(7400, t);
+    tapeHighRoll.Q.setValueAtTime(0.7, t);
+
     const trimGain = ctx.createGain();
     trimGain.gain.setValueAtTime(Math.pow(10, deck.gainDb / 20), t);
 
@@ -1054,6 +1081,8 @@ export class SpectralCockpitEngine {
       .connect(eqMid)
       .connect(eqHigh)
       .connect(djFilter)
+      .connect(tapeBassShelf)
+      .connect(tapeHighRoll)
       .connect(trimGain)
       .connect(channelFader)
       .connect(crossfadeGain)
@@ -1075,6 +1104,8 @@ export class SpectralCockpitEngine {
       eqMid,
       eqHigh,
       djFilter,
+      tapeBassShelf,
+      tapeHighRoll,
       trimGain,
       channelFader,
       crossfadeGain,
@@ -1135,7 +1166,8 @@ export class SpectralCockpitEngine {
     const declickGain = this.ctx.createGain();
     src.buffer = buffer;
     src.loop = true;
-    src.playbackRate.setValueAtTime(deck.rate, now);
+    const targetRate = deck.tapeHoldSlowdown ? deck.rate * 0.68 : deck.rate;
+    src.playbackRate.setValueAtTime(targetRate, now);
 
     // 4.5ms zero-click soft attack envelope
     declickGain.gain.setValueAtTime(0.0001, now);
@@ -1156,9 +1188,16 @@ export class SpectralCockpitEngine {
   public async playDeck(deckId: DeckId): Promise<void> {
     if (this.initialized && this.ctx && this.ctx.state === 'running') {
       const deck = this.state.decks[deckId];
-      if (deck.isPlaying && !deck.isBraking) return;
+      if (deck.isPlaying && !deck.isBraking && !deck.tapeHoldSlowdown) return;
       deck.isBraking = false;
+      deck.tapeHoldSlowdown = false;
       this.brakeTimer[deckId] = 0;
+      const g = this.graphs[deckId];
+      if (g) {
+        const now = this.ctx.currentTime;
+        g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.12);
+        g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.12);
+      }
       this.respawnDeckSource(deckId);
       // Authentic direct-drive spin-up torque from standstill
       if (deck.motorSpeed < 0.85 && this.sources[deckId]) {
@@ -1177,8 +1216,9 @@ export class SpectralCockpitEngine {
     const ok = await this.initAudio();
     if (!ok || !this.ctx) return;
     const deck = this.state.decks[deckId];
-    if (deck.isPlaying && !deck.isBraking) return;
+    if (deck.isPlaying && !deck.isBraking && !deck.tapeHoldSlowdown) return;
     deck.isBraking = false;
+    deck.tapeHoldSlowdown = false;
     this.brakeTimer[deckId] = 0;
     this.respawnDeckSource(deckId);
     deck.motorSpeed = 0.45;
@@ -1188,7 +1228,14 @@ export class SpectralCockpitEngine {
   public pauseDeck(deckId: DeckId): void {
     const deck = this.state.decks[deckId];
     deck.isBraking = false;
+    deck.tapeHoldSlowdown = false;
     this.brakeTimer[deckId] = 0;
+    const g = this.graphs[deckId];
+    if (g && this.ctx) {
+      const now = this.ctx.currentTime;
+      g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.1);
+      g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.1);
+    }
     this.stopActiveSourceWithDeclick(deckId);
     deck.isPlaying = false;
     this.jogAngularVel[deckId] = 0;
@@ -1196,10 +1243,42 @@ export class SpectralCockpitEngine {
   }
 
   /**
-   * Authentic Technics / Pioneer CDJ direct-drive vinyl brake deceleration.
-   * Exponentially slows both audio playbackRate and platter motor torque before clean stop.
+   * 3-Tap Analog Tape/Vinyl Hold & Slowdown on a Deck:
+   * Continues playing ("hold, so it continues to play"), automatically slows down to warm 33→22 RPM tape speed,
+   * boosts lower sounds (+8.8 dB @ 155 Hz) and rolls off higher sounds (down to 2.1 kHz).
    */
-  public triggerVinylBrake(deckId: DeckId, durationSec = 0.62): void {
+  public async triggerTapeHoldSlowdown(deckId: DeckId): Promise<void> {
+    const deck = this.state.decks[deckId];
+    if (!deck.isPlaying || deck.isBraking) {
+      await this.playDeck(deckId);
+    }
+    deck.isBraking = false;
+    deck.tapeHoldSlowdown = true;
+    this.brakeTimer[deckId] = 0;
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      const src = this.sources[deckId];
+      if (src) {
+        src.playbackRate.cancelScheduledValues(now);
+        src.playbackRate.setTargetAtTime(Math.max(0.28, deck.rate * 0.68), now, 0.42);
+      }
+      const g = this.graphs[deckId];
+      if (g) {
+        g.tapeBassShelf.gain.cancelScheduledValues(now);
+        g.tapeBassShelf.gain.setTargetAtTime(8.8, now, 0.35);
+        g.tapeHighRoll.frequency.cancelScheduledValues(now);
+        g.tapeHighRoll.frequency.setTargetAtTime(2100, now, 0.38);
+      }
+    }
+    this.notify();
+  }
+
+  /**
+   * Authentic Technics / Pioneer CDJ direct-drive vinyl brake deceleration.
+   * Exponentially slows both audio playbackRate and platter motor torque before clean stop,
+   * while making lower frequencies louder and higher frequencies quieter like a real vinyl player.
+   */
+  public triggerVinylBrake(deckId: DeckId, durationSec = 0.72): void {
     const deck = this.state.decks[deckId];
     if (!deck.isPlaying) {
       void this.playDeck(deckId);
@@ -1208,17 +1287,25 @@ export class SpectralCockpitEngine {
     if (deck.isBraking) {
       // Second trigger cancels brake and snaps motor torque back up
       deck.isBraking = false;
+      deck.tapeHoldSlowdown = false;
       this.brakeTimer[deckId] = 0;
       if (this.ctx && this.sources[deckId]) {
         const now = this.ctx.currentTime;
         this.sources[deckId]!.playbackRate.cancelScheduledValues(now);
         this.sources[deckId]!.playbackRate.setTargetAtTime(deck.rate, now, 0.055);
       }
+      const g = this.graphs[deckId];
+      if (g && this.ctx) {
+        const now = this.ctx.currentTime;
+        g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.08);
+        g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.08);
+      }
       this.notify();
       return;
     }
 
     deck.isBraking = true;
+    deck.tapeHoldSlowdown = false;
     this.brakeTimer[deckId] = durationSec;
     if (this.ctx && this.sources[deckId]) {
       const now = this.ctx.currentTime;
@@ -1226,6 +1313,13 @@ export class SpectralCockpitEngine {
       src.playbackRate.cancelScheduledValues(now);
       src.playbackRate.setValueAtTime(Math.max(0.08, deck.rate * Math.max(0.15, deck.motorSpeed)), now);
       src.playbackRate.exponentialRampToValueAtTime(0.035, now + durationSec);
+      const g = this.graphs[deckId];
+      if (g) {
+        g.tapeBassShelf.gain.cancelScheduledValues(now);
+        g.tapeBassShelf.gain.setTargetAtTime(9.2, now, 0.18);
+        g.tapeHighRoll.frequency.cancelScheduledValues(now);
+        g.tapeHighRoll.frequency.setTargetAtTime(1450, now, 0.22);
+      }
     }
     this.notify();
   }
@@ -1924,13 +2018,34 @@ export class SpectralCockpitEngine {
     this.notify();
   }
 
-  public async triggerSamplerSlice(index: number, velocity = 0.9): Promise<void> {
+  public setSynthTapeSlowdown(active: boolean, targetRatio = 0.68): void {
+    this.polySynth.setTapeSlowdownMode(active, targetRatio);
+    this.notify();
+  }
+
+  public isSynthTapeSlowdownActive(): boolean {
+    return this.polySynth.tapeSlowdownActive;
+  }
+
+  public async triggerSamplerSlice(index: number, velocity = 0.9, forceLoopHold = false): Promise<void> {
     if (!this.initialized) {
       await this.initAudio();
     } else if (this.ctx && this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
-    this.polySynth.triggerSlice(index, velocity);
+    if (forceLoopHold) {
+      this.polySynth.setTapeSlowdownMode(true, 0.68);
+    } else if (this.polySynth.tapeSlowdownActive) {
+      this.polySynth.setTapeSlowdownMode(false);
+    }
+    this.polySynth.triggerSlice(index, velocity, forceLoopHold);
+    this.notify();
+  }
+
+  public stopSamplerSlices(): void {
+    this.polySynth.setTapeSlowdownMode(false);
+    this.polySynth.stopAllSlices();
+    this.notify();
   }
 
   public releaseSamplerSlice(index: number): void {
@@ -2748,14 +2863,17 @@ export class SpectralCockpitEngine {
       file
     );
     const detectedAnalysis = analyzeAudioBufferBpm(decoded);
+    const autoMixAnalysis = analyzeAutoMixBuffer(decoded);
+    const normLinear = normalizeAutoMixGain(autoMixAnalysis, -17);
+    const normGainDb = Math.max(-6, Math.min(6, Number((20 * Math.log10(normLinear)).toFixed(1))));
     const bins = extractSpectralWaveform(decoded, 240);
     const cleanTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 28) || track.title;
     const ext = file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
 
     this.setTrackCache.set(track.id, { buffer: decoded, bins });
     track.title = cleanTitle;
-    track.artist = `User ${ext}`;
-    track.bpm = Number(detectedAnalysis.bpm.toFixed(1));
+    track.artist = `User ${ext} (${normGainDb >= 0 ? '+' : ''}${normGainDb}dB)`;
+    track.bpm = Number((detectedAnalysis.bpm || autoMixAnalysis.bpm).toFixed(1));
     track.isCustomFile = true;
     track.fileFormat = ext;
 
@@ -2938,7 +3056,8 @@ export class SpectralCockpitEngine {
   private triggerBuilderLaneVoice(
     lane: number,
     velocity = 0.85,
-    delaySec = 0
+    delaySec = 0,
+    tapeSpeedRatio = 1.0
   ): void {
     if (!this.ctx || this.state.builder.laneMutes[lane]) return;
     const targets: AudioNode[] = [];
@@ -2960,6 +3079,10 @@ export class SpectralCockpitEngine {
     const isAccent = velocity >= 0.98;
     const now = this.ctx.currentTime + Math.max(0, delaySec);
     const customBuf = this.customLaneBuffers[lane];
+    const ratio = Math.max(0.45, Math.min(1.2, tapeSpeedRatio));
+    const isSlowTape = ratio < 0.96;
+    const lowWarmBoost = isSlowTape ? 1.32 : 1.15;
+    const highQuietAtten = isSlowTape ? 0.58 : 0.78;
 
     for (const rawDest of targets) {
       let dest: AudioNode = rawDest;
@@ -2973,88 +3096,98 @@ export class SpectralCockpitEngine {
         dest = panner;
       }
       if (customBuf) {
-        // Play user-loaded custom one-shot sample with soft anti-click release
+        // Play user-loaded custom one-shot sample with analog tape speed & warmth
         const src = this.ctx.createBufferSource();
+        const lowShelf = this.ctx.createBiquadFilter();
+        const highRoll = this.ctx.createBiquadFilter();
         const g = this.ctx.createGain();
         src.buffer = customBuf;
-        src.playbackRate.setValueAtTime(isAccent ? 1.04 : 1.0, now);
-        const dur = Math.min(1.8, customBuf.duration);
+        src.playbackRate.setValueAtTime((isAccent ? 1.04 : 1.0) * ratio, now);
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.setValueAtTime(155, now);
+        lowShelf.gain.setValueAtTime(isSlowTape ? 7.5 : 4.5, now);
+        highRoll.type = 'lowpass';
+        highRoll.frequency.setValueAtTime(isSlowTape ? 2200 : 6800, now);
+        const dur = Math.min(2.2, customBuf.duration / ratio);
         g.gain.setValueAtTime(0.75 * vel, now);
         if (dur > 0.04) {
           g.gain.setValueAtTime(0.75 * vel, now + dur - 0.025);
           g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
         }
-        src.connect(g).connect(dest);
+        src.connect(lowShelf).connect(highRoll).connect(g).connect(dest);
         src.start(now, 0, dur);
         continue;
       }
 
       if (lane === 0) {
-        // KICK
+        // KICK (louder analog low-end punch)
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(isAccent ? 168 : 150, now);
-        osc.frequency.exponentialRampToValueAtTime(42, now + 0.085);
-        g.gain.setValueAtTime(0.64 * vel, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc.frequency.setValueAtTime((isAccent ? 162 : 146) * ratio, now);
+        osc.frequency.exponentialRampToValueAtTime(38 * ratio, now + 0.095 / ratio);
+        g.gain.setValueAtTime(Math.min(1.0, 0.72 * vel * lowWarmBoost), now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.25 / ratio);
         osc.connect(g).connect(dest);
         osc.start(now);
-        osc.stop(now + 0.24);
+        osc.stop(now + 0.27 / ratio);
       } else if (lane === 1 && this.noiseBuffer) {
-        // CLAP
+        // CLAP (warm tape bandpass, softened highs)
         const src = this.ctx.createBufferSource();
         src.buffer = this.noiseBuffer;
+        src.playbackRate.setValueAtTime(ratio, now);
         const filt = this.ctx.createBiquadFilter();
         filt.type = 'bandpass';
-        filt.frequency.setValueAtTime(isAccent ? 1420 : 1250, now);
+        filt.frequency.setValueAtTime((isAccent ? 1280 : 1120) * ratio, now);
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.35 * vel, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        g.gain.setValueAtTime(0.32 * vel * highQuietAtten, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14 / ratio);
         src.connect(filt).connect(g).connect(dest);
         src.start(now);
-        src.stop(now + 0.14);
+        src.stop(now + 0.15 / ratio);
       } else if (lane === 2 && this.noiseBuffer) {
-        // HAT
+        // HAT (vinyl/tape quieter high frequencies)
         const src = this.ctx.createBufferSource();
         src.buffer = this.noiseBuffer;
+        src.playbackRate.setValueAtTime(ratio, now);
         const filt = this.ctx.createBiquadFilter();
-        filt.type = 'highpass';
-        filt.frequency.setValueAtTime(isAccent ? 6600 : 7500, now);
+        filt.type = 'bandpass';
+        filt.frequency.setValueAtTime((isAccent ? 5200 : 5800) * ratio, now);
+        filt.Q.setValueAtTime(1.2, now);
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.24 * vel, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
+        g.gain.setValueAtTime(0.19 * vel * highQuietAtten, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.062 / ratio);
         src.connect(filt).connect(g).connect(dest);
         src.start(now);
-        src.stop(now + 0.064);
+        src.stop(now + 0.07 / ratio);
       } else if (lane === 3) {
         // PERC
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(isAccent ? 690 : 620, now);
-        osc.frequency.exponentialRampToValueAtTime(240, now + 0.06);
-        g.gain.setValueAtTime(0.3 * vel, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+        osc.frequency.setValueAtTime((isAccent ? 620 : 560) * ratio, now);
+        osc.frequency.exponentialRampToValueAtTime(210 * ratio, now + 0.065 / ratio);
+        g.gain.setValueAtTime(0.28 * vel, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.085 / ratio);
         osc.connect(g).connect(dest);
         osc.start(now);
-        osc.stop(now + 0.08);
+        osc.stop(now + 0.09 / ratio);
       } else if (lane === 4) {
-        // BASS
+        // BASS (deep vinyl sub-warmth)
         const osc = this.ctx.createOscillator();
         const filt = this.ctx.createBiquadFilter();
         const g = this.ctx.createGain();
         osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(55, now);
+        osc.frequency.setValueAtTime(55 * ratio, now);
         filt.type = 'lowpass';
-        filt.frequency.setValueAtTime(isAccent ? 1280 : 850, now);
-        filt.frequency.exponentialRampToValueAtTime(160, now + 0.14);
-        filt.Q.setValueAtTime(isAccent ? 6.2 : 4.5, now);
-        g.gain.setValueAtTime(0.38 * vel, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        filt.frequency.setValueAtTime((isAccent ? 1050 : 720) * ratio, now);
+        filt.frequency.exponentialRampToValueAtTime(140 * ratio, now + 0.16 / ratio);
+        filt.Q.setValueAtTime(isAccent ? 5.4 : 4.2, now);
+        g.gain.setValueAtTime(Math.min(0.95, 0.44 * vel * lowWarmBoost), now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.18 / ratio);
         osc.connect(filt).connect(g).connect(dest);
         osc.start(now);
-        osc.stop(now + 0.17);
+        osc.stop(now + 0.19 / ratio);
       }
     }
   }
@@ -3088,9 +3221,21 @@ export class SpectralCockpitEngine {
     const vel = this.state.pads.fullVelocity
       ? 1.0
       : Math.max(0.25, Math.min(1.0, rawVelocity));
-    this.triggerDrumPad(padIndex, vel);
+    const existing = this.heldPads.get(padIndex);
+    const ratio = existing?.latched ? (existing.speedRatio ?? 0.68) : 1.0;
+    this.triggerDrumPad(padIndex, vel, ratio);
+    if (existing?.latched) {
+      existing.velocity = vel;
+      return;
+    }
     if (this.state.pads.noteRepeatRate > 0) {
-      this.heldPads.set(padIndex, { velocity: vel, repeatAcc: 0 });
+      this.heldPads.set(padIndex, {
+        velocity: vel,
+        repeatAcc: 0,
+        latched: false,
+        slowdown: false,
+        speedRatio: 1.0,
+      });
     }
   }
 
@@ -3103,10 +3248,80 @@ export class SpectralCockpitEngine {
   }
 
   public endPadHold(padIndex: number): void {
+    const existing = this.heldPads.get(padIndex);
+    if (existing?.latched) {
+      // 3-tap Hold remains latched and continues playing with tape slowdown
+      return;
+    }
     this.heldPads.delete(padIndex);
   }
 
-  public triggerDrumPad(padIndex: number, velocity = 0.85): void {
+  public latchDrumPadTapeHold(padIndex: number, rawVelocity = 0.92): void {
+    const vel = this.state.pads.fullVelocity
+      ? 1.0
+      : Math.max(0.35, Math.min(1.0, rawVelocity));
+    this.heldPads.set(padIndex, {
+      velocity: vel,
+      repeatAcc: 0,
+      latched: true,
+      slowdown: true,
+      speedRatio: 0.92,
+    });
+    this.triggerDrumPad(padIndex, vel, 0.85);
+    this.notify();
+  }
+
+  public stopDrumPadHold(padIndex?: number): void {
+    if (typeof padIndex === 'number') {
+      this.heldPads.delete(padIndex);
+    } else {
+      this.heldPads.clear();
+    }
+    this.notify();
+  }
+
+  public isDrumPadLatched(padIndex: number): boolean {
+    return Boolean(this.heldPads.get(padIndex)?.latched);
+  }
+
+  public hasAnyActiveHoldSlowdown(): boolean {
+    if (this.state.decks.A.tapeHoldSlowdown || this.state.decks.B.tapeHoldSlowdown) {
+      return true;
+    }
+    if (this.polySynth?.tapeSlowdownActive) {
+      return true;
+    }
+    for (const entry of this.heldPads.values()) {
+      if (entry.latched) return true;
+    }
+    return false;
+  }
+
+  public stopAllHoldSlowdowns(): void {
+    // 1. Stop latched drum pad holds
+    this.heldPads.clear();
+    // 2. Stop synth/sampler tape slowdown & active slices/latches
+    this.polySynth?.setTapeSlowdownMode(false, 1.0);
+    this.polySynth?.stopAllSlices();
+    this.polySynth?.allNotesOff();
+    this.state.synth.activeNotes = [];
+    this.state.sampler.activeSliceIndex = -1;
+    // 3. Reset deck tape-hold slowdown on Deck A & Deck B
+    for (const id of ['A', 'B'] as DeckId[]) {
+      const deck = this.state.decks[id];
+      if (deck.tapeHoldSlowdown) {
+        deck.tapeHoldSlowdown = false;
+        this.pauseDeck(id);
+      }
+    }
+    this.notify();
+  }
+
+  public triggerDrumPad(
+    padIndex: number,
+    velocity = 0.85,
+    tapeSpeedRatio = 1.0
+  ): void {
     const spec = DRUM_PADS[padIndex];
     if (!spec) return;
     const vel = this.state.pads.fullVelocity
@@ -3127,13 +3342,15 @@ export class SpectralCockpitEngine {
     }
 
     if (!this.ctx) {
-      void this.initAudio().then(() => this.synthesizeDrumPadVoice(padIndex, vel));
+      void this.initAudio().then(() =>
+        this.synthesizeDrumPadVoice(padIndex, vel, tapeSpeedRatio)
+      );
       return;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    this.synthesizeDrumPadVoice(padIndex, vel);
+    this.synthesizeDrumPadVoice(padIndex, vel, tapeSpeedRatio);
   }
 
   private getBuilderOutputTargets(): AudioNode[] {
@@ -3150,10 +3367,15 @@ export class SpectralCockpitEngine {
     return targets;
   }
 
-  private synthesizeDrumPadVoice(padIndex: number, velocity: number): void {
+  private synthesizeDrumPadVoice(
+    padIndex: number,
+    velocity: number,
+    tapeSpeedRatio = 1.0
+  ): void {
     if (!this.ctx) return;
     const spec = DRUM_PADS[padIndex];
     if (!spec) return;
+    const ratio = Math.max(0.45, Math.min(1.2, tapeSpeedRatio));
 
     // Direct core lane pads reuse custom uploaded lane samples if present
     if (
@@ -3168,7 +3390,7 @@ export class SpectralCockpitEngine {
         this.activeHatGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.008);
         this.activeHatGain = null;
       }
-      this.triggerBuilderLaneVoice(spec.laneIndex, velocity, 0);
+      this.triggerBuilderLaneVoice(spec.laneIndex, velocity, 0, ratio);
       return;
     }
 
@@ -3176,6 +3398,9 @@ export class SpectralCockpitEngine {
     if (!targets.length) return;
     const now = this.ctx.currentTime;
     const vel = Math.max(0.25, Math.min(1.0, velocity));
+    const isSlowTape = ratio < 0.96;
+    const lowWarmBoost = isSlowTape ? 1.32 : 1.15;
+    const highQuietAtten = isSlowTape ? 0.56 : 0.76;
 
     for (const dest of targets) {
       switch (spec.voice) {
@@ -3183,39 +3408,40 @@ export class SpectralCockpitEngine {
           const osc = this.ctx.createOscillator();
           const g = this.ctx.createGain();
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(92, now);
-          osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
-          g.gain.setValueAtTime(0.72 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
+          osc.frequency.setValueAtTime(92 * ratio, now);
+          osc.frequency.exponentialRampToValueAtTime(36 * ratio, now + 0.16 / ratio);
+          g.gain.setValueAtTime(Math.min(1.0, 0.78 * vel * lowWarmBoost), now);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + 0.52 / ratio);
           osc.connect(g).connect(dest);
           osc.start(now);
-          osc.stop(now + 0.5);
+          osc.stop(now + 0.54 / ratio);
           break;
         }
         case 'snare': {
           const osc = this.ctx.createOscillator();
           const og = this.ctx.createGain();
           osc.type = 'triangle';
-          osc.frequency.setValueAtTime(220, now);
-          osc.frequency.exponentialRampToValueAtTime(115, now + 0.06);
-          og.gain.setValueAtTime(0.38 * vel, now);
-          og.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          osc.frequency.setValueAtTime(210 * ratio, now);
+          osc.frequency.exponentialRampToValueAtTime(108 * ratio, now + 0.07 / ratio);
+          og.gain.setValueAtTime(0.42 * vel * lowWarmBoost, now);
+          og.gain.exponentialRampToValueAtTime(0.001, now + 0.12 / ratio);
           osc.connect(og).connect(dest);
           osc.start(now);
-          osc.stop(now + 0.12);
+          osc.stop(now + 0.13 / ratio);
 
           if (this.noiseBuffer) {
             const n = this.ctx.createBufferSource();
             n.buffer = this.noiseBuffer;
-            const hp = this.ctx.createBiquadFilter();
-            hp.type = 'highpass';
-            hp.frequency.setValueAtTime(1800, now);
+            n.playbackRate.setValueAtTime(ratio, now);
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1950 * ratio, now);
             const ng = this.ctx.createGain();
-            ng.gain.setValueAtTime(0.36 * vel, now);
-            ng.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
-            n.connect(hp).connect(ng).connect(dest);
+            ng.gain.setValueAtTime(0.32 * vel * highQuietAtten, now);
+            ng.gain.exponentialRampToValueAtTime(0.001, now + 0.18 / ratio);
+            n.connect(bp).connect(ng).connect(dest);
             n.start(now);
-            n.stop(now + 0.18);
+            n.stop(now + 0.19 / ratio);
           }
           break;
         }
@@ -3227,33 +3453,35 @@ export class SpectralCockpitEngine {
           }
           const n = this.ctx.createBufferSource();
           n.buffer = this.noiseBuffer;
-          const hp = this.ctx.createBiquadFilter();
-          hp.type = 'highpass';
-          hp.frequency.setValueAtTime(6200, now);
+          n.playbackRate.setValueAtTime(ratio, now);
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(4800 * ratio, now);
+          bp.Q.setValueAtTime(1.1, now);
           const g = this.ctx.createGain();
-          g.gain.setValueAtTime(0.26 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+          g.gain.setValueAtTime(0.22 * vel * highQuietAtten, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.36 / ratio);
           this.activeHatGain = g;
-          n.connect(hp).connect(g).connect(dest);
+          n.connect(bp).connect(g).connect(dest);
           n.start(now);
-          n.stop(now + 0.36);
+          n.stop(now + 0.38 / ratio);
           break;
         }
         case 'rim': {
           const osc = this.ctx.createOscillator();
           const g = this.ctx.createGain();
           osc.type = 'square';
-          osc.frequency.setValueAtTime(1320, now);
-          osc.frequency.exponentialRampToValueAtTime(520, now + 0.025);
+          osc.frequency.setValueAtTime(1180 * ratio, now);
+          osc.frequency.exponentialRampToValueAtTime(460 * ratio, now + 0.028 / ratio);
           const bp = this.ctx.createBiquadFilter();
           bp.type = 'bandpass';
-          bp.frequency.setValueAtTime(1600, now);
-          bp.Q.setValueAtTime(3.2, now);
-          g.gain.setValueAtTime(0.34 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          bp.frequency.setValueAtTime(1400 * ratio, now);
+          bp.Q.setValueAtTime(2.8, now);
+          g.gain.setValueAtTime(0.3 * vel * highQuietAtten, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.05 / ratio);
           osc.connect(bp).connect(g).connect(dest);
           osc.start(now);
-          osc.stop(now + 0.05);
+          osc.stop(now + 0.055 / ratio);
           break;
         }
         case 'tomLow':
@@ -3261,32 +3489,33 @@ export class SpectralCockpitEngine {
           const osc = this.ctx.createOscillator();
           const g = this.ctx.createGain();
           osc.type = 'sine';
-          const startF = spec.voice === 'tomLow' ? 148 : 235;
-          const endF = spec.voice === 'tomLow' ? 78 : 132;
+          const startF = (spec.voice === 'tomLow' ? 142 : 220) * ratio;
+          const endF = (spec.voice === 'tomLow' ? 72 : 124) * ratio;
           osc.frequency.setValueAtTime(startF, now);
-          osc.frequency.exponentialRampToValueAtTime(endF, now + 0.14);
-          g.gain.setValueAtTime(0.5 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.frequency.exponentialRampToValueAtTime(endF, now + 0.15 / ratio);
+          g.gain.setValueAtTime(0.54 * vel * lowWarmBoost, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.26 / ratio);
           osc.connect(g).connect(dest);
           osc.start(now);
-          osc.stop(now + 0.25);
+          osc.stop(now + 0.27 / ratio);
           break;
         }
         case 'shaker': {
           if (!this.noiseBuffer) break;
           const n = this.ctx.createBufferSource();
           n.buffer = this.noiseBuffer;
+          n.playbackRate.setValueAtTime(ratio, now);
           const bp = this.ctx.createBiquadFilter();
           bp.type = 'bandpass';
-          bp.frequency.setValueAtTime(9200, now);
-          bp.Q.setValueAtTime(2.5, now);
+          bp.frequency.setValueAtTime(6400 * ratio, now);
+          bp.Q.setValueAtTime(2.2, now);
           const g = this.ctx.createGain();
           g.gain.setValueAtTime(0.001, now);
-          g.gain.linearRampToValueAtTime(0.22 * vel, now + 0.015);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+          g.gain.linearRampToValueAtTime(0.18 * vel * highQuietAtten, now + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.08 / ratio);
           n.connect(bp).connect(g).connect(dest);
           n.start(now);
-          n.stop(now + 0.085);
+          n.stop(now + 0.09 / ratio);
           break;
         }
         case 'bassHi': {
@@ -3294,16 +3523,16 @@ export class SpectralCockpitEngine {
           const filt = this.ctx.createBiquadFilter();
           const g = this.ctx.createGain();
           osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(110, now);
+          osc.frequency.setValueAtTime(110 * ratio, now);
           filt.type = 'lowpass';
-          filt.frequency.setValueAtTime(1600 * vel + 400, now);
-          filt.frequency.exponentialRampToValueAtTime(240, now + 0.18);
-          filt.Q.setValueAtTime(5.5, now);
-          g.gain.setValueAtTime(0.36 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          filt.frequency.setValueAtTime((1350 * vel + 360) * ratio, now);
+          filt.frequency.exponentialRampToValueAtTime(210 * ratio, now + 0.2 / ratio);
+          filt.Q.setValueAtTime(5.0, now);
+          g.gain.setValueAtTime(0.42 * vel * lowWarmBoost, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.22 / ratio);
           osc.connect(filt).connect(g).connect(dest);
           osc.start(now);
-          osc.stop(now + 0.22);
+          osc.stop(now + 0.24 / ratio);
           break;
         }
         case 'chordMin':
@@ -3314,19 +3543,19 @@ export class SpectralCockpitEngine {
               : [277.18, 329.63, 415.3]; // C#m
           const filt = this.ctx.createBiquadFilter();
           filt.type = 'lowpass';
-          filt.frequency.setValueAtTime(900 + vel * 2400, now);
-          filt.frequency.exponentialRampToValueAtTime(420, now + 0.34);
+          filt.frequency.setValueAtTime((780 + vel * 1900) * ratio, now);
+          filt.frequency.exponentialRampToValueAtTime(360 * ratio, now + 0.36 / ratio);
           const g = this.ctx.createGain();
-          g.gain.setValueAtTime(0.16 * vel, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+          g.gain.setValueAtTime(0.17 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.38 / ratio);
           filt.connect(g).connect(dest);
           for (const f of freqs) {
             const osc = this.ctx.createOscillator();
             osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(f, now);
+            osc.frequency.setValueAtTime(f * ratio, now);
             osc.connect(filt);
             osc.start(now);
-            osc.stop(now + 0.38);
+            osc.stop(now + 0.4 / ratio);
           }
           break;
         }
@@ -3334,9 +3563,9 @@ export class SpectralCockpitEngine {
           const osc = this.ctx.createOscillator();
           const g = this.ctx.createGain();
           osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(320, now);
-          osc.frequency.exponentialRampToValueAtTime(1480, now + 0.22);
-          g.gain.setValueAtTime(0.22 * vel, now);
+          osc.frequency.setValueAtTime(320 * ratio, now);
+          osc.frequency.exponentialRampToValueAtTime(1180 * ratio, now + 0.24 / ratio);
+          g.gain.setValueAtTime(0.2 * vel * highQuietAtten, now);
           g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
           osc.connect(g).connect(dest);
           osc.start(now);
@@ -3418,29 +3647,37 @@ export class SpectralCockpitEngine {
       if (this.deckLoadSeq[deckId] !== seq) return false;
 
       const analysis = analyzeAudioBufferBpm(decoded);
+      const autoMixAnalysis = analyzeAutoMixBuffer(decoded);
+      const normLinear = normalizeAutoMixGain(autoMixAnalysis, -17);
+      const autoTrimDb = Math.max(-6, Math.min(6, Number((20 * Math.log10(normLinear)).toFixed(1))));
       const bins = extractSpectralWaveform(decoded, 240);
 
       if (this.deckLoadSeq[deckId] !== seq) return false;
 
+      const resolvedBpm = analysis.bpm || autoMixAnalysis.bpm;
+      const firstDownbeat = Number((autoMixAnalysis.firstBeat || 0).toFixed(2));
       this.buffers[deckId] = decoded;
       deck.title = file.name.replace(/\.[^/.]+$/, '');
       deck.artist = driveFileId ? 'Google Drive Crate' : 'Local Track';
       deck.driveFileId = driveFileId;
       deck.fileFormat = formatBadge;
-      deck.originalBpm = analysis.bpm;
-      deck.bpm = analysis.bpm;
+      deck.originalBpm = resolvedBpm;
+      deck.bpm = resolvedBpm;
       deck.rate = 1.0;
       deck.pitchOffsetPercent = 0;
+      deck.gainDb = autoTrimDb;
       deck.duration = decoded.duration;
-      deck.currentTime = 0;
+      deck.currentTime = firstDownbeat;
+      deck.cueTime = firstDownbeat;
       deck.loopBeats = 0;
       deck.hotCues = [
-        0,
+        firstDownbeat,
         Number((decoded.duration * 0.25).toFixed(2)),
         Number((decoded.duration * 0.5).toFixed(2)),
         Number((decoded.duration * 0.75).toFixed(2)),
       ];
       deck.waveformBins = bins;
+      this.setDeckGainDb(deckId, autoTrimDb);
 
       if (deck.isPlaying) {
         this.respawnDeckSource(deckId);
@@ -4096,8 +4333,11 @@ export class SpectralCockpitEngine {
             structuralChange = true;
           }
         } else {
-          // High-torque direct-drive motor locks smoothly to 1.0
-          deck.motorSpeed += (1.0 - deck.motorSpeed) * (1 - Math.exp(-dt * 18));
+          // High-torque direct-drive motor locks smoothly to 1.0 (or 0.68 in 3-tap Tape Hold Slowdown)
+          const targetMotor = deck.tapeHoldSlowdown ? 0.68 : 1.0;
+          const motorSlew = deck.tapeHoldSlowdown ? 4.2 : 18;
+          deck.motorSpeed +=
+            (targetMotor - deck.motorSpeed) * (1 - Math.exp(-dt * motorSlew));
         }
 
         if (deck.isPlaying) {
@@ -4550,16 +4790,23 @@ export class SpectralCockpitEngine {
       }
     }
 
-    if (this.heldPads.size > 0 && this.state.pads.noteRepeatRate > 0) {
+    if (this.heldPads.size > 0) {
       const bpm = this.state.decks.A.isPlaying
         ? this.state.decks.A.bpm
         : BUILDER_STYLES[this.state.builder.styleIndex]?.bpm ?? 124;
-      const repeatsPerSec = (bpm / 60) * (this.state.pads.noteRepeatRate / 4);
+      const baseRate = this.state.pads.noteRepeatRate > 0 ? this.state.pads.noteRepeatRate : 8;
       for (const [padIdx, entry] of this.heldPads.entries()) {
+        if (!entry.latched && this.state.pads.noteRepeatRate === 0) continue;
+        if (entry.slowdown) {
+          const curRatio = entry.speedRatio ?? 1.0;
+          entry.speedRatio = Math.max(0.58, curRatio - dt * 0.26);
+        }
+        const ratio = entry.speedRatio ?? 1.0;
+        const repeatsPerSec = (bpm / 60) * (baseRate / 4) * ratio;
         entry.repeatAcc += dt * repeatsPerSec;
         if (entry.repeatAcc >= 1) {
           entry.repeatAcc -= 1;
-          this.triggerDrumPad(padIdx, entry.velocity);
+          this.triggerDrumPad(padIdx, entry.velocity, ratio);
         }
       }
     }

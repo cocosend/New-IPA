@@ -95,6 +95,7 @@ export interface DeckRuntimeState {
   beatPhase: number; // 0..1 continuous position within current beat
   motorSpeed: number; // 0..1.5 physical direct-drive platter motor speed
   isBraking: boolean; // true during vinyl brake deceleration
+  tapeHoldSlowdown?: boolean; // true during 3-tap analog tape/vinyl hold-and-slowdown
   waveformBins: SpectralBin[];
 }
 
