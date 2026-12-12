@@ -1506,7 +1506,13 @@ export class SpectralCockpitEngine {
 
   public startLoopRoll(deckId: DeckId, beats: number): void {
     const deck = this.state.decks[deckId];
-    if (deck.loopRollBeats > 0) return;
+    if (deck.loopRollBeats > 0) {
+      if (deck.loopRollBeats === beats) return;
+      deck.loopRollBeats = beats;
+      deck.loopBeats = beats;
+      this.notify();
+      return;
+    }
     this.loopRollSavedLoop[deckId] = deck.loopBeats;
     deck.slipAnchorTime = deck.currentTime;
     deck.loopRollBeats = beats;

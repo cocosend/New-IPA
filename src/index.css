@@ -18570,3 +18570,3344 @@ input:focus-visible,
   }
 }
 
+/* ============================================================================
+   ULTRA-MINIMALIST WeDJ ARCHITECTURE — NEON SKY-CYAN · MILKY CREAM · TURQUOISE · LIGHT LIME
+   Sculpted Liquid-Gold Mix CTA · Instant Glide-Morph Loop Clamps · 120 FPS GPU Containment
+   ============================================================================ */
+
+/* 1. Sleek 36px Unified ARTSS Studio Navigation Topbar (All 10 Workstation Views Always Accessible) */
+.sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj,
+[data-theme='obsidian'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj,
+[data-theme='carbon'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj {
+  position: relative !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 10px !important;
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 8px !important;
+  background: #06090e !important;
+  border-bottom: 1px solid rgba(244, 239, 230, 0.08) !important;
+  box-shadow: none !important;
+  contain: layout style;
+  z-index: 25;
+}
+
+[data-theme='daylight'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj {
+  position: relative !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 10px !important;
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 8px !important;
+  background: #f4eee3 !important;
+  border-bottom: 1px solid rgba(18, 28, 38, 0.12) !important;
+  contain: layout style;
+  z-index: 25;
+}
+
+.sc-wedj-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sc-wedj-brand-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(44, 232, 245, 0.25);
+  border-radius: 6px;
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.sc-wedj-brand-btn:hover {
+  border-color: #2ce8f5;
+  background: rgba(44, 232, 245, 0.12);
+}
+
+.sc-wedj-brand-name {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f4efe6;
+}
+
+[data-theme='daylight'] .sc-wedj-brand-btn {
+  border-color: rgba(0, 159, 184, 0.32);
+}
+
+[data-theme='daylight'] .sc-wedj-brand-name {
+  color: #101923;
+}
+
+.sc-wedj-automix-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(242, 193, 78, 0.55);
+  background: linear-gradient(135deg, rgba(201, 141, 26, 0.26) 0%, rgba(252, 226, 139, 0.18) 100%);
+  color: #fce28b;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform 80ms ease, filter 120ms ease;
+}
+
+.sc-wedj-automix-btn:hover {
+  filter: brightness(1.14);
+}
+
+.sc-wedj-automix-btn:active {
+  transform: scale(0.95);
+}
+
+.sc-wedj-automix-btn.is-active {
+  background: linear-gradient(135deg, #c98d1a 0%, #f2c14e 55%, #fce28b 100%);
+  color: #161004;
+}
+
+.sc-wedj-automix-dot {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.sc-wedj-automix-lbl {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1;
+}
+
+[data-theme='daylight'] .sc-wedj-automix-btn {
+  background: linear-gradient(135deg, #d89b1e 0%, #f4c85b 100%);
+  border-color: #b57b0c;
+  color: #1a1204;
+}
+
+/* Single-Row Compact Studio View Switcher Tabs */
+.sc-topbar-exact-wedj .sc-side-tabs {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none;
+  padding: 0 2px !important;
+}
+
+.sc-topbar-exact-wedj .sc-side-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab {
+  appearance: none;
+  flex: 0 0 auto !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 8px !important;
+  border-radius: 5px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: rgba(244, 239, 230, 0.58) !important;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif) !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.05em !important;
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab .sc-tab-icon,
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab .sc-tab-sub,
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab small {
+  display: none !important;
+}
+
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab:hover {
+  color: #f4efe6 !important;
+  background: rgba(244, 239, 230, 0.06) !important;
+}
+
+.sc-topbar-exact-wedj .sc-side-tabs .sc-tab.is-active {
+  color: #2ce8f5 !important;
+  background: rgba(44, 232, 245, 0.14) !important;
+  border-color: rgba(44, 232, 245, 0.42) !important;
+}
+
+[data-theme='daylight'] .sc-topbar-exact-wedj .sc-side-tabs .sc-tab {
+  color: rgba(18, 28, 38, 0.62) !important;
+}
+
+[data-theme='daylight'] .sc-topbar-exact-wedj .sc-side-tabs .sc-tab:hover {
+  color: #0e1720 !important;
+  background: rgba(18, 28, 38, 0.06) !important;
+}
+
+[data-theme='daylight'] .sc-topbar-exact-wedj .sc-side-tabs .sc-tab.is-active {
+  color: #007d94 !important;
+  background: rgba(0, 159, 184, 0.14) !important;
+  border-color: rgba(0, 159, 184, 0.42) !important;
+}
+
+.sc-wedj-bar-right {
+  position: static !important;
+  transform: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  flex-shrink: 0;
+}
+
+.sc-wedj-rec-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sc-wedj-rec-dot-btn {
+  appearance: none;
+  background: rgba(255, 77, 77, 0.1);
+  border: 1px solid rgba(255, 77, 77, 0.3);
+  border-radius: 6px;
+  height: 24px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  color: rgba(244, 239, 230, 0.85);
+  transition: transform 70ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.sc-wedj-rec-dot-btn:active {
+  transform: scale(0.92);
+}
+
+.sc-wedj-rec-dot-btn.is-recording {
+  background: #ff2d55;
+  border-color: #ff8aa0;
+  color: #ffffff;
+}
+
+.sc-wedj-rec-circle {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff4d4d;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.sc-wedj-rec-dot-btn.is-recording .sc-wedj-rec-circle {
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+}
+
+.sc-wedj-rec-txt {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+[data-theme='daylight'] .sc-wedj-rec-dot-btn {
+  color: #9e1b2d;
+  background: rgba(255, 59, 92, 0.1);
+}
+
+[data-theme='daylight'] .sc-wedj-rec-dot-btn.is-recording {
+  background: #e6294b;
+  color: #ffffff;
+}
+
+.sc-wedj-top-exp {
+  display: none;
+  appearance: none;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(168, 255, 94, 0.5);
+  background: rgba(168, 255, 94, 0.14);
+  color: #a8ff5e;
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+[data-theme='daylight'] .sc-wedj-top-exp {
+  border-color: rgba(42, 168, 70, 0.45);
+  background: rgba(50, 168, 66, 0.12);
+  color: #1f7a30;
+}
+
+.sc-wedj-top-exp.is-ready {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sc-wedj-theme-mini {
+  appearance: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(244, 239, 230, 0.14);
+  background: transparent;
+  color: rgba(244, 239, 230, 0.72);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+[data-theme='daylight'] .sc-wedj-theme-mini {
+  border-color: rgba(18, 28, 38, 0.16);
+  color: #253445;
+}
+
+/* ============================================================================
+   EDJING × ARTSS PRO HARDWARE CONSOLE — ULTRA-MINIMALIST 120 FPS ARCHITECTURE
+   5 Live Hardware Skins: Cyber Milk · Warm Milk · 24K Gold Vinyl · Chrome V4 · Diamond Mint
+   5-Column Stage · Unified Dual Beat-Grid Header · Liquid-Gold Auto-Set · Glide Loop Clamps
+   ============================================================================ */
+
+/* 1. Skin Design Tokens (5 Switchable Hardware Consoles) */
+.sc-control-layout.sc-edj-console {
+  --edj-bg: #080b10;
+  --edj-surface: #0f141c;
+  --edj-panel: #151c26;
+  --edj-key: #141a24;
+  --edj-key-hi: #1d2635;
+  --edj-border: rgba(244, 239, 230, 0.1);
+  --edj-border-strong: rgba(244, 239, 230, 0.2);
+  --edj-text: #f4efe6;
+  --edj-muted: rgba(244, 239, 230, 0.54);
+  --edj-accent-a: #2ce8f5;
+  --edj-accent-a-soft: rgba(44, 232, 245, 0.18);
+  --edj-accent-b: #a8ff5e;
+  --edj-accent-b-soft: rgba(168, 255, 94, 0.18);
+  --edj-turq: #40f2d0;
+  --edj-gold: #f2c14e;
+  --edj-gold-bright: #fce28b;
+  --edj-vinyl-bg: radial-gradient(circle at 32% 28%, #222a36 0%, #10141b 42%, #07090d 76%, #040508 100%);
+  --edj-vinyl-rim: #1d2430;
+  --edj-spindle-bg: #11161f;
+  --edj-spindle-ring-a: #2ce8f5;
+  --edj-spindle-ring-b: #a8ff5e;
+  --edj-fader-cap: linear-gradient(180deg, #f4efe6 0%, #c8cfd8 48%, #8f99a8 100%);
+  --edj-fader-cap-line: #0c1118;
+  --edj-menu-bg: linear-gradient(135deg, #008ca8 0%, #2ce8f5 52%, #40f2d0 100%);
+  --edj-menu-ink: #061018;
+  --edj-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+
+  position: relative !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: grid !important;
+  grid-template-rows: 74px minmax(0, 1fr) 66px !important;
+  gap: 0 !important;
+  padding: 0 !important;
+  background: var(--edj-bg) !important;
+  color: var(--edj-text) !important;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, -apple-system, sans-serif);
+  overflow: hidden !important;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  contain: layout style;
+}
+
+/* Skin 2: Warm Milky Light Chassis + Deep Obsidian Vinyls */
+.sc-control-layout.sc-edj-console[data-edj-skin='warm-milk'] {
+  --edj-bg: #f3ede2;
+  --edj-surface: #eae2d3;
+  --edj-panel: #f9f6ef;
+  --edj-key: #e5dccb;
+  --edj-key-hi: #ffffff;
+  --edj-border: rgba(20, 28, 38, 0.13);
+  --edj-border-strong: rgba(20, 28, 38, 0.25);
+  --edj-text: #161d26;
+  --edj-muted: rgba(22, 29, 38, 0.56);
+  --edj-accent-a: #009fb8;
+  --edj-accent-a-soft: rgba(0, 159, 184, 0.16);
+  --edj-accent-b: #2ea648;
+  --edj-accent-b-soft: rgba(46, 166, 72, 0.16);
+  --edj-turq: #00b49d;
+  --edj-gold: #d49414;
+  --edj-gold-bright: #f2c14e;
+  --edj-vinyl-bg: radial-gradient(circle at 30% 25%, #2a313c 0%, #14181f 46%, #090b0f 82%, #050608 100%);
+  --edj-vinyl-rim: #cfc4b0;
+  --edj-spindle-bg: #151a22;
+  --edj-spindle-ring-a: #00c4d4;
+  --edj-spindle-ring-b: #40c95a;
+  --edj-fader-cap: linear-gradient(180deg, #ffffff 0%, #e5ddd0 52%, #bfb5a4 100%);
+  --edj-fader-cap-line: #161d26;
+  --edj-menu-bg: linear-gradient(135deg, #008ca8 0%, #00b8aa 55%, #37b854 100%);
+  --edj-menu-ink: #ffffff;
+  --edj-shadow: 0 12px 30px rgba(24, 28, 36, 0.16);
+}
+
+/* Skin 3: 24K Liquid-Gold Brushed Vinyls */
+.sc-control-layout.sc-edj-console[data-edj-skin='gold-vinyl'] {
+  --edj-bg: #0a0806;
+  --edj-surface: #14100a;
+  --edj-panel: #1c160e;
+  --edj-key: #1a140d;
+  --edj-key-hi: #292014;
+  --edj-border: rgba(252, 226, 139, 0.16);
+  --edj-border-strong: rgba(252, 226, 139, 0.32);
+  --edj-text: #fdf6e4;
+  --edj-muted: rgba(253, 246, 228, 0.56);
+  --edj-accent-a: #f2c14e;
+  --edj-accent-a-soft: rgba(242, 193, 78, 0.22);
+  --edj-accent-b: #fce28b;
+  --edj-accent-b-soft: rgba(252, 226, 139, 0.22);
+  --edj-turq: #e0a72e;
+  --edj-gold: #f2c14e;
+  --edj-gold-bright: #fff1b8;
+  --edj-vinyl-bg: conic-gradient(
+    from 25deg,
+    #8d651c 0deg,
+    #f2c14e 52deg,
+    #fff0b5 96deg,
+    #9e701e 155deg,
+    #52390b 205deg,
+    #e5b340 268deg,
+    #fff3c4 315deg,
+    #8d651c 360deg
+  );
+  --edj-vinyl-rim: #4e3914;
+  --edj-spindle-bg: #17120a;
+  --edj-spindle-ring-a: #fff0b5;
+  --edj-spindle-ring-b: #f2c14e;
+  --edj-fader-cap: linear-gradient(180deg, #fff3c4 0%, #e7b544 50%, #996d18 100%);
+  --edj-fader-cap-line: #1c1306;
+  --edj-menu-bg: linear-gradient(135deg, #c28818 0%, #f2c14e 52%, #fff0b5 100%);
+  --edj-menu-ink: #1a1204;
+}
+
+/* Skin 4: Brushed Chrome V4 Gunmetal · Studio Orange + Ice White (IMG_7443 / IMG_7446 / IMG_7456) */
+.sc-control-layout.sc-edj-console[data-edj-skin='chrome-v4'] {
+  --edj-bg: #14161a;
+  --edj-surface: #1b1e24;
+  --edj-panel: #23272f;
+  --edj-key: #1f232a;
+  --edj-key-hi: #2b303a;
+  --edj-border: rgba(255, 255, 255, 0.12);
+  --edj-border-strong: rgba(255, 255, 255, 0.24);
+  --edj-text: #f0f4f8;
+  --edj-muted: rgba(232, 238, 246, 0.56);
+  --edj-accent-a: #ff8a2b;
+  --edj-accent-a-soft: rgba(255, 138, 43, 0.2);
+  --edj-accent-b: #e8eef6;
+  --edj-accent-b-soft: rgba(232, 238, 246, 0.18);
+  --edj-turq: #ff8a2b;
+  --edj-gold: #f2c14e;
+  --edj-gold-bright: #ffe69a;
+  --edj-vinyl-bg: conic-gradient(
+    from 15deg,
+    #252930 0deg,
+    #525966 48deg,
+    #1b1e24 108deg,
+    #6a7382 170deg,
+    #20242b 235deg,
+    #4c5360 298deg,
+    #252930 360deg
+  );
+  --edj-vinyl-rim: #3b414c;
+  --edj-spindle-bg: #171a1f;
+  --edj-spindle-ring-a: #ff8a2b;
+  --edj-spindle-ring-b: #e8eef6;
+  --edj-fader-cap: linear-gradient(180deg, #ffffff 0%, #c8d0dc 50%, #7d8696 100%);
+  --edj-fader-cap-line: #14161a;
+  --edj-menu-bg: linear-gradient(135deg, #2b45d9 0%, #4b68ff 55%, #ff8a2b 100%);
+  --edj-menu-ink: #ffffff;
+}
+
+/* Skin 5: Faceted Black Diamond · Emerald Mint */
+.sc-control-layout.sc-edj-console[data-edj-skin='diamond-mint'] {
+  --edj-bg: #06090b;
+  --edj-surface: #0c1215;
+  --edj-panel: #121b1f;
+  --edj-key: #10181c;
+  --edj-key-hi: #18252b;
+  --edj-border: rgba(64, 242, 181, 0.14);
+  --edj-border-strong: rgba(64, 242, 181, 0.28);
+  --edj-text: #eafcf6;
+  --edj-muted: rgba(234, 252, 246, 0.52);
+  --edj-accent-a: #40f2b5;
+  --edj-accent-a-soft: rgba(64, 242, 181, 0.2);
+  --edj-accent-b: #2ce8f5;
+  --edj-accent-b-soft: rgba(44, 232, 245, 0.2);
+  --edj-turq: #40f2b5;
+  --edj-vinyl-bg: conic-gradient(
+    from 0deg,
+    #0a1014 0deg,
+    #1c2a30 45deg,
+    #0a1014 90deg,
+    #23353d 135deg,
+    #090f12 180deg,
+    #1b2a30 225deg,
+    #090f12 270deg,
+    #253840 315deg,
+    #0a1014 360deg
+  );
+  --edj-vinyl-rim: #1d3036;
+  --edj-spindle-bg: #0b1215;
+  --edj-spindle-ring-a: #40f2b5;
+  --edj-spindle-ring-b: #2ce8f5;
+  --edj-menu-bg: linear-gradient(135deg, #0d9c74 0%, #40f2b5 52%, #2ce8f5 100%);
+  --edj-menu-ink: #041410;
+}
+
+/* 2. Unified Top Bar (BPM/PITCH · Dual Overview + Scrolling Wave · Center MENU Pill + SKINS + Tap Strip) */
+.sc-edj-topbar {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 84px minmax(0, 1fr) 64px;
+  align-items: stretch;
+  background: var(--edj-surface);
+  border-bottom: 1px solid var(--edj-border);
+  padding: 4px 6px;
+  gap: 6px;
+  contain: layout style;
+}
+
+.sc-edj-bpm-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: var(--edj-key);
+  border: 1px solid var(--edj-border);
+  border-radius: 7px;
+  padding: 3px 4px;
+  cursor: ns-resize;
+  touch-action: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.sc-edj-bpm-col:hover {
+  border-color: var(--edj-border-strong);
+  background: var(--edj-key-hi);
+}
+
+.sc-edj-bpm-val {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-edj-bpm-col--a .sc-edj-bpm-val {
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-bpm-col--b .sc-edj-bpm-val {
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-bpm-unit {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--edj-muted);
+}
+
+.sc-edj-pitch-tag {
+  margin-top: 2px;
+  width: 100%;
+  text-align: center;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--edj-text);
+  background: rgba(128, 128, 128, 0.14);
+  border: 1px solid var(--edj-border);
+  border-radius: 4px;
+  padding: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-edj-top-deck {
+  display: grid;
+  grid-template-rows: 17px 12px minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+  padding: 1px 2px;
+}
+
+.sc-edj-top-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-edj-track-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sc-edj-track-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--edj-text);
+}
+
+.sc-edj-top-deck--a .sc-edj-track-title {
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-top-deck--b .sc-edj-track-title {
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-time-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--edj-text);
+  opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-edj-mini-ov,
+.sc-edj-scroll-wave {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.28);
+  cursor: ew-resize;
+  touch-action: none;
+  contain: strict;
+}
+
+.sc-edj-console[data-edj-skin='warm-milk'] .sc-edj-mini-ov,
+.sc-edj-console[data-edj-skin='warm-milk'] .sc-edj-scroll-wave {
+  background: rgba(20, 28, 38, 0.06);
+}
+
+.sc-edj-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sc-edj-center-menu-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0 0;
+  position: relative;
+}
+
+.sc-edj-menu-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: var(--edj-menu-bg);
+  color: var(--edj-menu-ink);
+  height: 28px;
+  width: 100%;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(44, 232, 245, 0.36);
+  transition: transform 0.1s ease, box-shadow 0.16s ease, filter 0.14s ease;
+}
+
+.sc-edj-menu-pill:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 0 24px rgba(44, 232, 245, 0.52);
+}
+
+.sc-edj-menu-pill:active,
+.sc-edj-menu-pill.is-active {
+  transform: scale(0.96);
+}
+
+.sc-edj-menu-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--edj-gold-bright);
+  box-shadow: 0 0 8px rgba(252, 226, 139, 0.9);
+  transition: background 0.18s ease;
+}
+
+.sc-edj-menu-pill.is-recording .sc-edj-menu-dot {
+  background: #ff2d55;
+  box-shadow: 0 0 10px #ff2d55;
+  animation: scEdjPulse 0.9s infinite ease-in-out;
+}
+
+@keyframes scEdjPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.sc-edj-center-playhead {
+  width: 2px;
+  flex: 1;
+  margin-top: 4px;
+  background: linear-gradient(180deg, #ff4d6d 0%, rgba(255, 77, 109, 0.25) 100%);
+  border-radius: 1px;
+}
+
+/* 3. 5-Column Hardware Stage */
+.sc-edj-stage {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 152px minmax(0, 1fr) 54px;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px 6px;
+  min-height: 0;
+  contain: layout style;
+}
+
+/* Outer Vertical Tool Tabs (FX · LOOP · EQ · HOT CUES) */
+.sc-edj-side-tabs {
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  min-height: 0;
+}
+
+.sc-edj-tab-key {
+  appearance: none;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  border-radius: 8px;
+  padding: 6px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.12;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.sc-edj-tab-key:hover {
+  background: var(--edj-key-hi);
+  color: var(--edj-text);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-tab-key:active {
+  transform: scale(0.96);
+}
+
+.sc-edj-tab-txt {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.sc-edj-tab-bar {
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(128, 128, 128, 0.25);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sc-edj-side-tabs--a .sc-edj-tab-key.is-active {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-text);
+}
+
+.sc-edj-side-tabs--a .sc-edj-tab-key.is-active .sc-edj-tab-bar,
+.sc-edj-side-tabs--a .sc-edj-tab-bar.is-live {
+  background: var(--edj-accent-a);
+  box-shadow: 0 0 8px var(--edj-accent-a);
+}
+
+.sc-edj-side-tabs--b .sc-edj-tab-key.is-active {
+  background: var(--edj-accent-b-soft);
+  border-color: var(--edj-accent-b);
+  color: var(--edj-text);
+}
+
+.sc-edj-side-tabs--b .sc-edj-tab-key.is-active .sc-edj-tab-bar,
+.sc-edj-side-tabs--b .sc-edj-tab-bar.is-live {
+  background: var(--edj-accent-b);
+  box-shadow: 0 0 8px var(--edj-accent-b);
+}
+
+/* Deck Bay (Turntable + Inline Flip Sheet Host) */
+.sc-edj-deck-bay {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  background: var(--edj-surface);
+  border: 1px solid var(--edj-border);
+  border-radius: 14px;
+  padding: 10px;
+  overflow: hidden;
+  contain: layout paint;
+}
+
+.sc-edj-turntable {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.18s ease, transform 0.2s ease;
+}
+
+.sc-edj-deck-bay.has-sheet-open .sc-edj-turntable {
+  opacity: 0.08;
+  transform: scale(0.94);
+  pointer-events: none;
+}
+
+/* Subtle Top-Left Pitch Nudge (− / +) */
+.sc-edj-nudge-pair {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 4;
+}
+
+.sc-edj-nudge-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.sc-edj-nudge-btn:hover {
+  color: var(--edj-text);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-nudge-btn:active {
+  transform: scale(0.9);
+}
+
+/* 120 FPS Direct-Drive Spinning Vinyl Platter */
+.sc-jog.sc-edj-jog {
+  position: relative !important;
+  width: min(100%, 54vh, 368px) !important;
+  height: auto !important;
+  aspect-ratio: 1 / 1;
+  border-radius: 50% !important;
+  border: none !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: grab;
+  touch-action: none;
+  box-shadow:
+    0 0 0 2px var(--edj-vinyl-rim),
+    0 16px 38px rgba(0, 0, 0, 0.55) !important;
+  background: #06080c !important;
+  contain: layout paint;
+}
+
+.sc-jog.sc-edj-jog:active,
+.sc-jog.sc-edj-jog.is-touching {
+  cursor: grabbing;
+}
+
+.sc-edj-ring-canvas {
+  position: absolute !important;
+  inset: -6px !important;
+  width: calc(100% + 12px) !important;
+  height: calc(100% + 12px) !important;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.sc-edj-platter-rot {
+  position: relative;
+  width: 92%;
+  height: 92%;
+  border-radius: 50%;
+  background: var(--edj-vinyl-bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.sc-edj-vinyl-art,
+.sc-edj-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  border-radius: 50%;
+}
+
+.sc-edj-spindle-label {
+  position: relative;
+  z-index: 2;
+  width: 38%;
+  height: 38%;
+  border-radius: 50%;
+  background: var(--edj-spindle-bg);
+  border: 2.5px solid var(--edj-spindle-ring-a);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  box-shadow:
+    0 0 0 3px rgba(0, 0, 0, 0.72),
+    0 4px 14px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.sc-edj-jog--b .sc-edj-spindle-label {
+  border-color: var(--edj-spindle-ring-b);
+}
+
+.sc-edj-spindle-brand {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: clamp(10px, 1.3vw, 13px);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f4efe6;
+}
+
+.sc-edj-spindle-sub {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(244, 239, 230, 0.56);
+}
+
+.sc-edj-spindle-pin {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 2px;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #98a2b2 55%, #37404e 100%);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.75);
+}
+
+/* Articulated Curved Metallic Tonearm */
+.sc-edj-tonearm {
+  position: absolute;
+  top: 4%;
+  right: 3%;
+  width: clamp(64px, 9vw, 94px);
+  height: clamp(148px, 34vh, 232px);
+  pointer-events: none;
+  z-index: 4;
+  transform-origin: 62% 14%;
+  transform: rotate(0deg);
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+}
+
+.sc-edj-tonearm.is-playing {
+  transform: rotate(15deg);
+}
+
+.sc-edj-tonearm-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sc-edj-stylus-tip {
+  fill: rgba(244, 239, 230, 0.45);
+  transition: fill 0.25s ease;
+}
+
+.sc-edj-tonearm.is-playing .sc-edj-stylus-tip {
+  fill: #ff3b5c;
+}
+
+/* Bottom-Left Turntable Strobe Lamp */
+.sc-edj-strobe-lamp {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2a323e 0%, #0d1117 78%);
+  border: 1.5px solid var(--edj-border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.sc-edj-strobe-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(244, 239, 230, 0.2);
+  transition: background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.sc-edj-deck-bay--a .sc-edj-strobe-lamp.is-playing .sc-edj-strobe-core {
+  background: var(--edj-accent-a);
+  box-shadow: 0 0 14px var(--edj-accent-a), 0 0 26px var(--edj-accent-a);
+}
+
+.sc-edj-deck-bay--b .sc-edj-strobe-lamp.is-playing .sc-edj-strobe-core {
+  background: var(--edj-accent-b);
+  box-shadow: 0 0 14px var(--edj-accent-b), 0 0 26px var(--edj-accent-b);
+}
+
+/* 4. Center Hardware Mixer Core */
+.sc-edj-mixer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--edj-surface);
+  border: 1px solid var(--edj-border);
+  border-radius: 14px;
+  padding: 8px;
+  min-height: 0;
+  contain: layout style;
+}
+
+.sc-edj-load-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  justify-items: center;
+}
+
+.sc-edj-note-btn {
+  appearance: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.sc-edj-note-btn--a {
+  border-color: rgba(44, 232, 245, 0.45);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-note-btn--b {
+  border-color: rgba(168, 255, 94, 0.45);
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-note-btn:hover {
+  background: var(--edj-key-hi);
+  transform: translateY(-1px);
+}
+
+.sc-edj-note-btn:active {
+  transform: scale(0.93);
+}
+
+/* Vertical Dual VOL Fader Rack + Slim 10-Segment LED VU Ladders */
+.sc-edj-vol-rack {
+  flex: 1;
+  min-height: 104px;
+  display: grid;
+  grid-template-columns: 9px 1fr 22px 1fr 9px;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px 2px;
+}
+
+.sc-edj-vu-slim {
+  display: flex;
+  flex-direction: column;
+  justify-content: stretch;
+  height: 100%;
+  padding: 4px 0;
+}
+
+.sc-edj-vu-slim .sc-led-ladder {
+  width: 100% !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  gap: 2px !important;
+  padding: 0 !important;
+}
+
+.sc-edj-vu-slim .sc-led {
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: auto !important;
+  border-radius: 1.5px !important;
+  background: rgba(128, 128, 128, 0.18) !important;
+}
+
+.sc-edj-vu-slim .sc-led.is-lit {
+  background: linear-gradient(90deg, var(--edj-accent-a), var(--edj-accent-b)) !important;
+  box-shadow: 0 0 6px var(--edj-accent-a-soft) !important;
+}
+
+.sc-edj-vu-slim .sc-led--red.is-lit {
+  background: var(--edj-gold) !important;
+  box-shadow: 0 0 7px rgba(242, 193, 78, 0.85) !important;
+}
+
+.sc-edj-vol-midlbl {
+  align-self: center;
+  justify-self: center;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--edj-muted);
+}
+
+/* Reusable Sculpted Hardware Vertical Fader (VOL, EQ, SAMPLER) */
+.sc-edj-vfader {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 84px;
+  cursor: ns-resize;
+  touch-action: none;
+  display: flex;
+  justify-content: center;
+}
+
+.sc-edj-vfader-slot {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.sc-edj-console[data-edj-skin='warm-milk'] .sc-edj-vfader-slot {
+  background: rgba(20, 28, 38, 0.16);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.sc-edj-vfader-zero {
+  position: absolute;
+  top: 50%;
+  left: 16%;
+  right: 16%;
+  height: 1px;
+  background: var(--edj-border-strong);
+  pointer-events: none;
+}
+
+.sc-edj-vfader-fill {
+  position: absolute;
+  bottom: 4px;
+  width: 4px;
+  max-height: calc(100% - 8px);
+  border-radius: 2px;
+  background: var(--edj-accent-a);
+  box-shadow: 0 0 10px var(--edj-accent-a);
+  pointer-events: none;
+}
+
+.sc-edj-vfader--b .sc-edj-vfader-fill {
+  background: var(--edj-accent-b);
+  box-shadow: 0 0 10px var(--edj-accent-b);
+}
+
+.sc-edj-vfader--samp .sc-edj-vfader-fill {
+  background: var(--edj-text);
+  box-shadow: 0 0 8px rgba(244, 239, 230, 0.5);
+}
+
+.sc-edj-vfader-cap {
+  position: absolute;
+  left: 50%;
+  width: 34px;
+  height: 18px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: var(--edj-fader-cap);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+
+.sc-edj-vfader-cap::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--edj-fader-cap-line);
+  border-radius: 1px;
+}
+
+/* Headphone Cue Row */
+.sc-edj-hp-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.sc-edj-hp-btn {
+  appearance: none;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sc-edj-hp-btn:hover {
+  color: var(--edj-text);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-hp-btn.is-active {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+  box-shadow: 0 0 12px var(--edj-accent-a-soft);
+}
+
+/* Sculpted Liquid-Gold "СВОДКА" Auto-Mix / Auto-Set CTA */
+.sc-edj-gold-btn {
+  position: relative;
+  appearance: none;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 240, 181, 0.65);
+  background: linear-gradient(135deg, #c98d1a 0%, #f2c14e 48%, #fce28b 78%, #d89b1f 100%);
+  color: #161004;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow:
+    0 4px 16px rgba(242, 193, 78, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  transition: transform 0.12s ease, box-shadow 0.16s ease, filter 0.14s ease;
+}
+
+.sc-edj-gold-btn:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 6px 22px rgba(242, 193, 78, 0.52);
+}
+
+.sc-edj-gold-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-edj-gold-btn.is-live {
+  box-shadow: 0 0 22px rgba(242, 193, 78, 0.72);
+  border-color: #fff6d1;
+}
+
+.sc-edj-gold-prog {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+  transition: width 0.1s linear;
+}
+
+.sc-edj-gold-inner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+}
+
+/* SYNC Button with 2-Segment Deck LED Bars */
+.sc-edj-sync-btn {
+  appearance: none;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.sc-edj-sync-btn:hover {
+  background: var(--edj-key-hi);
+}
+
+.sc-edj-sync-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-edj-sync-btn.is-synced {
+  border-color: var(--edj-turq);
+}
+
+.sc-edj-sync-bars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-edj-sync-seg {
+  display: block;
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(128, 128, 128, 0.28);
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.sc-edj-sync-seg--a.is-on {
+  background: var(--edj-accent-a);
+  box-shadow: 0 0 8px var(--edj-accent-a);
+}
+
+.sc-edj-sync-seg--b.is-on {
+  background: var(--edj-accent-b);
+  box-shadow: 0 0 8px var(--edj-accent-b);
+}
+
+/* 5. Bottom Transport & Machined Hardware Crossfader Dock */
+.sc-edj-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(190px, 24vw, 290px) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 8px;
+  background: var(--edj-surface);
+  border-top: 1px solid var(--edj-border);
+  contain: layout style;
+}
+
+.sc-edj-dock-side {
+  display: grid;
+  grid-template-columns: 74px 96px 76px minmax(72px, 1fr);
+  align-items: stretch;
+  gap: 6px;
+  height: 48px;
+}
+
+.sc-edj-dock-side--b {
+  grid-template-columns: minmax(72px, 1fr) 76px 96px 74px;
+}
+
+.sc-edj-play-btn {
+  appearance: none;
+  border-radius: 9px;
+  border: 1.5px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sc-edj-play-btn--a {
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-play-btn--b {
+  border-color: var(--edj-accent-b);
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-play-btn--a.is-playing {
+  background: var(--edj-accent-a-soft);
+  box-shadow: 0 0 18px var(--edj-accent-a-soft);
+}
+
+.sc-edj-play-btn--b.is-playing {
+  background: var(--edj-accent-b-soft);
+  box-shadow: 0 0 18px var(--edj-accent-b-soft);
+}
+
+.sc-edj-play-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.sc-edj-play-btn .sc-edj-ico-play {
+  display: block;
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-style: solid;
+  border-width: 7px 0 7px 12px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+.sc-edj-play-btn .sc-edj-ico-pause {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  width: 12px;
+  height: 13px;
+}
+
+.sc-edj-play-btn .sc-edj-ico-pause i {
+  display: block;
+  width: 4px;
+  height: 13px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.sc-edj-play-btn.is-playing .sc-edj-ico-play {
+  display: none;
+}
+
+.sc-edj-play-btn.is-playing .sc-edj-ico-pause {
+  display: inline-flex;
+}
+
+.sc-edj-note-glyph {
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-edj-spark-glyph {
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-edj-hp-glyph {
+  position: relative;
+  display: inline-block;
+  width: 16px;
+  height: 14px;
+}
+
+.sc-edj-hp-arch {
+  position: absolute;
+  top: 0;
+  left: 1px;
+  right: 1px;
+  height: 10px;
+  border: 1.8px solid currentColor;
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+  box-sizing: border-box;
+}
+
+.sc-edj-hp-cup {
+  position: absolute;
+  bottom: 0;
+  width: 4px;
+  height: 6.5px;
+  border-radius: 1.5px;
+  background: currentColor;
+}
+
+.sc-edj-hp-cup--l {
+  left: 0;
+}
+
+.sc-edj-hp-cup--r {
+  right: 0;
+}
+
+.sc-edj-cue-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+}
+
+.sc-edj-cue-half {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.sc-edj-cue-half:first-child {
+  border-right: 1px solid var(--edj-border);
+}
+
+.sc-edj-cue-half:hover {
+  background: var(--edj-key-hi);
+}
+
+.sc-edj-cue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  box-shadow: 0 0 6px rgba(255, 59, 92, 0.7);
+}
+
+/* Instant 0ms Thumb Loop Clamp ("HOLD ¼") */
+.sc-edj-clamp-btn {
+  appearance: none;
+  border-radius: 9px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  transition: all 0.1s ease;
+}
+
+.sc-edj-clamp-btn:hover {
+  color: var(--edj-text);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-clamp-btn--a.is-clamped {
+  background: var(--edj-accent-a);
+  border-color: #ffffff;
+  color: #061018;
+  box-shadow: 0 0 18px var(--edj-accent-a);
+  transform: scale(0.95);
+}
+
+.sc-edj-clamp-btn--b.is-clamped {
+  background: var(--edj-accent-b);
+  border-color: #ffffff;
+  color: #071408;
+  box-shadow: 0 0 18px var(--edj-accent-b);
+  transform: scale(0.95);
+}
+
+.sc-edj-sampler-btn {
+  appearance: none;
+  border-radius: 9px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sc-edj-sampler-btn:hover {
+  background: var(--edj-key-hi);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-dock-side--a .sc-edj-sampler-btn.is-active {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-dock-side--b .sc-edj-sampler-btn.is-active {
+  background: var(--edj-accent-b-soft);
+  border-color: var(--edj-accent-b);
+  color: var(--edj-accent-b);
+}
+
+/* Machined Hardware Crossfader */
+.sc-edj-xf-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 4px;
+}
+
+.sc-edj-xf-arrow {
+  font-size: 9px;
+  color: var(--edj-muted);
+  pointer-events: none;
+}
+
+.sc-edj-xf-track {
+  --xf-pct: 50%;
+  position: relative;
+  flex: 1;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.sc-edj-xf-ticks {
+  position: absolute;
+  inset: 7px 6px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--edj-border-strong) 0px,
+    var(--edj-border-strong) 1px,
+    transparent 1px,
+    transparent 12.5%
+  );
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.sc-edj-xf-rail-a,
+.sc-edj-xf-rail-b {
+  position: absolute;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.sc-edj-xf-rail-a {
+  left: 0;
+  width: var(--xf-pct);
+  background: linear-gradient(90deg, var(--edj-accent-a), var(--edj-turq));
+  box-shadow: 0 0 8px var(--edj-accent-a-soft);
+}
+
+.sc-edj-xf-rail-b {
+  left: var(--xf-pct);
+  right: 0;
+  background: linear-gradient(90deg, var(--edj-turq), var(--edj-accent-b));
+  box-shadow: 0 0 8px var(--edj-accent-b-soft);
+}
+
+.sc-edj-xf-cap {
+  position: absolute;
+  left: var(--xf-pct);
+  top: 50%;
+  width: 22px;
+  height: 42px;
+  transform: translate(-50%, -50%);
+  border-radius: 5px;
+  background: var(--edj-fader-cap);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.sc-edj-xf-cap::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 50%;
+  width: 2.5px;
+  transform: translateX(-50%);
+  background: var(--edj-fader-cap-line);
+  border-radius: 1.5px;
+}
+
+/* 6. Per-Deck Inline Flip Sheets (SAMPLES · LOOP · EQ · FX · HOT CUES · STEMS) */
+.sc-edj-sheet-host {
+  position: absolute;
+  inset: 6px;
+  z-index: 8;
+  display: none;
+}
+
+.sc-edj-sheet-host.is-open {
+  display: flex;
+}
+
+.sc-edj-sheet {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--edj-panel);
+  border: 1px solid var(--edj-border-strong);
+  border-radius: 12px;
+  padding: 10px;
+  box-shadow: var(--edj-shadow);
+  animation: scEdjSheetIn 0.16s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+@keyframes scEdjSheetIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.sc-edj-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--edj-border);
+  padding-bottom: 6px;
+}
+
+.sc-edj-sheet-title {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--edj-text);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-edj-sheet--a .sc-edj-sheet-title {
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-sheet--b .sc-edj-sheet-title {
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-sheet-close {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-size: 17px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sc-edj-sheet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-edj-sheet-foot {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sc-edj-foot-btn {
+  appearance: none;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.sc-edj-foot-btn:hover {
+  background: var(--edj-key-hi);
+  border-color: var(--edj-border-strong);
+}
+
+.sc-edj-foot-btn--accent,
+.sc-edj-foot-btn.is-active {
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+  background: var(--edj-accent-a-soft);
+}
+
+.sc-edj-mini-key {
+  appearance: none;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sc-edj-mini-key.is-active {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-mini-key.is-danger {
+  background: rgba(255, 59, 92, 0.2);
+  border-color: #ff3b5c;
+  color: #ff6b81;
+}
+
+/* Inline LOOP 2x3 Beat-Clamp Grid */
+.sc-edj-loop-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  touch-action: none;
+}
+
+.sc-edj-loop-cell {
+  appearance: none;
+  border-radius: 10px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.sc-edj-loop-cell strong {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.sc-edj-loop-cell small {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: var(--edj-muted);
+}
+
+.sc-edj-loop-grid--a .sc-edj-loop-cell.is-active,
+.sc-edj-loop-grid--a .sc-edj-loop-cell.is-roll {
+  background: var(--edj-accent-a);
+  border-color: #ffffff;
+  color: #061018;
+  box-shadow: 0 0 18px var(--edj-accent-a);
+  transform: scale(0.97);
+}
+
+.sc-edj-loop-grid--b .sc-edj-loop-cell.is-active,
+.sc-edj-loop-grid--b .sc-edj-loop-cell.is-roll {
+  background: var(--edj-accent-b);
+  border-color: #ffffff;
+  color: #071408;
+  box-shadow: 0 0 18px var(--edj-accent-b);
+  transform: scale(0.97);
+}
+
+.sc-edj-loop-cell.is-active small,
+.sc-edj-loop-cell.is-roll small {
+  color: inherit;
+  opacity: 0.82;
+}
+
+/* Inline EQ 4-Fader Vertical Hardware Bank */
+.sc-edj-eq-bank {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+  padding: 2px 4px;
+}
+
+.sc-edj-eq-ch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-height: 0;
+}
+
+.sc-edj-eq-db {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--edj-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-edj-vfader--eq {
+  flex: 1;
+  min-height: 76px;
+}
+
+.sc-edj-eq-kill,
+.sc-edj-eq-lbl {
+  width: 100%;
+  height: 24px;
+  border-radius: 6px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-edj-eq-kill {
+  appearance: none;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  cursor: pointer;
+}
+
+.sc-edj-eq-kill.is-killed {
+  background: #ff3b5c;
+  border-color: #ff8aa0;
+  color: #ffffff;
+}
+
+.sc-edj-eq-lbl {
+  color: var(--edj-muted);
+  border: 1px solid transparent;
+}
+
+/* Inline FX Grid + Bipolar Color Filter Bar */
+.sc-edj-fx-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.sc-edj-fx-cell {
+  appearance: none;
+  border-radius: 10px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.sc-edj-fx-cell strong {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.sc-edj-fx-cell small {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  color: var(--edj-muted);
+}
+
+.sc-edj-fx-grid--a .sc-edj-fx-cell.is-active {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+  box-shadow: 0 0 14px var(--edj-accent-a-soft);
+}
+
+.sc-edj-fx-grid--b .sc-edj-fx-cell.is-active {
+  background: var(--edj-accent-b-soft);
+  border-color: var(--edj-accent-b);
+  color: var(--edj-accent-b);
+  box-shadow: 0 0 14px var(--edj-accent-b-soft);
+}
+
+.sc-edj-flt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-edj-flt-tag {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--edj-muted);
+}
+
+.sc-edj-flt-bar {
+  position: relative;
+  flex: 1;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--edj-key);
+  border: 1px solid var(--edj-border);
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.sc-edj-flt-bar .sc-flt-center {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--edj-border-strong);
+}
+
+.sc-edj-flt-bar .sc-flt-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--edj-accent-a);
+  opacity: 0.55;
+}
+
+.sc-flt-bar--b .sc-flt-fill {
+  background: var(--edj-accent-b);
+}
+
+/* Inline HOT CUES & STEMS 2x2 Grids */
+.sc-edj-cue-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sc-edj-cue-cell {
+  appearance: none;
+  border-radius: 10px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.sc-edj-cue-cell strong {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.sc-edj-cue-cell small {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  color: var(--edj-muted);
+}
+
+.sc-edj-cue-cell--cyan.is-armed {
+  border-color: #2ce8f5;
+  background: rgba(44, 232, 245, 0.16);
+}
+
+.sc-edj-cue-cell--lime.is-armed {
+  border-color: #a8ff5e;
+  background: rgba(168, 255, 94, 0.16);
+}
+
+.sc-edj-cue-cell--gold.is-armed {
+  border-color: #f2c14e;
+  background: rgba(242, 193, 78, 0.18);
+}
+
+.sc-edj-cue-cell--coral.is-armed {
+  border-color: #ff6b81;
+  background: rgba(255, 107, 129, 0.18);
+}
+
+.sc-edj-cue-cell.is-muted {
+  opacity: 0.42;
+}
+
+.sc-edj-cue-cell.is-solo {
+  border-color: var(--edj-gold);
+  box-shadow: 0 0 12px rgba(242, 193, 78, 0.35);
+}
+
+/* Inline SAMPLER: 2x2 Vibrant Glow Pads + Vertical Sampler Fader */
+.sc-edj-samp-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-edj-samp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sc-edj-samp-bank-btn {
+  appearance: none;
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.sc-edj-samp-mini-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sc-edj-samp-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 8px;
+}
+
+.sc-edj-glow-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sc-edj-glow-pad {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  color: #081018;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  transition: transform 0.08s ease, filter 0.1s ease, box-shadow 0.12s ease;
+}
+
+.sc-edj-glow-pad:active {
+  transform: scale(0.95);
+  filter: brightness(1.12);
+}
+
+.sc-edj-glow-pad--cyan {
+  background: radial-gradient(circle at 50% 45%, #c4ffff 0%, #2ce8f5 52%, #0099c4 100%);
+  box-shadow: 0 4px 16px rgba(44, 232, 245, 0.34);
+}
+
+.sc-edj-glow-pad--coral {
+  background: radial-gradient(circle at 50% 45%, #fff0d4 0%, #ff8266 52%, #d93654 100%);
+  box-shadow: 0 4px 16px rgba(255, 112, 92, 0.34);
+}
+
+.sc-edj-glow-pad--lime {
+  background: radial-gradient(circle at 50% 45%, #f4ffbf 0%, #a8ff5e 54%, #42b82e 100%);
+  box-shadow: 0 4px 16px rgba(168, 255, 94, 0.34);
+}
+
+.sc-edj-glow-pad--mint {
+  background: radial-gradient(circle at 50% 45%, #d6fff2 0%, #40f2d0 54%, #00a88f 100%);
+  box-shadow: 0 4px 16px rgba(64, 242, 208, 0.34);
+}
+
+.sc-edj-glow-pad.is-looping {
+  outline: 2.5px solid #ffffff;
+  outline-offset: -2px;
+}
+
+.sc-edj-samp-fader-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-edj-vfader--samp {
+  flex: 1;
+  min-height: 70px;
+}
+
+/* 7. 4-Card Visual MENU Hub Overlay (Auto-Set · 4 Skins · Perf · WAV Rec) */
+.sc-edj-menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.sc-edj-menu-overlay.is-open {
+  display: flex;
+}
+
+.sc-edj-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 8, 13, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.sc-edj-menu-panel {
+  position: relative;
+  z-index: 1;
+  width: min(860px, 100%);
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: var(--edj-surface);
+  border: 1px solid var(--edj-border-strong);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sc-edj-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--edj-border);
+  padding-bottom: 10px;
+}
+
+.sc-edj-menu-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sc-edj-menu-logo {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--edj-text);
+}
+
+.sc-edj-menu-sub {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-menu-close {
+  appearance: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sc-edj-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sc-edj-hub-card {
+  background: var(--edj-panel);
+  border: 1px solid var(--edj-border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-edj-hub-card--gold {
+  border-color: rgba(242, 193, 78, 0.36);
+}
+
+.sc-edj-hub-card-k {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--edj-muted);
+}
+
+.sc-edj-hub-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--edj-text);
+}
+
+.sc-edj-hub-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--edj-muted);
+}
+
+.sc-edj-hub-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.sc-edj-hub-btn {
+  appearance: none;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.sc-edj-hub-btn:hover {
+  filter: brightness(1.1);
+}
+
+.sc-edj-hub-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-edj-hub-btn--gold {
+  background: linear-gradient(135deg, #c98d1a 0%, #f2c14e 52%, #fce28b 100%);
+  border-color: #fff2be;
+  color: #161004;
+  font-weight: 800;
+}
+
+.sc-edj-hub-btn--cyan {
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-hub-btn--lime {
+  border-color: var(--edj-accent-b);
+  color: var(--edj-accent-b);
+}
+
+.sc-edj-hub-btn--rec.is-recording {
+  background: #ff2d55;
+  border-color: #ff8aa0;
+  color: #ffffff;
+}
+
+.sc-edj-rec-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff3b5c;
+}
+
+.sc-edj-hub-btn--rec.is-recording .sc-edj-rec-pill-dot {
+  background: #ffffff;
+}
+
+.sc-edj-hub-exp {
+  opacity: 0.45;
+}
+
+.sc-edj-hub-exp.is-ready {
+  opacity: 1;
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+/* 4 Hardware Skin Selector Tiles */
+.sc-edj-skin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.sc-edj-skin-tile {
+  appearance: none;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  border-radius: 9px;
+  padding: 7px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: var(--edj-text);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.sc-edj-skin-tile.is-active {
+  border-color: var(--edj-accent-a);
+  background: var(--edj-accent-a-soft);
+}
+
+.sc-edj-skin-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.sc-edj-skin-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-edj-skin-meta strong {
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-edj-skin-meta small {
+  font-size: 9px;
+  color: var(--edj-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   CONVERGENT 12-VARIATION HARDWARE UPGRADES
+   SKINS Cycler · Tap-BPM Strip · Pro Mixer Strip · 4x2 Sampler + Crossfader Link ·
+   Loop IN/OUT + Lock + Mode Switcher · Calibrated dB Fader Ticks · 4-Card Gradient Menu Hub + DJ School
+   ============================================================================ */
+
+/* Quick SKINS Button (IMG_7456) */
+.sc-edj-quick-skin-btn {
+  appearance: none;
+  margin-top: 2px;
+  height: 16px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  z-index: 2;
+  transition: color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.sc-edj-quick-skin-btn:hover {
+  color: var(--edj-text);
+  border-color: var(--edj-accent-a);
+}
+
+.sc-edj-quick-skin-btn:active {
+  transform: scale(0.92);
+}
+
+/* Inline Tap-BPM & Beat-Grid Strip (IMG_7444) */
+.sc-edj-bpm-strip {
+  position: absolute;
+  inset: 4px 74px;
+  z-index: 12;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--edj-panel);
+  border: 1px solid var(--edj-accent-a);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.sc-edj-bpm-strip.is-open {
+  display: flex;
+}
+
+.sc-edj-bpm-sbtn {
+  appearance: none;
+  flex: 1;
+  max-width: 132px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: transform 80ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.sc-edj-bpm-sbtn:active {
+  transform: scale(0.95);
+}
+
+.sc-edj-bpm-sbtn--tap {
+  background: var(--edj-accent-a-soft);
+  border-color: var(--edj-accent-a);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-bpm-sbtn--ok {
+  max-width: 72px;
+  background: var(--edj-accent-b-soft);
+  border-color: var(--edj-accent-b);
+  color: var(--edj-accent-b);
+}
+
+/* Center Mixer SYNC + PRO Row & Expandable Pro Performance Strip (IMG_7447) */
+.sc-edj-sync-pro-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 5px;
+  align-items: stretch;
+}
+
+.sc-edj-pro-toggle {
+  appearance: none;
+  border-radius: 8px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.sc-edj-pro-toggle.is-active {
+  border-color: var(--edj-gold);
+  background: rgba(242, 193, 78, 0.18);
+  color: var(--edj-gold-bright);
+}
+
+.sc-control-layout.sc-edj-console.has-pro-mixer {
+  grid-template-rows: 74px minmax(0, 1fr) 40px 66px !important;
+}
+
+.sc-edj-pro-strip {
+  display: none;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  background: var(--edj-surface);
+  border-top: 1px solid var(--edj-border);
+  contain: layout style;
+}
+
+.sc-edj-pro-strip.is-open {
+  display: grid;
+}
+
+.sc-edj-pro-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sc-edj-pro-side .sc-edj-flt-bar {
+  flex: 1;
+  min-width: 70px;
+  height: 16px;
+}
+
+.sc-edj-pro-mid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-edj-pro-tag {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--edj-muted);
+  flex-shrink: 0;
+}
+
+.sc-edj-mini-key.is-gold {
+  border-color: rgba(242, 193, 78, 0.6);
+  background: rgba(242, 193, 78, 0.16);
+  color: var(--edj-gold-bright);
+}
+
+/* Calibrated Horizontal dB Tick-Mark Ruler on Vertical Faders (IMG_7453 / IMG_7455) */
+.sc-edj-vfader-ticks {
+  position: absolute;
+  inset: 8px 3px;
+  pointer-events: none;
+  opacity: 0.34;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--edj-text) 0px,
+    var(--edj-text) 1px,
+    transparent 1px,
+    transparent 9px
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 32%,
+    transparent 33%,
+    transparent 67%,
+    #000 68%,
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 32%,
+    transparent 33%,
+    transparent 67%,
+    #000 68%,
+    #000 100%
+  );
+}
+
+/* Inline Sheet Utility Row, Loop IN/OUT Bar & Bottom Mode Switcher (IMG_7450) */
+.sc-edj-sheet-util {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sc-edj-util-btn {
+  appearance: none;
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.sc-edj-util-btn:hover {
+  color: var(--edj-text);
+}
+
+.sc-edj-util-btn.is-active,
+.sc-edj-util-btn.is-accent {
+  border-color: var(--edj-accent-a);
+  background: var(--edj-accent-a-soft);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-loop-inout {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.75fr 0.75fr 0.7fr;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.sc-edj-inout-btn {
+  appearance: none;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: transform 80ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.sc-edj-inout-btn:active {
+  transform: scale(0.95);
+}
+
+.sc-edj-inout-btn.is-armed {
+  border-color: var(--edj-gold);
+  background: rgba(242, 193, 78, 0.2);
+  color: var(--edj-gold-bright);
+}
+
+.sc-edj-inout-btn.is-active {
+  border-color: var(--edj-accent-a);
+  background: var(--edj-accent-a-soft);
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-inout-btn--exit {
+  border-color: rgba(255, 77, 109, 0.45);
+  color: #ff6b86;
+}
+
+.sc-edj-mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--edj-border);
+}
+
+.sc-edj-msw-btn {
+  appearance: none;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--edj-border);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.sc-edj-msw-btn.is-active {
+  border-color: var(--edj-accent-a);
+  background: var(--edj-accent-a-soft);
+  color: var(--edj-accent-a);
+}
+
+/* 4x2 Sampler Pads + Crossfader Link Toggle (IMG_7444 / IMG_7445 / IMG_7449) */
+.sc-edj-glow-pad-grid.is-grid-8 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sc-edj-glow-pad-grid.is-grid-8 .sc-edj-glow-pad {
+  font-size: 10px;
+  padding: 5px;
+  border-radius: 8px;
+}
+
+.sc-edj-glow-pad--sky {
+  background: radial-gradient(circle at 50% 45%, #d6f0ff 0%, #4da6ff 52%, #145ce0 100%);
+  box-shadow: 0 4px 16px rgba(77, 166, 255, 0.34);
+}
+
+.sc-edj-glow-pad--gold {
+  background: radial-gradient(circle at 50% 45%, #fff6cc 0%, #f2c14e 52%, #c98614 100%);
+  box-shadow: 0 4px 16px rgba(242, 193, 78, 0.34);
+}
+
+.sc-edj-glow-pad--magenta {
+  background: radial-gradient(circle at 50% 45%, #ffd9f4 0%, #ff5cd6 52%, #b81d96 100%);
+  box-shadow: 0 4px 16px rgba(255, 92, 214, 0.34);
+}
+
+.sc-edj-samp-xflink-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--edj-border);
+}
+
+.sc-edj-xflink-lbl {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--edj-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-edj-xflink-switch {
+  appearance: none;
+  min-width: 48px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-muted);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.sc-edj-xflink-switch.is-on {
+  border-color: var(--edj-accent-a);
+  background: var(--edj-accent-a);
+  color: #061018;
+}
+
+/* Vibrant 4-Card Gradient MENU Hub + Interactive 5-Lesson DJ School (IMG_7448 / IMG_7456) */
+.sc-edj-menu-back {
+  display: none;
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--edj-border-strong);
+  background: var(--edj-key);
+  color: var(--edj-text);
+  font-size: 16px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-menu-back {
+  display: inline-flex;
+}
+
+.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-menu-hub-body {
+  display: none;
+}
+
+.sc-edj-school-body {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-school-body {
+  display: flex;
+}
+
+.sc-edj-menu-hub-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sc-edj-visual-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sc-edj-vcard {
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+}
+
+.sc-edj-vcard--emerald {
+  background: linear-gradient(135deg, #0d9c74 0%, #16c784 58%, #34e0a1 100%);
+}
+
+.sc-edj-vcard--coral {
+  background: linear-gradient(135deg, #d93654 0%, #ff6b52 56%, #ff9848 100%);
+}
+
+.sc-edj-vcard--cobalt {
+  background: linear-gradient(135deg, #1d35c4 0%, #2e66f5 58%, #2ce8f5 100%);
+}
+
+.sc-edj-vcard--violet {
+  background: linear-gradient(135deg, #4b20a8 0%, #8036d9 56%, #d99b26 100%);
+}
+
+.sc-edj-vcard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sc-edj-vcard-glyph {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.sc-edj-vcard-meta {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.sc-edj-vcard-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.sc-edj-vcard-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sc-edj-vcard-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-edj-vbtn {
+  appearance: none;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  background: rgba(8, 12, 20, 0.28);
+  color: #ffffff;
+  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 80ms ease, background 120ms ease;
+}
+
+.sc-edj-vbtn:hover {
+  background: rgba(8, 12, 20, 0.44);
+}
+
+.sc-edj-vbtn:active {
+  transform: scale(0.96);
+}
+
+.sc-edj-vbtn--solid {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #ffffff;
+  color: #0d1520;
+  font-weight: 800;
+}
+
+.sc-edj-vbtn--gold {
+  background: linear-gradient(135deg, #f2c14e 0%, #fff0b5 100%);
+  border-color: #fff6d1;
+  color: #1a1204;
+  font-weight: 800;
+}
+
+/* 5 Circular Vinyl Hardware Skin Swatches (IMG_7456) */
+.sc-edj-skin-orbs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.sc-edj-skin-orb {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(6, 10, 18, 0.26);
+  border-radius: 10px;
+  padding: 6px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 100ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.sc-edj-skin-orb:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+.sc-edj-skin-orb.is-active {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+}
+
+.sc-edj-skin-disc {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 0 5px rgba(0, 0, 0, 0.35), 0 3px 8px rgba(0, 0, 0, 0.35);
+}
+
+.sc-edj-skin-lbl {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Menu Hub Bottom Action Bar */
+.sc-edj-menu-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--edj-border);
+}
+
+.sc-edj-menu-foot-left,
+.sc-edj-menu-foot-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Interactive 5-Lesson DJ School */
+.sc-edj-school-intro h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--edj-text);
+}
+
+.sc-edj-school-intro p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--edj-muted);
+}
+
+.sc-edj-school-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-edj-lesson-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--edj-panel);
+  border: 1px solid var(--edj-border);
+}
+
+.sc-edj-lesson-num {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--edj-accent-a);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--edj-accent-a-soft);
+  white-space: nowrap;
+}
+
+.sc-edj-lesson-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sc-edj-lesson-copy strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--edj-text);
+}
+
+.sc-edj-lesson-copy small {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--edj-muted);
+}
+
+/* 8. Responsive Tablet & Mobile Touch-First Adaptation */
+@media (max-width: 960px) {
+  .sc-edj-topbar {
+    grid-template-columns: 54px minmax(0, 1fr) 74px minmax(0, 1fr) 54px;
+    gap: 4px;
+  }
+
+  .sc-edj-stage {
+    grid-template-columns: 44px minmax(0, 1fr) 132px minmax(0, 1fr) 44px;
+    gap: 5px;
+    padding: 6px 4px;
+  }
+
+  .sc-edj-dock {
+    grid-template-columns: minmax(0, 1fr) 172px minmax(0, 1fr);
+    gap: 6px;
+    padding: 5px 6px;
+  }
+
+  .sc-edj-dock-side {
+    grid-template-columns: 56px 76px 62px minmax(58px, 1fr);
+    gap: 4px;
+  }
+
+  .sc-edj-dock-side--b {
+    grid-template-columns: minmax(58px, 1fr) 62px 76px 56px;
+  }
+
+  .sc-edj-tonearm {
+    width: 62px;
+    height: 145px;
+  }
+}
+
+@media (max-width: 680px) {
+  .sc-control-layout.sc-edj-console,
+  .sc-control-layout.sc-edj-console.has-pro-mixer {
+    grid-template-rows: auto minmax(0, 1fr) auto !important;
+    overflow-y: auto !important;
+  }
+
+  .sc-edj-topbar {
+    grid-template-columns: 48px minmax(0, 1fr) 64px minmax(0, 1fr) 48px;
+    height: 68px;
+  }
+
+  .sc-edj-bpm-strip {
+    inset: 4px 8px;
+    gap: 4px;
+  }
+
+  .sc-edj-stage {
+    grid-template-columns: 40px minmax(0, 1fr) 114px minmax(0, 1fr) 40px;
+    min-height: 250px;
+  }
+
+  .sc-edj-pro-strip.is-open {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .sc-edj-dock {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .sc-edj-dock-side,
+  .sc-edj-dock-side--b {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: 44px;
+  }
+
+  .sc-edj-menu-grid,
+  .sc-edj-visual-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .sc-edj-lesson-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+
+
+
