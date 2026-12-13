@@ -29,10 +29,12 @@
     "xrblocks": "~0.24.0"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/dom-speech-recognition": "^0.0.7",
     "@types/node": "^25.0.8",
     "@types/three": "^0.186.0",
     "@types/webxr": "^0.5.24",
+    "eslint": "^10.17.0",
     "troika-types": "^0.0.6",
     "typescript": "^7.0.2",
     "vite": "^8.3.0"

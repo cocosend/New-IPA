@@ -1,0 +1,317 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidSkin(skin) {
+      return skin is string
+        && skin.size() >= 1
+        && skin.size() <= 32
+        && skin in ['cyber-milk', 'warm-milk', 'gold-vinyl', 'chrome-v4', 'diamond-mint'];
+    }
+
+    function isValidLang(lang) {
+      return lang is string && lang.size() == 2 && lang in ['ru', 'en'];
+    }
+
+    function isValidLaneArray(arr) {
+      return arr is list
+        && arr.size() >= 1
+        && arr.size() <= 64
+        && arr[0] is number;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'preferredSkin',
+          'preferredTheme',
+          'lang',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'preferredSkin',
+          'preferredTheme',
+          'lang',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && isValidSkin(data.preferredSkin)
+        && data.preferredTheme is string
+        && data.preferredTheme.size() >= 1
+        && data.preferredTheme.size() <= 40
+        && isValidLang(data.lang)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: StudioSession
+    function isValidStudioSession(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'deckATitle',
+          'deckABpm',
+          'deckAKey',
+          'deckBTitle',
+          'deckBBpm',
+          'deckBKey',
+          'crossfader',
+          'skin',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'deckATitle',
+          'deckABpm',
+          'deckAKey',
+          'deckBTitle',
+          'deckBBpm',
+          'deckBKey',
+          'crossfader',
+          'skin',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.deckATitle is string
+        && data.deckATitle.size() >= 1
+        && data.deckATitle.size() <= 140
+        && data.deckABpm is number
+        && data.deckABpm >= 40
+        && data.deckABpm <= 240
+        && data.deckAKey is string
+        && data.deckAKey.size() >= 1
+        && data.deckAKey.size() <= 24
+        && data.deckBTitle is string
+        && data.deckBTitle.size() >= 1
+        && data.deckBTitle.size() <= 140
+        && data.deckBBpm is number
+        && data.deckBBpm >= 40
+        && data.deckBBpm <= 240
+        && data.deckBKey is string
+        && data.deckBKey.size() >= 1
+        && data.deckBKey.size() <= 24
+        && data.crossfader is number
+        && data.crossfader >= 0
+        && data.crossfader <= 1
+        && isValidSkin(data.skin)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: DrumPreset
+    function isValidDrumPreset(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'styleIndex',
+          'stepCount',
+          'swingPercent',
+          'routedToA',
+          'routedToB',
+          'lane0',
+          'lane1',
+          'lane2',
+          'lane3',
+          'lane4',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'styleIndex',
+          'stepCount',
+          'swingPercent',
+          'routedToA',
+          'routedToB',
+          'lane0',
+          'lane1',
+          'lane2',
+          'lane3',
+          'lane4',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.styleIndex is number
+        && data.styleIndex >= 0
+        && data.styleIndex <= 32
+        && data.stepCount is number
+        && data.stepCount in [16, 32, 64]
+        && data.swingPercent is number
+        && data.swingPercent >= 0
+        && data.swingPercent <= 65
+        && data.routedToA is bool
+        && data.routedToB is bool
+        && isValidLaneArray(data.lane0)
+        && isValidLaneArray(data.lane1)
+        && isValidLaneArray(data.lane2)
+        && isValidLaneArray(data.lane3)
+        && isValidLaneArray(data.lane4)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Private User Studio Profiles
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Studio Preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'preferredSkin',
+            'preferredTheme',
+            'lang',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // Collection 2: Saved Dual-Deck DJ Studio Sessions
+    match /studioSessions/{sessionId} {
+      allow get: if isSignedIn()
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidStudioSession(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidStudioSession(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Session Snapshot
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'deckATitle',
+            'deckABpm',
+            'deckAKey',
+            'deckBTitle',
+            'deckBBpm',
+            'deckBKey',
+            'crossfader',
+            'skin',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Collection 3: Saved Drum Machine / Step Sequencer Presets
+    match /drumPresets/{presetId} {
+      allow get: if isSignedIn()
+        && isValidId(presetId)
+        && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(presetId)
+        && isValidDrumPreset(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(presetId)
+        && isValidDrumPreset(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Drum Pattern Preset
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'styleIndex',
+            'stepCount',
+            'swingPercent',
+            'routedToA',
+            'routedToB',
+            'lane0',
+            'lane1',
+            'lane2',
+            'lane3',
+            'lane4',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(presetId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

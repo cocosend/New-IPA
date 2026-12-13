@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private DJ studio preferences and hardware skin profile for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "DJ display name shown in the studio profile."
+        },
+        "preferredSkin": {
+          "type": "string",
+          "enum": ["cyber-milk", "warm-milk", "gold-vinyl", "chrome-v4", "diamond-mint"],
+          "maxLength": 32,
+          "description": "Selected hardware turntable console skin."
+        },
+        "preferredTheme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Active workstation color theme ID."
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["ru", "en"],
+          "maxLength": 4,
+          "description": "Interface language preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "preferredSkin", "preferredTheme", "lang", "createdAt", "updatedAt"]
+    },
+    "StudioSession": {
+      "title": "StudioSession",
+      "description": "Saved dual-deck DJ console session snapshot owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the session owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable session title."
+        },
+        "deckATitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Loaded track title on Deck A."
+        },
+        "deckABpm": {
+          "type": "number",
+          "description": "Deck A tempo in BPM (40 to 240)."
+        },
+        "deckAKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Deck A Camelot musical key."
+        },
+        "deckBTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Loaded track title on Deck B."
+        },
+        "deckBBpm": {
+          "type": "number",
+          "description": "Deck B tempo in BPM (40 to 240)."
+        },
+        "deckBKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Deck B Camelot musical key."
+        },
+        "crossfader": {
+          "type": "number",
+          "description": "Crossfader position between 0 and 1."
+        },
+        "skin": {
+          "type": "string",
+          "enum": ["cyber-milk", "warm-milk", "gold-vinyl", "chrome-v4", "diamond-mint"],
+          "maxLength": 32,
+          "description": "Hardware skin active when session was saved."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "deckATitle",
+        "deckABpm",
+        "deckAKey",
+        "deckBTitle",
+        "deckBBpm",
+        "deckBKey",
+        "crossfader",
+        "skin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DrumPreset": {
+      "title": "DrumPreset",
+      "description": "Saved 5-lane step sequencer pattern preset owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the preset owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Preset title."
+        },
+        "styleIndex": {
+          "type": "number",
+          "description": "Drum kit style index (0 to 32)."
+        },
+        "stepCount": {
+          "type": "number",
+          "enum": [16, 32, 64],
+          "description": "Sequencer step length."
+        },
+        "swingPercent": {
+          "type": "number",
+          "description": "Swing groove percentage (0 to 65)."
+        },
+        "routedToA": {
+          "type": "boolean",
+          "description": "Whether drum output routes to Deck A."
+        },
+        "routedToB": {
+          "type": "boolean",
+          "description": "Whether drum output routes to Deck B."
+        },
+        "lane0": {
+          "type": "array",
+          "description": "Kick lane step velocities (max 64 steps)."
+        },
+        "lane1": {
+          "type": "array",
+          "description": "Snare lane step velocities (max 64 steps)."
+        },
+        "lane2": {
+          "type": "array",
+          "description": "Clap lane step velocities (max 64 steps)."
+        },
+        "lane3": {
+          "type": "array",
+          "description": "Hi-hat lane step velocities (max 64 steps)."
+        },
+        "lane4": {
+          "type": "array",
+          "description": "Percussion lane step velocities (max 64 steps)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "styleIndex",
+        "stepCount",
+        "swingPercent",
+        "routedToA",
+        "routedToB",
+        "lane0",
+        "lane1",
+        "lane2",
+        "lane3",
+        "lane4",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user studio preferences keyed by Firebase Auth UID."
+    },
+    "/studioSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudioSession" },
+      "description": "Saved dual-deck DJ console session snapshots scoped by ownerId."
+    },
+    "/drumPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/DrumPreset" },
+      "description": "Saved 5-lane step sequencer presets scoped by ownerId."
+    }
+  }
+}

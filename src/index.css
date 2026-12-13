@@ -21908,6 +21908,94 @@ input:focus-visible,
   }
 }
 
+/* 9. ARTSS Cloud Sessions & Drum Patterns Bar (Inside MENU Hub) */
+.sc-edj-cloud-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--edj-panel);
+  border: 1px solid var(--edj-border);
+}
 
+.sc-edj-cloud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 
+.sc-edj-cloud-title {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--edj-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
+.sc-edj-cloud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sc-edj-cloud-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.sc-edj-cloud-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  background: var(--edj-accent-a-soft);
+  border: 1px solid var(--edj-border-strong);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.sc-edj-cloud-chip--drum {
+  background: rgba(168, 255, 94, 0.1);
+}
+
+.sc-edj-cloud-chip-load {
+  border: 0;
+  background: transparent;
+  color: var(--edj-text);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-edj-cloud-chip-load:hover {
+  color: var(--edj-accent-a);
+}
+
+.sc-edj-cloud-chip-del {
+  border: 0;
+  border-left: 1px solid var(--edj-border);
+  background: transparent;
+  color: var(--edj-muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+.sc-edj-cloud-chip-del:hover {
+  color: #ff5b6e;
+  background: rgba(255, 91, 110, 0.12);
+}

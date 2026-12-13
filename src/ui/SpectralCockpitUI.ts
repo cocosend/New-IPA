@@ -10,6 +10,11 @@ import {
   getKeyboardNotes,
 } from '../audio/polySynthSampler';
 import { GoogleDriveService } from '../services/googleDriveService';
+import {
+  CloudDrumPreset,
+  CloudStudioSession,
+  FirebaseCloudService,
+} from '../services/firebaseService';
 import { CrateLoadToken, LocalCrateService } from '../services/localCrateService';
 import { MIDI_LEARN_TARGETS, MidiService } from '../services/midiService';
 import {
@@ -350,6 +355,9 @@ function renderHorizontalMeterHTML(id: string, segments = 12): string {
 export class SpectralCockpitUI {
   private engine: SpectralCockpitEngine;
   private drive: GoogleDriveService;
+  private cloud: FirebaseCloudService;
+  private cloudProfileAppliedForUid: string | null = null;
+  private suppressCloudProfileSync = false;
   private localCrate: LocalCrateService;
   private midi!: MidiService;
   private container: HTMLDivElement;
@@ -409,6 +417,11 @@ export class SpectralCockpitUI {
     if (this.commandSidebarOpen) {
       this.renderCommandSidebar();
     }
+    this.cloud.scheduleProfileSync({
+      preferredSkin: this.edjSkin,
+      preferredTheme: this.activeTheme,
+      lang: this.lang,
+    });
     this.showToast(
       this.t('Язык интерфейса: Русский (RU)', 'Interface language: English (EN)'),
       'cyan'
@@ -537,6 +550,7 @@ export class SpectralCockpitUI {
   ) {
     this.engine = engine;
     this.drive = drive ?? new GoogleDriveService();
+    this.cloud = new FirebaseCloudService();
     this.localCrate = localCrate ?? new LocalCrateService();
     this.activeView = 'CONTROL';
     this.sidebarCollapsed = window.innerWidth < 430;
@@ -573,6 +587,23 @@ export class SpectralCockpitUI {
     this.mountShell();
     this.renderActiveView();
     this.startLoop();
+
+    this.cloud.subscribe((cs) => {
+      if (!cs.user) {
+        this.cloudProfileAppliedForUid = null;
+      } else if (
+        cs.profile &&
+        this.cloudProfileAppliedForUid !== cs.user.uid
+      ) {
+        this.cloudProfileAppliedForUid = cs.user.uid;
+        if (cs.profile.preferredSkin && cs.profile.preferredSkin !== this.edjSkin) {
+          this.suppressCloudProfileSync = true;
+          this.setEdjSkin(cs.profile.preferredSkin);
+          this.suppressCloudProfileSync = false;
+        }
+      }
+      this.syncEdjCloudStrip();
+    });
 
     // Update structural DOM pieces only when discrete state changes
     this.engine.subscribe((state) => {
@@ -1722,6 +1753,13 @@ export class SpectralCockpitUI {
     this.container.querySelectorAll<HTMLElement>('[data-select-theme]').forEach((card) => {
       card.classList.toggle('is-active', card.dataset.selectTheme === themeId);
     });
+    if (!this.suppressCloudProfileSync) {
+      this.cloud.scheduleProfileSync({
+        preferredSkin: this.edjSkin,
+        preferredTheme: this.activeTheme,
+        lang: this.lang,
+      });
+    }
     this.showToast(`${this.t('Тема', 'Theme')} · ${def.name}`, 'cyan');
   }
 
@@ -2453,6 +2491,13 @@ export class SpectralCockpitUI {
       'chrome-v4': this.t('Хром V4 · Студийный Титан', 'Chrome V4 Titanium'),
       'diamond-mint': this.t('Чёрный Алмаз · Мята', 'Black Diamond Mint'),
     };
+    if (!this.suppressCloudProfileSync) {
+      this.cloud.scheduleProfileSync({
+        preferredSkin: skin,
+        preferredTheme: this.activeTheme,
+        lang: this.lang,
+      });
+    }
     this.showToast(`${this.t('Скин пульта', 'Deck Skin')}: ${names[skin]}`, 'cyan');
   }
 
@@ -2481,6 +2526,263 @@ export class SpectralCockpitUI {
     }
     const btn = this.viewHost.querySelector<HTMLElement>('[data-el="edj-menu-btn"]');
     if (btn) btn.classList.toggle('is-active', open);
+    if (open) {
+      this.syncEdjCloudStrip();
+    }
+  }
+
+  private renderEdjCloudStripHTML(): string {
+    const cs = this.cloud.state;
+    if (!cs.user) {
+      return `
+        <div class="sc-edj-cloud-bar" data-el="edj-cloud-strip">
+          <div class="sc-edj-cloud-row">
+            <span class="sc-edj-cloud-title">${this.t('Облако ARTSS · Сессии и паттерны', 'ARTSS Cloud · Sessions & Patterns')}</span>
+            <button type="button" class="sc-edj-hub-btn sc-edj-hub-btn--cyan" data-cloud-signin="1" ${cs.isBusy ? 'disabled' : ''}>
+              ${cs.isBusy ? '...' : this.t('Войти через Google', 'Sign in with Google')}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const userName = escapeHtml(
+      cs.user.displayName || cs.user.email?.split('@')[0] || 'ARTSS DJ'
+    );
+    const sessionChips = cs.sessions
+      .slice(0, 8)
+      .map(
+        (sess: CloudStudioSession) => `
+          <span class="sc-edj-cloud-chip">
+            <button type="button" class="sc-edj-cloud-chip-load" data-cloud-load-session="${escapeHtml(sess.id)}" title="${escapeHtml(`${sess.deckATitle} / ${sess.deckBTitle}`)}">
+              ◎ ${escapeHtml(sess.name)} · ${Math.round(sess.deckABpm)}/${Math.round(sess.deckBBpm)}
+            </button>
+            <button type="button" class="sc-edj-cloud-chip-del" data-cloud-del-session="${escapeHtml(sess.id)}" aria-label="Delete session">×</button>
+          </span>
+        `
+      )
+      .join('');
+
+    const presetChips = cs.presets
+      .slice(0, 8)
+      .map(
+        (pr: CloudDrumPreset) => `
+          <span class="sc-edj-cloud-chip sc-edj-cloud-chip--drum">
+            <button type="button" class="sc-edj-cloud-chip-load" data-cloud-load-preset="${escapeHtml(pr.id)}">
+              ▦ ${escapeHtml(pr.name)} · ${pr.stepCount}
+            </button>
+            <button type="button" class="sc-edj-cloud-chip-del" data-cloud-del-preset="${escapeHtml(pr.id)}" aria-label="Delete preset">×</button>
+          </span>
+        `
+      )
+      .join('');
+
+    return `
+      <div class="sc-edj-cloud-bar" data-el="edj-cloud-strip">
+        <div class="sc-edj-cloud-row">
+          <span class="sc-edj-cloud-title">${userName}</span>
+          <div class="sc-edj-cloud-actions">
+            <button type="button" class="sc-edj-hub-btn sc-edj-hub-btn--cyan" data-cloud-save-session="1" ${cs.isBusy ? 'disabled' : ''}>
+              + ${this.t('Сессия', 'Session')}
+            </button>
+            <button type="button" class="sc-edj-hub-btn" data-cloud-save-preset="1" ${cs.isBusy ? 'disabled' : ''}>
+              + ${this.t('Ритм', 'Pattern')}
+            </button>
+            <button type="button" class="sc-edj-hub-btn" data-cloud-signout="1" ${cs.isBusy ? 'disabled' : ''}>
+              ${this.t('Выйти', 'Sign Out')}
+            </button>
+          </div>
+        </div>
+        ${
+          sessionChips || presetChips
+            ? `<div class="sc-edj-cloud-list">${sessionChips}${presetChips}</div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  private syncEdjCloudStrip(): void {
+    const existing = this.viewHost.querySelector<HTMLElement>('[data-el="edj-cloud-strip"]');
+    if (!existing) return;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = this.renderEdjCloudStripHTML().trim();
+    const next = tpl.content.firstElementChild as HTMLElement | null;
+    if (!next) return;
+    existing.replaceWith(next);
+    this.bindCloudStripHandlers(next);
+  }
+
+  private bindCloudStripHandlers(root: HTMLElement): void {
+    root.querySelectorAll<HTMLElement>('[data-cloud-signin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.cloud
+          .signIn()
+          .then((user) => {
+            if (user) {
+              this.showToast(
+                this.t(
+                  `Вход выполнен: ${user.displayName || 'ARTSS DJ'}`,
+                  `Signed in as ${user.displayName || 'ARTSS DJ'}`
+                ),
+                'green'
+              );
+            }
+          })
+          .catch(() => {
+            this.showToast(
+              this.t('Не удалось выполнить вход через Google', 'Google sign-in failed'),
+              'orange'
+            );
+          });
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-signout]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.cloud.signOutUser().then(() => {
+          this.showToast(this.t('Выход из аккаунта выполнен', 'Signed out'), 'cyan');
+        });
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-save-session]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = this.engine.state;
+        const deckA = s.decks.A;
+        const deckB = s.decks.B;
+        const sessionLabel = `${deckA.title.slice(0, 18)} × ${deckB.title.slice(0, 18)}`;
+        void this.cloud
+          .saveStudioSession({
+            name: sessionLabel,
+            deckATitle: deckA.title,
+            deckABpm: deckA.bpm,
+            deckAKey: deckA.camelotKey || deckA.key || '8A',
+            deckBTitle: deckB.title,
+            deckBBpm: deckB.bpm,
+            deckBKey: deckB.camelotKey || deckB.key || '8A',
+            crossfader: s.crossfader,
+            skin: this.edjSkin,
+          })
+          .then((saved) => {
+            this.showToast(
+              this.t(`Сессия сохранена: ${saved.name}`, `Session saved: ${saved.name}`),
+              'green'
+            );
+          })
+          .catch(() => {
+            this.showToast(
+              this.t('Не удалось сохранить сессию', 'Could not save session'),
+              'orange'
+            );
+          });
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-load-session]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.cloudLoadSession;
+        if (!id) return;
+        const sess = this.cloud.state.sessions.find((item) => item.id === id);
+        if (!sess) return;
+        this.engine.setCrossfader(sess.crossfader, true);
+        if (sess.skin && sess.skin !== this.edjSkin) {
+          this.setEdjSkin(sess.skin);
+        }
+        const deckA = this.engine.state.decks.A;
+        const deckB = this.engine.state.decks.B;
+        if (deckA.originalBpm > 0 && sess.deckABpm > 0) {
+          const pctA = ((sess.deckABpm - deckA.originalBpm) / deckA.originalBpm) * 100;
+          this.engine.setPitch('A', Math.max(-16, Math.min(16, Number(pctA.toFixed(1)))));
+        }
+        if (deckB.originalBpm > 0 && sess.deckBBpm > 0) {
+          const pctB = ((sess.deckBBpm - deckB.originalBpm) / deckB.originalBpm) * 100;
+          this.engine.setPitch('B', Math.max(-16, Math.min(16, Number(pctB.toFixed(1)))));
+        }
+        this.setEdjMenuOpen(false);
+        this.showToast(
+          this.t(`Загружена сессия: ${sess.name}`, `Loaded session: ${sess.name}`),
+          'cyan'
+        );
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-del-session]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.cloudDelSession;
+        if (!id) return;
+        void this.cloud.deleteStudioSession(id).then(() => {
+          this.showToast(this.t('Сессия удалена', 'Session deleted'), 'cyan');
+        });
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-save-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const b = this.engine.state.builder;
+        const styleName = BUILDER_STYLES[b.styleIndex]?.name || 'Custom Groove';
+        void this.cloud
+          .saveDrumPreset({
+            name: `${styleName} ${b.stepCount}st`,
+            styleIndex: b.styleIndex,
+            stepCount: b.stepCount,
+            swingPercent: b.swingPercent,
+            routedToA: b.routedToA,
+            routedToB: b.routedToB,
+            pattern: b.pattern,
+          })
+          .then((saved) => {
+            this.showToast(
+              this.t(`Паттерн сохранён: ${saved.name}`, `Pattern saved: ${saved.name}`),
+              'green'
+            );
+          })
+          .catch(() => {
+            this.showToast(
+              this.t('Не удалось сохранить паттерн', 'Could not save pattern'),
+              'orange'
+            );
+          });
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-load-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.cloudLoadPreset;
+        if (!id) return;
+        const pr = this.cloud.state.presets.find((item) => item.id === id);
+        if (!pr) return;
+        this.engine.applyBuilderPreset({
+          version: 1,
+          type: 'builder_preset',
+          name: pr.name,
+          styleIndex: pr.styleIndex,
+          stepCount: pr.stepCount,
+          pattern: [pr.lane0, pr.lane1, pr.lane2, pr.lane3, pr.lane4],
+          routedToA: pr.routedToA,
+          routedToB: pr.routedToB,
+          createdAt: new Date().toISOString(),
+        });
+        this.engine.setBuilderSwing(pr.swingPercent);
+        this.setEdjMenuOpen(false);
+        this.showToast(
+          this.t(`Загружен ритм: ${pr.name}`, `Loaded pattern: ${pr.name}`),
+          'green'
+        );
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-cloud-del-preset]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.cloudDelPreset;
+        if (!id) return;
+        void this.cloud.deleteDrumPreset(id).then(() => {
+          this.showToast(this.t('Паттерн удалён', 'Pattern deleted'), 'cyan');
+        });
+      });
+    });
   }
 
   private renderEdjMenuHubHTML(): string {
@@ -2655,6 +2957,8 @@ export class SpectralCockpitUI {
                 </div>
               </section>
             </div>
+
+            ${this.renderEdjCloudStripHTML()}
 
             <!-- BOTTOM ACTION BAR (IMG_7448: Настройки · Студия · Запись WAV) -->
             <div class="sc-edj-menu-foot">
@@ -6388,6 +6692,8 @@ export class SpectralCockpitUI {
         this.setEdjMenuOpen(true, mode);
       });
     });
+
+    this.bindCloudStripHandlers(root);
 
     // Inline Tap-BPM & Beat-Grid Strip Toggle (IMG_7444)
     root.querySelectorAll<HTMLElement>('[data-edj-bpm-bar-toggle]').forEach((btn) => {
