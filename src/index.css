@@ -30,7 +30,8 @@
   --text-primary: #ffffff;
   --text-secondary: #a1a1aa;
   --text-muted: #71717a;
-  --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Outfit', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-ui: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
@@ -102,8 +103,9 @@
   --text-primary: #f4f6fa;
   --text-secondary: #a6afbe;
   --text-muted: #6c7587;
-  --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
-    sans-serif;
+  --font-display: 'Outfit', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-ui: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -5077,29 +5079,35 @@ canvas[data-canvas] {
 
 .sc-toast {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top, 12px));
-  right: max(14px, env(safe-area-inset-right, 14px));
+  top: auto;
+  bottom: max(12px, env(safe-area-inset-bottom, 12px));
+  left: 50%;
+  right: auto;
   z-index: 9500;
-  max-width: min(420px, calc(100vw - 28px));
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: rgba(16, 18, 22, 0.96);
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(14, 17, 22, 0.96);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
   pointer-events: none;
   opacity: 0;
-  transform: translate3d(0, -10px, 0);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: translate3d(-50%, 10px, 0);
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
 .sc-toast.is-visible {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: translate3d(-50%, 0, 0);
 }
 
 .sc-toast--cyan {
@@ -15001,13 +15009,13 @@ input:focus-visible,
   .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj,
   [data-theme='carbon'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj,
   .sc-shell.is-rail-compact .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj {
-    order: 3;
-    height: 50px !important;
-    min-height: 50px !important;
-    padding: 0 6px !important;
-    gap: 4px !important;
-    border-bottom: none !important;
-    border-top: 1px solid var(--border-hairline) !important;
+    order: 0 !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    padding: 0 8px !important;
+    gap: 6px !important;
+    border-top: none !important;
+    border-bottom: 1px solid var(--border-hairline) !important;
   }
 
   .sc-topbar-wordmark {
@@ -15019,22 +15027,20 @@ input:focus-visible,
   }
 
   .sc-topbar-wedj .sc-tab {
-    height: 48px !important;
-    min-height: 48px !important;
-    max-height: 48px !important;
-    padding: 0 8px !important;
-    flex-direction: column !important;
-    gap: 2px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    max-height: 30px !important;
+    padding: 0 10px !important;
+    flex-direction: row !important;
+    gap: 4px !important;
   }
 
   .sc-topbar-wedj .sc-tab-label {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
   }
 
   .sc-topbar-wedj .sc-tab::after {
-    top: 0;
-    bottom: auto;
-    border-radius: 0 0 2px 2px;
+    display: none !important;
   }
 
   .sc-wedj-xf-dock {
@@ -18575,20 +18581,27 @@ input:focus-visible,
    Sculpted Liquid-Gold Mix CTA · Instant Glide-Morph Loop Clamps · 120 FPS GPU Containment
    ============================================================================ */
 
-/* 1. Sleek 36px Unified ARTSS Studio Navigation Topbar (All 10 Workstation Views Always Accessible) */
+/* 1. Hide redundant external navigation chrome on primary DJ Console so 100% of viewport belongs to the decks */
+.sc-shell[data-page='CONTROL'] > .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj {
+  display: none !important;
+}
+
+/* Clean Top Navigation Bar ONLY for secondary Studio Views (WAVE / MIX / FX / STEMS / AUTO-SET / CRATE / STUDIO) */
 .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj,
 [data-theme='obsidian'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj,
 [data-theme='carbon'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj {
   position: relative !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  padding: 0 10px !important;
+  order: 0 !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 0 12px !important;
   display: grid !important;
   grid-template-columns: auto minmax(0, 1fr) auto !important;
   align-items: center !important;
-  gap: 8px !important;
-  background: #06090e !important;
-  border-bottom: 1px solid rgba(244, 239, 230, 0.08) !important;
+  gap: 10px !important;
+  background: #070a0f !important;
+  border-top: none !important;
+  border-bottom: 1px solid rgba(244, 239, 230, 0.1) !important;
   box-shadow: none !important;
   contain: layout style;
   z-index: 25;
@@ -18596,14 +18609,16 @@ input:focus-visible,
 
 [data-theme='daylight'] .sc-sidebar.sc-sidebar--podium.sc-topbar-wedj.sc-topbar-exact-wedj {
   position: relative !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  padding: 0 10px !important;
+  order: 0 !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 0 12px !important;
   display: grid !important;
   grid-template-columns: auto minmax(0, 1fr) auto !important;
   align-items: center !important;
-  gap: 8px !important;
+  gap: 10px !important;
   background: #f4eee3 !important;
+  border-top: none !important;
   border-bottom: 1px solid rgba(18, 28, 38, 0.12) !important;
   contain: layout style;
   z-index: 25;
@@ -18612,34 +18627,35 @@ input:focus-visible,
 .sc-wedj-bar-left {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .sc-wedj-brand-btn {
   appearance: none;
-  background: transparent;
-  border: 1px solid rgba(44, 232, 245, 0.25);
-  border-radius: 6px;
-  height: 24px;
-  padding: 0 8px;
+  background: rgba(44, 232, 245, 0.12);
+  border: 1px solid rgba(44, 232, 245, 0.42);
+  border-radius: 7px;
+  height: 30px;
+  padding: 0 11px;
   display: inline-flex;
   align-items: center;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .sc-wedj-brand-btn:hover {
   border-color: #2ce8f5;
-  background: rgba(44, 232, 245, 0.12);
+  background: rgba(44, 232, 245, 0.22);
 }
 
 .sc-wedj-brand-name {
-  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-family: var(--font-display, 'Outfit', 'Manrope', sans-serif);
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
   color: #f4efe6;
+  white-space: nowrap;
 }
 
 [data-theme='daylight'] .sc-wedj-brand-btn {
@@ -18718,24 +18734,24 @@ input:focus-visible,
 .sc-topbar-exact-wedj .sc-side-tabs .sc-tab {
   appearance: none;
   flex: 0 0 auto !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  padding: 0 8px !important;
-  border-radius: 5px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 11px !important;
+  border-radius: 6px !important;
   border: 1px solid transparent !important;
   background: transparent !important;
-  color: rgba(244, 239, 230, 0.58) !important;
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif) !important;
-  font-size: 10px !important;
+  color: rgba(244, 239, 230, 0.68) !important;
+  font-family: var(--font-sans, 'Manrope', system-ui, sans-serif) !important;
+  font-size: 11px !important;
   font-weight: 700 !important;
-  letter-spacing: 0.05em !important;
+  letter-spacing: 0.04em !important;
   white-space: nowrap !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 4px !important;
   cursor: pointer;
-  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
 .sc-topbar-exact-wedj .sc-side-tabs .sc-tab .sc-tab-icon,
@@ -18931,12 +18947,12 @@ input:focus-visible,
   height: 100% !important;
   min-height: 0 !important;
   display: grid !important;
-  grid-template-rows: 74px minmax(0, 1fr) 66px !important;
+  grid-template-rows: clamp(64px, 11.5dvh, 78px) minmax(0, 1fr) clamp(56px, 9.5dvh, 66px) !important;
   gap: 0 !important;
   padding: 0 !important;
   background: var(--edj-bg) !important;
   color: var(--edj-text) !important;
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, -apple-system, sans-serif);
+  font-family: var(--font-sans, 'Manrope', system-ui, -apple-system, sans-serif);
   overflow: hidden !important;
   user-select: none;
   -webkit-user-select: none;
@@ -19250,8 +19266,9 @@ input:focus-visible,
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  padding: 2px 0 0;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 0;
   position: relative;
 }
 
@@ -19267,13 +19284,13 @@ input:focus-visible,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
-  font-size: 10.5px;
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.09em;
   cursor: pointer;
-  box-shadow: 0 0 18px rgba(44, 232, 245, 0.36);
-  transition: transform 0.1s ease, box-shadow 0.16s ease, filter 0.14s ease;
+  box-shadow: 0 0 16px rgba(44, 232, 245, 0.34);
+  transition: transform 0.1s ease, filter 0.12s ease;
 }
 
 .sc-edj-menu-pill:hover {
@@ -19344,14 +19361,14 @@ input:focus-visible,
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
-  font-size: 9.5px;
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  line-height: 1.12;
+  line-height: 1.15;
   text-align: center;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
 
 .sc-edj-tab-key:hover {
@@ -19421,10 +19438,12 @@ input:focus-visible,
   position: relative;
   width: 100%;
   height: 100%;
+  container-type: size;
+  --platter-sz: min(calc(100cqw - 22px), calc(100cqh - 14px), 358px);
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.18s ease, transform 0.2s ease;
+  transition: opacity 0.16s ease, transform 0.18s ease;
 }
 
 .sc-edj-deck-bay.has-sheet-open .sc-edj-turntable {
@@ -19472,11 +19491,11 @@ input:focus-visible,
   transform: scale(0.9);
 }
 
-/* 120 FPS Direct-Drive Spinning Vinyl Platter */
+/* 120 FPS Direct-Drive Spinning Vinyl Platter (Container-Query Auto-Fit — Never Clips) */
 .sc-jog.sc-edj-jog {
   position: relative !important;
-  width: min(100%, 54vh, 368px) !important;
-  height: auto !important;
+  width: var(--platter-sz) !important;
+  height: var(--platter-sz) !important;
   aspect-ratio: 1 / 1;
   border-radius: 50% !important;
   border: none !important;
@@ -19487,7 +19506,7 @@ input:focus-visible,
   touch-action: none;
   box-shadow:
     0 0 0 2px var(--edj-vinyl-rim),
-    0 16px 38px rgba(0, 0, 0, 0.55) !important;
+    0 14px 32px rgba(0, 0, 0, 0.52) !important;
   background: #06080c !important;
   contain: layout paint;
 }
@@ -19504,6 +19523,10 @@ input:focus-visible,
   height: calc(100% + 12px) !important;
   pointer-events: none;
   z-index: 3;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .sc-edj-platter-rot {
@@ -19538,16 +19561,18 @@ input:focus-visible,
 .sc-edj-spindle-label {
   position: relative;
   z-index: 2;
-  width: 38%;
-  height: 38%;
+  width: 36%;
+  height: 36%;
   border-radius: 50%;
   background: var(--edj-spindle-bg);
-  border: 2.5px solid var(--edj-spindle-ring-a);
+  border: 2px solid var(--edj-spindle-ring-a);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
+  padding: 2px;
+  overflow: hidden;
   box-shadow:
     0 0 0 3px rgba(0, 0, 0, 0.72),
     0 4px 14px rgba(0, 0, 0, 0.65);
@@ -19559,47 +19584,51 @@ input:focus-visible,
 }
 
 .sc-edj-spindle-brand {
-  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
-  font-size: clamp(10px, 1.3vw, 13px);
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
+  font-size: clamp(7.5px, 6cqw, 12.5px);
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
+  line-height: 1.05;
+  white-space: nowrap;
   color: #f4efe6;
 }
 
 .sc-edj-spindle-sub {
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
-  font-size: 7.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: rgba(244, 239, 230, 0.56);
+  font-size: clamp(6px, 4.2cqw, 8.5px);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.05;
+  white-space: nowrap;
+  color: rgba(244, 239, 230, 0.68);
 }
 
 .sc-edj-spindle-pin {
-  width: 7px;
-  height: 7px;
+  width: clamp(4px, 3cqw, 7px);
+  height: clamp(4px, 3cqw, 7px);
   border-radius: 50%;
-  margin-top: 2px;
+  margin-top: 1px;
   background: radial-gradient(circle at 35% 35%, #ffffff 0%, #98a2b2 55%, #37404e 100%);
   box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.75);
 }
 
-/* Articulated Curved Metallic Tonearm */
+/* Articulated Curved Metallic Tonearm (Anchored directly to Vinyl Platter Rim) */
 .sc-edj-tonearm {
   position: absolute;
-  top: 4%;
-  right: 3%;
-  width: clamp(64px, 9vw, 94px);
-  height: clamp(148px, 34vh, 232px);
+  top: calc(50% - var(--platter-sz) * 0.51);
+  right: calc(50% - var(--platter-sz) * 0.54);
+  width: calc(var(--platter-sz) * 0.25);
+  height: calc(var(--platter-sz) * 0.68);
   pointer-events: none;
   z-index: 4;
   transform-origin: 62% 14%;
-  transform: rotate(0deg);
-  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+  transform: translate3d(0, 0, 0) rotate(0deg);
+  will-change: transform;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sc-edj-tonearm.is-playing {
-  transform: rotate(15deg);
+  transform: translate3d(0, 0, 0) rotate(14deg);
 }
 
 .sc-edj-tonearm-svg {
@@ -19747,12 +19776,12 @@ input:focus-visible,
 
 .sc-edj-vu-slim .sc-led.is-lit {
   background: linear-gradient(90deg, var(--edj-accent-a), var(--edj-accent-b)) !important;
-  box-shadow: 0 0 6px var(--edj-accent-a-soft) !important;
+  box-shadow: none !important;
 }
 
 .sc-edj-vu-slim .sc-led--red.is-lit {
   background: var(--edj-gold) !important;
-  box-shadow: 0 0 7px rgba(242, 193, 78, 0.85) !important;
+  box-shadow: none !important;
 }
 
 .sc-edj-vol-midlbl {
@@ -19868,7 +19897,7 @@ input:focus-visible,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
 
 .sc-edj-hp-btn:hover {
@@ -19880,33 +19909,31 @@ input:focus-visible,
   background: var(--edj-accent-a-soft);
   border-color: var(--edj-accent-a);
   color: var(--edj-accent-a);
-  box-shadow: 0 0 12px var(--edj-accent-a-soft);
 }
 
 /* Sculpted Liquid-Gold "СВОДКА" Auto-Mix / Auto-Set CTA */
 .sc-edj-gold-btn {
   position: relative;
   appearance: none;
-  height: 38px;
+  height: 36px;
   border-radius: 9px;
   border: 1px solid rgba(255, 240, 181, 0.65);
   background: linear-gradient(135deg, #c98d1a 0%, #f2c14e 48%, #fce28b 78%, #d89b1f 100%);
   color: #161004;
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   overflow: hidden;
   cursor: pointer;
   box-shadow:
-    0 4px 16px rgba(242, 193, 78, 0.34),
+    0 4px 14px rgba(242, 193, 78, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  transition: transform 0.12s ease, box-shadow 0.16s ease, filter 0.14s ease;
+  transition: transform 0.1s ease, filter 0.12s ease;
 }
 
 .sc-edj-gold-btn:hover {
   filter: brightness(1.06);
-  box-shadow: 0 6px 22px rgba(242, 193, 78, 0.52);
 }
 
 .sc-edj-gold-btn:active {
@@ -19914,7 +19941,7 @@ input:focus-visible,
 }
 
 .sc-edj-gold-btn.is-live {
-  box-shadow: 0 0 22px rgba(242, 193, 78, 0.72);
+  box-shadow: 0 0 18px rgba(242, 193, 78, 0.65);
   border-color: #fff6d1;
 }
 
@@ -19936,6 +19963,7 @@ input:focus-visible,
   gap: 5px;
   width: 100%;
   height: 100%;
+  white-space: nowrap;
 }
 
 /* SYNC Button with 2-Segment Deck LED Bars */
@@ -19946,10 +19974,10 @@ input:focus-visible,
   border: 1px solid var(--edj-border-strong);
   background: var(--edj-key);
   color: var(--edj-text);
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
   font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -19999,10 +20027,10 @@ input:focus-visible,
 /* 5. Bottom Transport & Machined Hardware Crossfader Dock */
 .sc-edj-dock {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(190px, 24vw, 290px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(176px, 22vw, 270px) minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px 8px;
+  gap: 8px;
+  padding: 5px 8px 6px;
   background: var(--edj-surface);
   border-top: 1px solid var(--edj-border);
   contain: layout style;
@@ -20010,14 +20038,14 @@ input:focus-visible,
 
 .sc-edj-dock-side {
   display: grid;
-  grid-template-columns: 74px 96px 76px minmax(72px, 1fr);
+  grid-template-columns: minmax(58px, 0.95fr) minmax(84px, 1.15fr) minmax(68px, 0.95fr) minmax(78px, 1.15fr);
   align-items: stretch;
   gap: 6px;
-  height: 48px;
+  height: 44px;
 }
 
 .sc-edj-dock-side--b {
-  grid-template-columns: minmax(72px, 1fr) 76px 96px 74px;
+  grid-template-columns: minmax(78px, 1.15fr) minmax(68px, 0.95fr) minmax(84px, 1.15fr) minmax(58px, 0.95fr);
 }
 
 .sc-edj-play-btn {
@@ -20030,7 +20058,7 @@ input:focus-visible,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
 }
 
 .sc-edj-play-btn--a {
@@ -20195,29 +20223,30 @@ input:focus-visible,
   border-radius: 9px;
   border: 1px solid var(--edj-border);
   background: var(--edj-key);
-  color: var(--edj-muted);
+  color: var(--edj-text);
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.03em;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: none;
-  transition: all 0.1s ease;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease, transform 0.08s ease;
 }
 
 .sc-edj-clamp-btn:hover {
   color: var(--edj-text);
   border-color: var(--edj-border-strong);
+  background: var(--edj-key-hi);
 }
 
 .sc-edj-clamp-btn--a.is-clamped {
   background: var(--edj-accent-a);
   border-color: #ffffff;
   color: #061018;
-  box-shadow: 0 0 18px var(--edj-accent-a);
   transform: scale(0.95);
 }
 
@@ -20225,7 +20254,6 @@ input:focus-visible,
   background: var(--edj-accent-b);
   border-color: #ffffff;
   color: #071408;
-  box-shadow: 0 0 18px var(--edj-accent-b);
   transform: scale(0.95);
 }
 
@@ -20235,12 +20263,13 @@ input:focus-visible,
   border: 1px solid var(--edj-border);
   background: var(--edj-key);
   color: var(--edj-text);
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
 
 .sc-edj-sampler-btn:hover {
@@ -20913,9 +20942,7 @@ input:focus-visible,
 .sc-edj-menu-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(5, 8, 13, 0.78);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(5, 8, 13, 0.86);
 }
 
 .sc-edj-menu-panel {
@@ -21034,10 +21061,11 @@ input:focus-visible,
   border: 1px solid var(--edj-border-strong);
   background: var(--edj-key);
   color: var(--edj-text);
-  font-family: var(--font-sans, 'Space Grotesk', system-ui, sans-serif);
+  font-family: var(--font-sans, 'Manrope', system-ui, sans-serif);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -21271,7 +21299,7 @@ input:focus-visible,
 }
 
 .sc-control-layout.sc-edj-console.has-pro-mixer {
-  grid-template-rows: 74px minmax(0, 1fr) 40px 66px !important;
+  grid-template-rows: clamp(64px, 11.5dvh, 78px) minmax(0, 1fr) 38px clamp(56px, 9.5dvh, 66px) !important;
 }
 
 .sc-edj-pro-strip {
@@ -21367,7 +21395,8 @@ input:focus-visible,
 .sc-edj-util-btn {
   appearance: none;
   flex: 1;
-  height: 26px;
+  min-width: 0;
+  height: 28px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--edj-border-strong);
@@ -21376,7 +21405,13 @@ input:focus-visible,
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 9.5px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
 }
@@ -21437,8 +21472,8 @@ input:focus-visible,
 
 .sc-edj-mode-switcher {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--edj-border);
@@ -21446,16 +21481,18 @@ input:focus-visible,
 
 .sc-edj-msw-btn {
   appearance: none;
-  height: 24px;
-  border-radius: 5px;
+  height: 30px;
+  border-radius: 7px;
   border: 1px solid var(--edj-border);
   background: var(--edj-key);
   color: var(--edj-muted);
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
-  font-size: 8.5px;
+  font-family: var(--font-display, 'Outfit', 'Manrope', system-ui, sans-serif);
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
 .sc-edj-msw-btn.is-active {
@@ -21553,24 +21590,6 @@ input:focus-visible,
   justify-content: center;
 }
 
-.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-menu-back {
-  display: inline-flex;
-}
-
-.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-menu-hub-body {
-  display: none;
-}
-
-.sc-edj-school-body {
-  display: none;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sc-edj-menu-overlay[data-submode='SCHOOL'] .sc-edj-school-body {
-  display: flex;
-}
-
 .sc-edj-menu-hub-body {
   display: flex;
   flex-direction: column;
@@ -21579,7 +21598,7 @@ input:focus-visible,
 
 .sc-edj-visual-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -21763,122 +21782,249 @@ input:focus-visible,
   gap: 6px;
 }
 
-/* Interactive 5-Lesson DJ School */
-.sc-edj-school-intro h3 {
-  margin: 0 0 4px;
-  font-size: 16px;
-  font-weight: 800;
-  color: var(--edj-text);
-}
-
-.sc-edj-school-intro p {
-  margin: 0;
-  font-size: 12px;
-  color: var(--edj-muted);
-}
-
-.sc-edj-school-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sc-edj-lesson-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--edj-panel);
-  border: 1px solid var(--edj-border);
-}
-
-.sc-edj-lesson-num {
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: var(--edj-accent-a);
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--edj-accent-a-soft);
-  white-space: nowrap;
-}
-
-.sc-edj-lesson-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sc-edj-lesson-copy strong {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--edj-text);
-}
-
-.sc-edj-lesson-copy small {
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--edj-muted);
-}
-
 /* 8. Responsive Tablet & Mobile Touch-First Adaptation */
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .sc-edj-topbar {
-    grid-template-columns: 54px minmax(0, 1fr) 74px minmax(0, 1fr) 54px;
+    grid-template-columns: 56px minmax(0, 1fr) 76px minmax(0, 1fr) 56px;
     gap: 4px;
   }
 
   .sc-edj-stage {
-    grid-template-columns: 44px minmax(0, 1fr) 132px minmax(0, 1fr) 44px;
-    gap: 5px;
-    padding: 6px 4px;
+    grid-template-columns: 46px minmax(0, 1fr) 136px minmax(0, 1fr) 46px;
+    gap: 6px;
+    padding: 6px 5px;
   }
 
   .sc-edj-dock {
-    grid-template-columns: minmax(0, 1fr) 172px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 156px minmax(0, 1fr);
     gap: 6px;
     padding: 5px 6px;
   }
 
   .sc-edj-dock-side {
-    grid-template-columns: 56px 76px 62px minmax(58px, 1fr);
+    grid-template-columns: minmax(46px, 0.9fr) minmax(66px, 1.05fr) minmax(56px, 0.95fr) minmax(62px, 1.1fr);
     gap: 4px;
+    height: 42px;
   }
 
   .sc-edj-dock-side--b {
-    grid-template-columns: minmax(58px, 1fr) 62px 76px 56px;
+    grid-template-columns: minmax(62px, 1.1fr) minmax(56px, 0.95fr) minmax(66px, 1.05fr) minmax(46px, 0.9fr);
   }
 
-  .sc-edj-tonearm {
-    width: 62px;
-    height: 145px;
+  .sc-edj-clamp-btn,
+  .sc-edj-sampler-btn,
+  .sc-edj-cue-half {
+    font-size: 9.5px;
+    letter-spacing: 0.02em;
   }
 }
 
 @media (max-width: 680px) {
-  .sc-control-layout.sc-edj-console,
+  .sc-control-layout.sc-edj-console {
+    grid-template-rows: 66px minmax(0, 1fr) auto !important;
+    overflow: hidden !important;
+  }
+
   .sc-control-layout.sc-edj-console.has-pro-mixer {
-    grid-template-rows: auto minmax(0, 1fr) auto !important;
-    overflow-y: auto !important;
+    grid-template-rows: 66px minmax(0, 1fr) auto auto !important;
+    overflow: hidden !important;
   }
 
   .sc-edj-topbar {
     grid-template-columns: 48px minmax(0, 1fr) 64px minmax(0, 1fr) 48px;
-    height: 68px;
+    gap: 4px;
+    padding: 4px 5px;
+    height: 66px;
   }
 
   .sc-edj-bpm-strip {
-    inset: 4px 8px;
+    inset: 4px 6px;
     gap: 4px;
   }
 
+  /* True Portrait Mobile Dual-Deck Architecture: Full-Size Dual Platters + Horizontal Tool Tabs + Full-Width Pro Mixer */
   .sc-edj-stage {
-    grid-template-columns: 40px minmax(0, 1fr) 114px minmax(0, 1fr) 40px;
-    min-height: 250px;
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(168px, 1fr) 38px auto;
+    grid-template-areas:
+      'deck-a deck-b'
+      'tabs-a tabs-b'
+      'mixer mixer';
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .sc-edj-deck-bay--a {
+    grid-area: deck-a;
+  }
+
+  .sc-edj-deck-bay--b {
+    grid-area: deck-b;
+  }
+
+  .sc-edj-deck-bay {
+    position: static !important;
+    contain: none !important;
+    overflow: visible !important;
+    padding: 5px;
+    border-radius: 12px;
+  }
+
+  .sc-edj-turntable {
+    overflow: hidden;
+    border-radius: 9px;
+    --platter-sz: min(calc(100cqw - 10px), calc(100cqh - 10px), 178px);
+  }
+
+  .sc-edj-nudge-pair {
+    top: 3px;
+    left: 3px;
+    gap: 4px;
+  }
+
+  .sc-edj-nudge-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 14px;
+  }
+
+  .sc-edj-strobe-lamp {
+    bottom: 5px;
+    left: 5px;
+    width: 20px;
+    height: 20px;
+  }
+
+  .sc-edj-strobe-core {
+    width: 8px;
+    height: 8px;
+  }
+
+  /* Horizontal 4-Tab Bar Directly Below Each Vinyl Deck */
+  .sc-edj-side-tabs--a {
+    grid-area: tabs-a;
+  }
+
+  .sc-edj-side-tabs--b {
+    grid-area: tabs-b;
+  }
+
+  .sc-edj-side-tabs {
+    grid-template-rows: none;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .sc-edj-tab-key {
+    padding: 4px 2px;
+    border-radius: 7px;
+    font-size: 8.5px;
+    letter-spacing: 0.02em;
+    line-height: 1.05;
+  }
+
+  .sc-edj-tab-bar {
+    width: 18px;
+    height: 2.5px;
+  }
+
+  /* Full-Width Ergonomic Portrait Mixer Console (Vol Faders + VU Left · Load/Cue/Gold Mix/Sync Right) */
+  .sc-edj-mixer {
+    grid-area: mixer;
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 34px 38px 36px;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 12px;
+  }
+
+  .sc-edj-vol-rack {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    min-height: 0;
+    padding: 2px 0;
+    gap: 4px;
+  }
+
+  .sc-edj-vfader {
+    min-height: 0;
+  }
+
+  .sc-edj-vfader-cap {
+    width: 30px;
+    height: 16px;
+  }
+
+  .sc-edj-load-row {
+    grid-column: 2;
+    grid-row: 1;
+    gap: 5px;
+    align-items: center;
+  }
+
+  .sc-edj-note-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .sc-edj-hp-row {
+    grid-column: 3;
+    grid-row: 1;
+    gap: 5px;
+  }
+
+  .sc-edj-hp-btn {
+    height: 34px;
+  }
+
+  .sc-edj-gold-btn {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    height: 38px;
+    font-size: 11px;
+  }
+
+  .sc-edj-sync-pro-row {
+    grid-column: 2 / 4;
+    grid-row: 3;
+    height: 36px;
+  }
+
+  .sc-edj-sync-btn,
+  .sc-edj-pro-toggle {
+    height: 36px;
+  }
+
+  /* Full-Width Mobile Performance Sheets (LOOP · FX · EQ · CUES · STEMS · SAMPLER) — Zero Text Crushing */
+  .sc-edj-sheet-host.is-open {
+    position: absolute !important;
+    inset: 6px !important;
+    z-index: 40 !important;
+    display: flex !important;
+  }
+
+  .sc-edj-sheet {
+    padding: 10px;
+    gap: 8px;
+    border-radius: 12px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.86);
+  }
+
+  .sc-edj-loop-cell strong {
+    font-size: 19px;
+  }
+
+  .sc-edj-fx-cell strong {
+    font-size: 12px;
+  }
+
+  .sc-edj-msw-btn {
+    height: 32px;
+    font-size: 10px;
+    letter-spacing: 0.03em;
   }
 
   .sc-edj-pro-strip.is-open {
@@ -21888,23 +22034,20 @@ input:focus-visible,
 
   .sc-edj-dock {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: 5px;
+    padding: 5px 6px 6px;
   }
 
   .sc-edj-dock-side,
   .sc-edj-dock-side--b {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    height: 44px;
+    gap: 5px;
+    height: 40px;
   }
 
   .sc-edj-menu-grid,
   .sc-edj-visual-cards {
     grid-template-columns: 1fr;
-  }
-
-  .sc-edj-lesson-row {
-    grid-template-columns: 1fr;
-    gap: 6px;
   }
 }
 

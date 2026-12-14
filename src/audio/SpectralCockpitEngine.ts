@@ -728,7 +728,7 @@ export class SpectralCockpitEngine {
         activeBank: 0 as const,
         chainEnabled: false,
         patternBanks: banks,
-        routedToA: true,
+        routedToA: false,
         routedToB: false,
         playing: false,
         swingPercent: 14,
@@ -4937,8 +4937,16 @@ export class SpectralCockpitEngine {
 
   private lastTickMs = 0;
 
+  private static readonly SPEC_BIN_LUT: Uint8Array = (() => {
+    const lut = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+      lut[i] = Math.min(127, Math.floor(Math.pow(i / 63, 1.38) * 116));
+    }
+    return lut;
+  })();
+
   // MARK: - Per-Frame Engine Tick (120Hz ProMotion ready)
-  public tick(): void {
+  public tick(detailedMetering = true): void {
     const now = performance.now();
     if (this.lastTickMs === 0) {
       this.lastTickMs = now;
@@ -4947,10 +4955,10 @@ export class SpectralCockpitEngine {
     const elapsedMs = now - this.lastTickMs;
     if (elapsedMs < 3.5) return; // Allows full 120Hz/144Hz/240Hz refresh rates
     this.lastTickMs = now;
-    this.update(elapsedMs / 1000);
+    this.update(elapsedMs / 1000, detailedMetering);
   }
 
-  public update(deltaSec: number): void {
+  public update(deltaSec: number, detailedMetering = true): void {
     const dt = Math.min(Math.max(deltaSec, 0.001), 0.1);
     let structuralChange = false;
 
@@ -5469,13 +5477,20 @@ export class SpectralCockpitEngine {
       }
     }
 
-    // Decay 16-pad visual strike flashes & process beat-synced note-repeat rolls
-    const padFlash = this.state.pads.padFlash;
-    for (let i = 0; i < 16; i++) {
-      if (padFlash[i] > 0.004) {
-        padFlash[i] = Math.max(0, padFlash[i] - dt * 4.8);
-      } else if (padFlash[i] !== 0) {
-        padFlash[i] = 0;
+    // Decay 16-pad visual strike flashes only when any pad was recently triggered
+    if (this.state.pads.lastPadIndex >= 0 || this.heldPads.size > 0) {
+      const padFlash = this.state.pads.padFlash;
+      let anyFlash = false;
+      for (let i = 0; i < 16; i++) {
+        if (padFlash[i] > 0.004) {
+          padFlash[i] = Math.max(0, padFlash[i] - dt * 4.8);
+          anyFlash = true;
+        } else if (padFlash[i] !== 0) {
+          padFlash[i] = 0;
+        }
+      }
+      if (!anyFlash && this.heldPads.size === 0) {
+        this.state.pads.lastPadIndex = -1;
       }
     }
 
@@ -5563,15 +5578,15 @@ export class SpectralCockpitEngine {
       }
     }
 
-    if (this.masterAnalyser) {
+    if (this.masterAnalyser && detailedMetering) {
       if (anyAudioActive) {
         this.masterAnalyser.getByteFrequencyData(this.masterFreqData);
-        // Map 128 linear FFT bins into 64 perceptual spectrum bins + 3 real energy bands
+        // Map 128 linear FFT bins into 64 perceptual spectrum bins + 3 real energy bands (precomputed LUT)
         const spec = this.state.spectrum;
         const fd = this.masterFreqData;
+        const lut = SpectralCockpitEngine.SPEC_BIN_LUT;
         for (let i = 0; i < 64; i++) {
-          const idx = Math.min(127, Math.floor(Math.pow(i / 63, 1.38) * 116));
-          spec[i] = fd[idx];
+          spec[i] = fd[lut[i]];
         }
         let bassSum = 0;
         for (let i = 0; i < 8; i++) bassSum += fd[i];
