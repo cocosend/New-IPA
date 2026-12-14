@@ -1,7 +1,7 @@
 /* ARTSS DJ CREATOR — Release Design System
    Quiet graphite surfaces, focused blue/violet signal colors, reduced GPU decoration. */
 :root[data-theme='obsidian'],
-.sc-shell[data-theme='obsidian] {
+.sc-shell[data-theme='obsidian'] {
   --bg-canvas: #0b0d13;
   --bg-sidebar: rgba(13, 16, 24, 0.98);
   --bg-surface: rgba(19, 23, 34, 0.96);
