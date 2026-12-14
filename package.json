@@ -4,16 +4,22 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test": "vitest run src",
-    "ci": "npm run lint && npm run test && npm run build"
+    "test:cpp": "g++ -std=c++20 -O3 -Wall -Wextra -Werror -Inative/cpp native/cpp/engine/RealtimeAudioEngine.cpp native/cpp/tests/DspEngineTests.cpp -o /tmp/artss_cpp_tests && /tmp/artss_cpp_tests && rm -f /tmp/artss_cpp_tests",
+    "ci": "npm run lint && npm run test && npm run test:cpp && npm run build"
   },
   "dependencies": {
-    "firebase": "^13.4.0"
+    "@google/genai": "^3.9.0",
+    "@types/express": "^5.0.6",
+    "express": "^5.3.0",
+    "firebase": "^13.4.0",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

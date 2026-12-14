@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPlatterSvg, resolveJogPalette } from './platterRenderer';
+import { buildPlatterSvg, buildTonearmSvg, resolveJogPalette } from './platterRenderer';
 
 describe('platterRenderer', () => {
   it('resolves light studio disc automatically under pure-white skin', () => {
@@ -17,7 +17,7 @@ describe('platterRenderer', () => {
     });
     expect(palA.isLightDisc).toBe(true);
     expect(palA.ringCol).toBe('#0066ff');
-    expect(palB.ringCol).toBe('#e11d48');
+    expect(palB.ringCol).toBe('#ff2d55');
   });
 
   it('applies independent custom ring accent colors per deck', () => {
@@ -37,7 +37,7 @@ describe('platterRenderer', () => {
     expect(palB.ringCol).toBe('#22d3ee');
   });
 
-  it('renders valid SVG markup with deck-scoped sheen gradient id', () => {
+  it('renders valid platter and tonearm SVG markup with XML namespace', () => {
     const pal = resolveJogPalette('A', {
       skin: 'pure-white',
       jogTheme: 'arctic-white',
@@ -45,7 +45,13 @@ describe('platterRenderer', () => {
       jogColorB: null,
     });
     const svg = buildPlatterSvg('A', pal);
-    expect(svg).toContain('id="platterSheenA"');
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toContain('id="platterRimA"');
     expect(svg).toContain('<svg class="artss-platter-svg"');
+
+    const arm = buildTonearmSvg('B', false, '#22d3ee');
+    expect(arm).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(arm).toContain('id="tonearmMetalB"');
+    expect(arm).toContain('#22d3ee');
   });
 });

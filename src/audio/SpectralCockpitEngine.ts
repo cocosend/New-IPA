@@ -64,6 +64,17 @@ import {
 
 type StateListener = (state: CockpitEngineState) => void;
 
+export interface AiMixPlan {
+  style: MixAutoStyle;
+  transitionBars: 4 | 8 | 16;
+  bassSwapPoint: number; // 0.35..0.65
+  filterArc: number; // 0..1
+  targetBpm: number;
+  reasonRu: string;
+  reasonEn: string;
+  source: 'gemini' | 'dsp';
+}
+
 interface DeckAudioGraph {
   input: GainNode;
   // 4-band parallel stem filter network so Stems S/M/Gain genuinely sculpt audio
@@ -75,6 +86,7 @@ interface DeckAudioGraph {
   stemVocalsGain: GainNode;
   stemMusicFilter: BiquadFilterNode;
   stemMusicGain: GainNode;
+  stemDryBypass: GainNode;
   stemSum: GainNode;
   // 3-band Isolator EQ + DJ Color Filter + Gain + Fader + Crossfade
   eqLow: BiquadFilterNode;
@@ -1093,19 +1105,23 @@ export class SpectralCockpitEngine {
     stemMusicFilter.frequency.setValueAtTime(2800, t);
     const stemMusicGain = ctx.createGain();
 
+    const stemDryBypass = ctx.createGain();
+    stemDryBypass.gain.setValueAtTime(1.0, t);
+
     const stemSum = ctx.createGain();
     stemSum.gain.setValueAtTime(1.0, t);
 
     input.connect(ducker);
+    ducker.connect(stemDryBypass).connect(stemSum);
     ducker.connect(stemBassFilter).connect(stemBassGain).connect(stemSum);
     ducker.connect(stemDrumsFilter).connect(stemDrumsGain).connect(stemSum);
     ducker.connect(stemVocalsFilter).connect(stemVocalsGain).connect(stemSum);
     ducker.connect(stemMusicFilter).connect(stemMusicGain).connect(stemSum);
 
-    // 3-Band EQ Isolator
+    // 3-Band EQ Isolator (Transparent Studio Curve)
     const eqLow = ctx.createBiquadFilter();
     eqLow.type = 'lowshelf';
-    eqLow.frequency.setValueAtTime(110, t);
+    eqLow.frequency.setValueAtTime(120, t);
     eqLow.gain.setValueAtTime(deck.eqLow, t);
 
     const eqMid = ctx.createBiquadFilter();
@@ -1116,30 +1132,30 @@ export class SpectralCockpitEngine {
 
     const eqHigh = ctx.createBiquadFilter();
     eqHigh.type = 'highshelf';
-    eqHigh.frequency.setValueAtTime(6800, t);
+    eqHigh.frequency.setValueAtTime(6500, t);
     eqHigh.gain.setValueAtTime(deck.eqHigh, t);
 
     const djFilter = ctx.createBiquadFilter();
     djFilter.type = 'allpass';
     djFilter.frequency.setValueAtTime(20000, t);
+    djFilter.Q.setValueAtTime(0.707, t);
 
-    // Analog Vinyl / Tape Voicing Stage: lower sounds warmer/louder (+5.0 dB shelf @ 155 Hz),
-    // higher sounds smoothly quieter (7.4 kHz analog head lowpass roll-off)
+    // Reference Flat Studio Mastering Stage (Zero muddiness, full 20Hz-20kHz bandwidth)
     const tapeBassShelf = ctx.createBiquadFilter();
     tapeBassShelf.type = 'lowshelf';
-    tapeBassShelf.frequency.setValueAtTime(155, t);
-    tapeBassShelf.gain.setValueAtTime(5.0, t);
+    tapeBassShelf.frequency.setValueAtTime(120, t);
+    tapeBassShelf.gain.setValueAtTime(0.0, t);
 
     const tapeHighRoll = ctx.createBiquadFilter();
     tapeHighRoll.type = 'lowpass';
-    tapeHighRoll.frequency.setValueAtTime(7400, t);
-    tapeHighRoll.Q.setValueAtTime(0.7, t);
+    tapeHighRoll.frequency.setValueAtTime(19800, t);
+    tapeHighRoll.Q.setValueAtTime(0.707, t);
 
     const trimGain = ctx.createGain();
     trimGain.gain.setValueAtTime(Math.pow(10, deck.gainDb / 20), t);
 
     const channelFader = ctx.createGain();
-    channelFader.gain.setValueAtTime(deck.volume, t);
+    channelFader.gain.setValueAtTime(deck.volume * 0.88, t);
 
     const crossfadeGain = ctx.createGain();
     crossfadeGain.gain.setValueAtTime(0.8, t);
@@ -1171,6 +1187,7 @@ export class SpectralCockpitEngine {
       stemVocalsGain,
       stemMusicFilter,
       stemMusicGain,
+      stemDryBypass,
       stemSum,
       eqLow,
       eqMid,
@@ -1267,8 +1284,8 @@ export class SpectralCockpitEngine {
       const g = this.graphs[deckId];
       if (g) {
         const now = this.ctx.currentTime;
-        g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.12);
-        g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.12);
+        g.tapeBassShelf.gain.setTargetAtTime(0.0, now, 0.08);
+        g.tapeHighRoll.frequency.setTargetAtTime(19800, now, 0.08);
       }
       this.respawnDeckSource(deckId);
       // Authentic direct-drive S-curve spin-up torque from standstill
@@ -1305,8 +1322,8 @@ export class SpectralCockpitEngine {
     const g = this.graphs[deckId];
     if (g && this.ctx) {
       const now = this.ctx.currentTime;
-      g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.1);
-      g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.1);
+      g.tapeBassShelf.gain.setTargetAtTime(0.0, now, 0.08);
+      g.tapeHighRoll.frequency.setTargetAtTime(19800, now, 0.08);
     }
     this.stopActiveSourceWithDeclick(deckId);
     deck.isPlaying = false;
@@ -1373,8 +1390,8 @@ export class SpectralCockpitEngine {
       const g = this.graphs[deckId];
       if (g && this.ctx) {
         const now = this.ctx.currentTime;
-        g.tapeBassShelf.gain.setTargetAtTime(5.0, now, 0.08);
-        g.tapeHighRoll.frequency.setTargetAtTime(7400, now, 0.08);
+        g.tapeBassShelf.gain.setTargetAtTime(0.0, now, 0.08);
+        g.tapeHighRoll.frequency.setTargetAtTime(19800, now, 0.08);
       }
       this.notify();
       return;
@@ -1471,6 +1488,31 @@ export class SpectralCockpitEngine {
       deck.loopBeats = deck.loopBeats === beats ? 0 : beats;
     }
     this.loopOriginSec[deckId] = deck.currentTime;
+    this.notify();
+  }
+
+  public setAutoLoop(deckId: DeckId, beats: number): void {
+    const deck = this.state.decks[deckId];
+    deck.loopBeats = Math.max(0.125, beats);
+    this.loopOriginSec[deckId] = deck.currentTime;
+    this.notify();
+  }
+
+  public clearLoop(deckId: DeckId): void {
+    this.state.decks[deckId].loopBeats = 0;
+    this.notify();
+  }
+
+  public seekDeck(deckId: DeckId, targetSec: number): void {
+    const deck = this.state.decks[deckId];
+    const safeDur = Math.max(0.1, deck.duration);
+    deck.currentTime = Math.max(0, Math.min(safeDur - 0.01, targetSec));
+    if (deck.loopBeats > 0) {
+      this.loopOriginSec[deckId] = deck.currentTime;
+    }
+    if (deck.isPlaying) {
+      this.respawnDeckSource(deckId);
+    }
     this.notify();
   }
 
@@ -2078,7 +2120,7 @@ export class SpectralCockpitEngine {
     deck.volume = Math.max(0, Math.min(1.2, vol));
     const g = this.graphs[deckId];
     if (g && this.ctx) {
-      g.channelFader.gain.setTargetAtTime(deck.volume, this.ctx.currentTime, 0.015);
+      g.channelFader.gain.setTargetAtTime(deck.volume * 0.88, this.ctx.currentTime, 0.015);
     }
     this.notify();
   }
@@ -2157,14 +2199,24 @@ export class SpectralCockpitEngine {
     const g = this.graphs[deckId];
     if (g && this.ctx) {
       const t = this.ctx.currentTime;
-      const fs = calculateDJFilterState(deck.filter, 2.4);
+      const fs = calculateDJFilterState(deck.filter, 1.85);
       if (fs.mode === 'flat') {
-        g.djFilter.type = 'allpass';
-        g.djFilter.frequency.setTargetAtTime(20000, t, 0.02);
+        g.djFilter.Q.setTargetAtTime(0.707, t, 0.02);
+        if (g.djFilter.type === 'lowpass') {
+          g.djFilter.frequency.setTargetAtTime(19500, t, 0.025);
+        } else if (g.djFilter.type === 'highpass') {
+          g.djFilter.frequency.setTargetAtTime(22, t, 0.025);
+        } else {
+          g.djFilter.frequency.setTargetAtTime(20000, t, 0.025);
+        }
       } else {
-        g.djFilter.type = fs.mode;
-        g.djFilter.frequency.setTargetAtTime(fs.frequency, t, 0.02);
-        g.djFilter.Q.setTargetAtTime(fs.resonanceQ, t, 0.02);
+        if (g.djFilter.type !== fs.mode) {
+          g.djFilter.frequency.setValueAtTime(fs.mode === 'lowpass' ? 19500 : 22, t);
+          g.djFilter.Q.setValueAtTime(0.707, t);
+          g.djFilter.type = fs.mode;
+        }
+        g.djFilter.frequency.setTargetAtTime(fs.frequency, t, 0.022);
+        g.djFilter.Q.setTargetAtTime(fs.resonanceQ, t, 0.022);
       }
     }
     if (!silent) this.notify();
@@ -2540,7 +2592,27 @@ export class SpectralCockpitEngine {
     if (!g || !this.ctx) return;
     const stems = this.state.stems[deckId];
     const anySolo = Object.values(stems).some((s) => s.solo);
+    const isNeutral =
+      !anySolo &&
+      !stems.bass.mute &&
+      !stems.drums.mute &&
+      !stems.vocals.mute &&
+      !stems.music.mute &&
+      Math.abs(stems.bass.gainDb) < 0.15 &&
+      Math.abs(stems.drums.gainDb) < 0.15 &&
+      Math.abs(stems.vocals.gainDb) < 0.15 &&
+      Math.abs(stems.music.gainDb) < 0.15;
     const t = this.ctx.currentTime;
+
+    if (isNeutral) {
+      // Phase-pure dry bypass: 100% transparent audio with zero parallel filter comb-filtering
+      g.stemDryBypass.gain.setTargetAtTime(1.0, t, 0.015);
+      g.stemBassGain.gain.setTargetAtTime(0, t, 0.015);
+      g.stemDrumsGain.gain.setTargetAtTime(0, t, 0.015);
+      g.stemVocalsGain.gain.setTargetAtTime(0, t, 0.015);
+      g.stemMusicGain.gain.setTargetAtTime(0, t, 0.015);
+      return;
+    }
 
     const calcLinear = (s: StemChannelState) => {
       if (s.mute) return 0;
@@ -2549,6 +2621,7 @@ export class SpectralCockpitEngine {
       return Math.pow(10, s.gainDb / 20);
     };
 
+    g.stemDryBypass.gain.setTargetAtTime(0, t, 0.015);
     g.stemBassGain.gain.setTargetAtTime(calcLinear(stems.bass), t, 0.015);
     g.stemDrumsGain.gain.setTargetAtTime(calcLinear(stems.drums), t, 0.015);
     g.stemVocalsGain.gain.setTargetAtTime(calcLinear(stems.vocals), t, 0.015);
@@ -2737,23 +2810,52 @@ export class SpectralCockpitEngine {
     void this.startMixAuto();
   }
 
-  public async startMixAuto(): Promise<void> {
+  private mixStartXf = 0;
+  private aiBassSwapPoint = 0.5;
+  private aiFilterArc = 0.25;
+
+  public async executeAiMixPlan(plan: AiMixPlan): Promise<void> {
+    const ma = this.state.mixAuto;
+    ma.style = plan.style;
+    ma.transitionBars = plan.transitionBars;
+    this.aiBassSwapPoint = Math.max(0.32, Math.min(0.68, plan.bassSwapPoint || 0.5));
+    this.aiFilterArc = Math.max(0, Math.min(1, plan.filterArc ?? 0.25));
+    await this.startMixAuto(plan.targetBpm, plan.reasonRu);
+  }
+
+  public async startMixAuto(overrideTargetBpm?: number, customStatus?: string): Promise<void> {
     await this.initAudio();
     const ma = this.state.mixAuto;
-    ma.sourceDeck = this.state.crossfader <= 0.5 ? 'A' : 'B';
-    ma.targetDeck = ma.sourceDeck === 'A' ? 'B' : 'A';
+    const deckAPlaying = this.state.decks.A.isPlaying;
+    const deckBPlaying = this.state.decks.B.isPlaying;
+
+    // Pick outgoing source intelligently: if only one deck is playing, mix FROM it TO the other!
+    if (deckAPlaying && !deckBPlaying) {
+      ma.sourceDeck = 'A';
+      ma.targetDeck = 'B';
+    } else if (deckBPlaying && !deckAPlaying) {
+      ma.sourceDeck = 'B';
+      ma.targetDeck = 'A';
+    } else {
+      ma.sourceDeck = this.state.crossfader <= 0.5 ? 'A' : 'B';
+      ma.targetDeck = ma.sourceDeck === 'A' ? 'B' : 'A';
+    }
+
+    this.mixStartXf = this.state.crossfader;
     ma.active = true;
     ma.progress = 0;
     ma.barsRemaining = ma.transitionBars;
     ma.phraseLabel = `${ma.transitionBars} BARS`;
     const styleLabel = ma.style.replace('_', ' ');
-    ma.statusText = `${styleLabel}: Deck ${ma.sourceDeck} → Deck ${ma.targetDeck}`;
+    ma.statusText = customStatus || `${styleLabel}: Deck ${ma.sourceDeck} → Deck ${ma.targetDeck}`;
 
     // Reset deck filters & temporary EQ cleanly before starting blend
-    this.setDeckFilter(ma.sourceDeck, 0.5);
-    this.setDeckFilter(ma.targetDeck, 0.5);
-    this.setDeckEQ(ma.sourceDeck, 'low', 0);
-    this.setDeckEQ(ma.targetDeck, 'low', 0);
+    this.setDeckFilter(ma.sourceDeck, 0.5, true);
+    this.setDeckFilter(ma.targetDeck, 0.5, true);
+    this.setDeckEQ(ma.sourceDeck, 'low', 0, true);
+    this.setDeckEQ(ma.targetDeck, 'low', 0, true);
+    this.setDeckEQ(ma.sourceDeck, 'mid', 0, true);
+    this.setDeckEQ(ma.targetDeck, 'mid', 0, true);
     this.state.stems[ma.sourceDeck].bass.mute = false;
     this.state.stems[ma.targetDeck].bass.mute = false;
     this.applyStemGains(ma.sourceDeck);
@@ -2762,14 +2864,29 @@ export class SpectralCockpitEngine {
     if (!this.state.decks[ma.sourceDeck].isPlaying) {
       await this.playDeck(ma.sourceDeck);
     }
-    this.syncDeck(ma.targetDeck);
 
-    // Optical phase-align target deck beatPhase to source deck beatPhase
     const srcDeck = this.state.decks[ma.sourceDeck];
     const tgtDeck = this.state.decks[ma.targetDeck];
+
+    // Smooth BPM sync & tempo glide target (glide gently toward incoming track's natural BPM)
+    this.mixStartBpm = srcDeck.bpm;
+    const naturalTargetBpm =
+      overrideTargetBpm && Number.isFinite(overrideTargetBpm) && overrideTargetBpm >= 70 && overrideTargetBpm <= 190
+        ? overrideTargetBpm
+        : tgtDeck.originalBpm;
+    // Clamp tempo delta so pitch never sounds chipmunked
+    const maxGlide = Math.max(8, srcDeck.bpm * 0.08);
+    this.mixTargetBpm = Math.max(
+      srcDeck.bpm - maxGlide,
+      Math.min(srcDeck.bpm + maxGlide, naturalTargetBpm)
+    );
+
+    this.syncDeck(ma.targetDeck);
+
+    // Optical phase-align target deck beatPhase ONLY before starting playback (zero jump if already live)
     const beatSec = 60 / Math.max(60, srcDeck.bpm);
     const phaseDiff = srcDeck.beatPhase - tgtDeck.beatPhase;
-    if (Math.abs(phaseDiff) > 0.02 && tgtDeck.duration > 0) {
+    if (!tgtDeck.isPlaying && Math.abs(phaseDiff) > 0.02 && tgtDeck.duration > 0) {
       const aligned =
         ((tgtDeck.currentTime + phaseDiff * beatSec) % tgtDeck.duration +
           tgtDeck.duration) %
@@ -5107,11 +5224,8 @@ export class SpectralCockpitEngine {
       const smoothCurve = 0.5 - 0.5 * Math.cos(Math.PI * p);
       let curve = smoothCurve;
 
-      // Smooth cosine BPM Tempo Ramp so pitch moves invisibly across the phrase
-      if (
-        set.isRunning &&
-        Math.abs(this.mixTargetBpm - this.mixStartBpm) > 0.05
-      ) {
+      // Smooth cosine BPM Tempo Ramp across the phrase (works in both AI AutoMix & 10-Track Set!)
+      if (Math.abs(this.mixTargetBpm - this.mixStartBpm) > 0.05) {
         const currentTargetBpm =
           this.mixStartBpm + (this.mixTargetBpm - this.mixStartBpm) * smoothCurve;
         for (const dId of [ma.sourceDeck, ma.targetDeck]) {
@@ -5148,21 +5262,26 @@ export class SpectralCockpitEngine {
         inHigh = inLow;
       } else if (ma.style === 'BASS_SWAP') {
         curve = smoothCurve;
-        // Anti-clash complementary sub-bass handover centered cleanly at 50% phrase
+        // AI-directed anti-clash complementary sub-bass handover centered cleanly at aiBassSwapPoint
+        const sp = this.aiBassSwapPoint;
+        const win = 0.14;
         const outBassEnv =
-          p < 0.36 ? 1 : p < 0.5 ? 1 - (p - 0.36) / 0.14 : 0;
+          p < sp - win ? 1 : p < sp ? 1 - (p - (sp - win)) / win : 0;
         const inBassEnv =
-          p < 0.5 ? 0 : p < 0.64 ? (p - 0.5) / 0.14 : 1;
+          p < sp ? 0 : p < sp + win ? (p - sp) / win : 1;
         const srcBassDb = Number((-12 * (1 - outBassEnv)).toFixed(1));
         const tgtBassDb = Number((-12 * (1 - inBassEnv)).toFixed(1));
-        // Gentle mid vocal pocket (-2.5 dB at crossover peak) prevents vocal clash
+        // Gentle mid vocal pocket (-2.4 dB at crossover peak) prevents vocal muddiness
         const clashPocket = Math.sin(Math.PI * p);
-        const srcMidDb = Number((-2.5 * clashPocket * (p > 0.45 ? 1 : 0.4)).toFixed(1));
-        const tgtMidDb = Number((-2.2 * clashPocket * (p < 0.55 ? 1 : 0.35)).toFixed(1));
+        const srcMidDb = Number((-2.4 * clashPocket * (p > sp - 0.05 ? 1 : 0.4)).toFixed(1));
+        const tgtMidDb = Number((-2.0 * clashPocket * (p < sp + 0.05 ? 1 : 0.35)).toFixed(1));
         this.setDeckEQ(ma.sourceDeck, 'low', srcBassDb, true);
         this.setDeckEQ(ma.targetDeck, 'low', tgtBassDb, true);
         this.setDeckEQ(ma.sourceDeck, 'mid', srcMidDb, true);
         this.setDeckEQ(ma.targetDeck, 'mid', tgtMidDb, true);
+        if (this.aiFilterArc > 0.08) {
+          this.setDeckFilter(ma.sourceDeck, 0.5 + p * 0.22 * this.aiFilterArc, true);
+        }
         outLow = outBassEnv * Math.cos(curve * Math.PI * 0.5);
         inLow = inBassEnv * Math.sin(curve * Math.PI * 0.5);
         outMid = Math.cos(curve * Math.PI * 0.5) * (1 - 0.22 * clashPocket);
@@ -5252,8 +5371,9 @@ export class SpectralCockpitEngine {
               ? 'BASS_SWAP'
               : 'RELEASE';
 
-      const nextXf = ma.sourceDeck === 'A' ? curve : 1 - curve;
-      this.state.crossfader = nextXf;
+      const targetXf = ma.sourceDeck === 'A' ? 1 : 0;
+      const nextXf = this.mixStartXf + (targetXf - this.mixStartXf) * curve;
+      this.state.crossfader = Math.max(0, Math.min(1, nextXf));
       this.applyCrossfaderGains();
 
       if (ma.progress >= 1) {
