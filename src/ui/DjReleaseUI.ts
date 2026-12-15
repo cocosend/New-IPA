@@ -1,10 +1,11 @@
-import { SpectralCockpitEngine } from '../audio/SpectralCockpitEngine';
+import { DjReleaseEngine } from '../audio/DjReleaseEngine';
+import { LocalCrateService } from '../services/localCrateService';
 import { MidiService } from '../services/midiService';
 import {
   ActiveFxName,
-  CockpitEngineState,
   DeckId,
   DeckRuntimeState,
+  DjEngineState,
   MixAutoStyle,
 } from '../types';
 import {
@@ -71,40 +72,29 @@ interface JogPointerState {
   mode: 'vinyl' | 'rim';
 }
 
-export class SpectralCockpitUI {
-  private engine: SpectralCockpitEngine;
+export class DjReleaseUI {
+  private engine: DjReleaseEngine;
+  private crate: LocalCrateService;
   private midi: MidiService;
   private root: HTMLElement;
 
   private activeSkinId: HardwareSkinId = loadSavedSkin();
   private activeSkin: HardwareSkinSpec = getSkinSpec(this.activeSkinId);
-  private focusMode: DeckFocusMode = 'AB';
-  private activeStripTab: StripTab = 'AUTOMIX';
   private skinPopoverOpen = false;
   private trackSheetDeck: DeckId | null = null;
-  private toastMessage = '';
   private toastTimer: number | null = null;
 
   private rafId = 0;
   private disposed = false;
   private unsubscribeEngine: (() => void) | null = null;
+  private unsubscribeCrate: (() => void) | null = null;
 
-  private jogRenderers: Record<DeckId, JogRingRenderer | null> = {
-    A: null,
-    B: null,
-  };
-  private jogPlatterEls: Record<DeckId, HTMLElement | null> = {
-    A: null,
-    B: null,
-  };
-  private jogPointers: Record<DeckId, JogPointerState | null> = {
-    A: null,
-    B: null,
-  };
+  private jogRenderers: Record<DeckId, JogRingRenderer | null> = { A: null, B: null };
+  private jogPlatterEls: Record<DeckId, HTMLElement | null> = { A: null, B: null };
+  private jogPointers: Record<DeckId, JogPointerState | null> = { A: null, B: null };
   private lastJogAngleApplied: Record<DeckId, number> = { A: -999, B: -999 };
   private lastTapHubMs: Record<DeckId, number> = { A: 0, B: 0 };
 
-  // DOM write deduplication caches for 60-120 FPS zero-thrashing updates
   private textCache = new Map<string, string>();
   private styleCache = new Map<string, string>();
   private classCache = new Map<string, boolean>();
@@ -113,20 +103,16 @@ export class SpectralCockpitUI {
   private fileInputA!: HTMLInputElement;
   private fileInputB!: HTMLInputElement;
 
-  constructor(engine: SpectralCockpitEngine) {
+  constructor(engine: DjReleaseEngine) {
     this.engine = engine;
-    const host = document.getElementById('root') ?? document.body;
-    this.root = host;
+    this.crate = new LocalCrateService();
+    this.root = document.getElementById('root') ?? document.body;
 
     this.midi = new MidiService({
-      onControlTarget: (target, norm) => this.handleMidiControl(target, norm),
+      onControlTarget: (target, norm, rawByte) => this.handleMidiControl(target, norm, rawByte),
       onNoteOn: (note) => this.handleMidiNote(note),
-      onNoteOff: () => {
-        // Momentary note release not required for deck transport
-      },
-      onStateChange: () => {
-        this.syncMidiBadge();
-      },
+      onNoteOff: () => {},
+      onStateChange: () => this.syncMidiBadge(),
     });
 
     this.applySkinToDocument(this.activeSkinId);
@@ -138,6 +124,11 @@ export class SpectralCockpitUI {
 
     this.unsubscribeEngine = this.engine.subscribe((state) => {
       this.syncAllUiFromState(state);
+    });
+    this.unsubscribeCrate = this.crate.subscribe(() => {
+      if (this.trackSheetDeck) {
+        this.renderTrackSheetLists();
+      }
     });
 
     this.startFrameLoop();
@@ -164,7 +155,6 @@ export class SpectralCockpitUI {
         <input id="dj-file-a" type="file" accept="${fileAccept}" hidden />
         <input id="dj-file-b" type="file" accept="${fileAccept}" hidden />
 
-        <!-- Top Compact Hardware Bar -->
         <header class="dj-topbar">
           <div class="dj-brand">
             <span class="dj-brand-dot" id="ref-audio-dot"></span>
@@ -201,12 +191,9 @@ export class SpectralCockpitUI {
           </div>
         </header>
 
-        <!-- Main Responsive Workspace -->
         <main class="dj-workspace">
-          <!-- Deck A -->
           ${this.renderDeckCardHtml('A')}
 
-          <!-- Center Desktop Mixer Column (visible side-by-side on >= 960px, integrated into strip on iPhone) -->
           <section class="dj-desktop-center" aria-label="Микшер">
             <div class="dj-desk-automix-card">
               <div class="dj-desk-section-head">
@@ -242,7 +229,6 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <!-- Dual Channel Faders + Master VU -->
             <div class="dj-desk-faders">
               <div class="dj-vslider-col">
                 <span class="dj-col-tag dj-tag-a">CH A</span>
@@ -278,7 +264,6 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <!-- Compact Filter Knobs / Bars for Desktop -->
             <div class="dj-desk-filters">
               <div class="dj-hparam">
                 <div class="dj-hparam-head">
@@ -297,11 +282,9 @@ export class SpectralCockpitUI {
             </div>
           </section>
 
-          <!-- Deck B -->
           ${this.renderDeckCardHtml('B')}
         </main>
 
-        <!-- Direct Performance & Mixing Strip (iPhone-first, zero submenus) -->
         <section class="dj-strip" aria-label="Управление сведением">
           <div class="dj-strip-tabs" role="tablist">
             <button type="button" class="dj-strip-tab is-active" data-action="strip-tab" data-tab="AUTOMIX" id="ref-tab-AUTOMIX">СВОДКА</button>
@@ -311,7 +294,6 @@ export class SpectralCockpitUI {
           </div>
 
           <div class="dj-strip-body">
-            <!-- TAB 1: AUTOMIX -->
             <div class="dj-pane is-active" data-pane="AUTOMIX" id="ref-pane-AUTOMIX">
               <div class="dj-automix-row-top">
                 <button type="button" class="dj-automix-hero" data-action="toggle-automix" id="ref-automix-btn">
@@ -345,7 +327,6 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <!-- TAB 2: EQ & FILTER -->
             <div class="dj-pane" data-pane="MIXER" id="ref-pane-MIXER">
               <div class="dj-mixer-grid">
                 ${this.renderDeckEqColumnHtml('A')}
@@ -357,7 +338,6 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <!-- TAB 3: DIRECT LOOPS -->
             <div class="dj-pane" data-pane="LOOPS" id="ref-pane-LOOPS">
               <div class="dj-loops-dual">
                 ${this.renderDeckLoopsHtml('A')}
@@ -365,7 +345,6 @@ export class SpectralCockpitUI {
               </div>
             </div>
 
-            <!-- TAB 4: HOT CUES & FX -->
             <div class="dj-pane" data-pane="CUES_FX" id="ref-pane-CUES_FX">
               <div class="dj-cues-fx-grid">
                 <div class="dj-cues-pair">
@@ -407,7 +386,6 @@ export class SpectralCockpitUI {
           </div>
         </section>
 
-        <!-- Bottom Thumb-Zone Transport & Silky Crossfader Dock -->
         <footer class="dj-dock">
           <div class="dj-transport-row">
             <div class="dj-transport-group">
@@ -442,7 +420,6 @@ export class SpectralCockpitUI {
             </div>
           </div>
 
-          <!-- Precision Crossfader -->
           <div class="dj-xfader-row">
             <button type="button" class="dj-xf-side dj-tag-a" data-action="xf-snap" data-val="0">A</button>
             <div class="dj-xf-track" id="ref-xf-track" role="slider" aria-label="Кроссфейдер A B" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
@@ -457,7 +434,6 @@ export class SpectralCockpitUI {
           </div>
         </footer>
 
-        <!-- Lightweight Skin Picker Popover -->
         <div class="dj-popover" id="ref-skin-popover" hidden>
           <div class="dj-popover-title">Скин дек (0% нагрузки CPU)</div>
           <div class="dj-skin-list">
@@ -476,7 +452,6 @@ export class SpectralCockpitUI {
           </div>
         </div>
 
-        <!-- Compact Track & WAV Loader Sheet -->
         <div class="dj-sheet-backdrop" id="ref-track-sheet" hidden>
           <div class="dj-sheet" role="dialog" aria-modal="true" aria-label="Выбор трека">
             <div class="dj-sheet-head">
@@ -489,21 +464,19 @@ export class SpectralCockpitUI {
               </button>
             </div>
             <div class="dj-sheet-upload">
-              <button type="button" class="dj-upload-btn" data-action="pick-local-file" id="ref-sheet-upload-btn">
+              <button type="button" class="dj-upload-btn" data-action="pick-local-file">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                   <polyline points="17 8 12 3 7 8"/>
                   <line x1="12" y1="3" x2="12" y2="15"/>
                 </svg>
-                <span>Загрузить WAV / MP3 / FLAC / M4A с устройства</span>
+                <span>Загрузить WAV / MP3 / FLAC / M4A</span>
               </button>
             </div>
-            <div class="dj-sheet-subtitle">Встроенные клубные треки</div>
             <div class="dj-track-list" id="ref-track-list"></div>
           </div>
         </div>
 
-        <!-- Subtle Floating Toast -->
         <div class="dj-toast" id="ref-toast" hidden></div>
       </div>
     `;
@@ -528,13 +501,12 @@ export class SpectralCockpitUI {
           </button>
         </div>
 
-        <!-- Hero GPU-Composited Jog Turntable -->
         <div class="dj-jog-stage">
           <div class="dj-jog-shell" data-jog="${deckId}" id="ref-jog-shell-${deckId}">
             <canvas class="dj-jog-ring-canvas" id="ref-jog-canvas-${deckId}"></canvas>
             <div class="dj-jog-platter" id="ref-jog-platter-${deckId}"></div>
             <div class="dj-jog-sheen">${buildStaticPlatterSheenSvg()}</div>
-            <div class="dj-jog-hub" data-jog-hub="${deckId}">
+            <div class="dj-jog-hub">
               <div class="dj-hub-bpm" id="ref-bpm-${deckId}">124.0</div>
               <div class="dj-hub-time" id="ref-time-${deckId}">0:00</div>
               <div class="dj-hub-pitch" id="ref-pitch-${deckId}">0.0%</div>
@@ -543,7 +515,6 @@ export class SpectralCockpitUI {
           </div>
         </div>
 
-        <!-- Clean Thin Needle-Drop Scrub Bar (No Heavy Waveform) -->
         <div class="dj-scrub-wrap" data-scrub="${deckId}" id="ref-scrub-${deckId}" role="slider" aria-label="Позиция трека ${deckId}">
           <div class="dj-scrub-track">
             <div class="dj-scrub-fill" id="ref-scrub-fill-${deckId}"></div>
@@ -551,7 +522,6 @@ export class SpectralCockpitUI {
           </div>
         </div>
 
-        <!-- Direct Quick Controls right under Jog -->
         <div class="dj-deck-quick">
           <button type="button" class="dj-qbtn" data-action="sync" data-deck="${deckId}" id="ref-sync-${deckId}">SYNC</button>
           <button type="button" class="dj-qbtn" data-action="quick-loop" data-deck="${deckId}" id="ref-qloop-${deckId}">LOOP 4</button>
@@ -614,8 +584,7 @@ export class SpectralCockpitUI {
 
   private cacheDomElements(): void {
     this.domRefs.clear();
-    const allWithId = this.root.querySelectorAll<HTMLElement>('[id^="ref-"]');
-    allWithId.forEach((el) => {
+    this.root.querySelectorAll<HTMLElement>('[id^="ref-"]').forEach((el) => {
       this.domRefs.set(el.id, el);
     });
 
@@ -651,7 +620,6 @@ export class SpectralCockpitUI {
   private bindEvents(): void {
     const appEl = this.root.querySelector('.dj-app') as HTMLElement;
 
-    // Delegated click handler for all buttons
     appEl.addEventListener('click', (e) => {
       const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
       if (!target) {
@@ -665,20 +633,15 @@ export class SpectralCockpitUI {
       const deckId = target.dataset.deck as DeckId | undefined;
 
       switch (action) {
-        case 'focus-mode': {
-          const mode = (target.dataset.mode as DeckFocusMode) ?? 'AB';
-          this.setFocusMode(mode);
+        case 'focus-mode':
+          this.setFocusMode((target.dataset.mode as DeckFocusMode) ?? 'AB');
           break;
-        }
-        case 'strip-tab': {
-          const tab = (target.dataset.tab as StripTab) ?? 'AUTOMIX';
-          this.setStripTab(tab);
+        case 'strip-tab':
+          this.setStripTab((target.dataset.tab as StripTab) ?? 'AUTOMIX');
           break;
-        }
-        case 'toggle-skins': {
+        case 'toggle-skins':
           this.setSkinPopoverOpen(!this.skinPopoverOpen);
           break;
-        }
         case 'select-skin': {
           const skinId = target.dataset.skinId as HardwareSkinId | undefined;
           if (skinId) {
@@ -689,11 +652,10 @@ export class SpectralCockpitUI {
           }
           break;
         }
-        case 'toggle-rec': {
+        case 'toggle-rec':
           void this.handleRecordToggle();
           break;
-        }
-        case 'connect-midi': {
+        case 'connect-midi':
           void this.midi.connect().then((ok) => {
             this.showToast(
               ok
@@ -704,15 +666,12 @@ export class SpectralCockpitUI {
             );
           });
           break;
-        }
-        case 'open-tracks': {
+        case 'open-tracks':
           if (deckId) this.openTrackSheet(deckId);
           break;
-        }
-        case 'close-sheet': {
+        case 'close-sheet':
           this.closeTrackSheet();
           break;
-        }
         case 'pick-local-file': {
           const d = this.trackSheetDeck ?? 'A';
           const input = d === 'A' ? this.fileInputA : this.fileInputB;
@@ -729,77 +688,69 @@ export class SpectralCockpitUI {
           });
           break;
         }
-        case 'play': {
-          if (deckId) {
-            this.engine.togglePlay(deckId);
+        case 'load-crate-track': {
+          const id = target.dataset.crateId;
+          const d = (target.dataset.deck as DeckId) ?? this.trackSheetDeck ?? 'A';
+          if (id) {
+            this.closeTrackSheet();
+            void this.loadFromOfflineCrate(d, id);
           }
           break;
         }
-        case 'cue': {
-          if (deckId) {
-            this.engine.cueDeck(deckId);
+        case 'delete-crate-track': {
+          const id = target.dataset.crateId;
+          if (id) {
+            void this.crate.deleteItem(id);
           }
           break;
         }
-        case 'sync': {
+        case 'play':
+          if (deckId) this.engine.togglePlay(deckId);
+          break;
+        case 'cue':
+          if (deckId) this.engine.cueDeck(deckId);
+          break;
+        case 'sync':
           if (deckId) {
             this.engine.syncDeck(deckId);
             this.showToast(`Дека ${deckId} синхронизирована`);
           }
           break;
-        }
-        case 'quick-loop': {
+        case 'quick-loop':
           if (deckId) {
             const cur = this.engine.state.decks[deckId].loopBeats;
             this.engine.toggleLoop(deckId, cur > 0 ? cur : 4);
           }
           break;
-        }
-        case 'set-loop': {
-          if (deckId) {
-            const beats = Number(target.dataset.beats ?? '4');
-            this.engine.toggleLoop(deckId, beats);
-          }
+        case 'set-loop':
+          if (deckId) this.engine.toggleLoop(deckId, Number(target.dataset.beats ?? '4'));
           break;
-        }
-        case 'loop-halve': {
+        case 'loop-halve':
           if (deckId) this.engine.halveLoop(deckId);
           break;
-        }
-        case 'loop-double': {
+        case 'loop-double':
           if (deckId) this.engine.doubleLoop(deckId);
           break;
-        }
-        case 'slip-toggle': {
+        case 'slip-toggle':
           if (deckId) this.engine.toggleSlipMode(deckId);
           break;
-        }
-        case 'pitch-step': {
-          if (deckId) {
-            const delta = Number(target.dataset.delta ?? '0');
-            this.engine.nudgePitch(deckId, delta * 0.5);
-          }
+        case 'pitch-step':
+          if (deckId) this.engine.nudgePitch(deckId, Number(target.dataset.delta ?? '0') * 0.5);
           break;
-        }
-        case 'pitch-reset': {
-          if (deckId) {
-            this.engine.setPitch(deckId, 0);
-          }
+        case 'pitch-reset':
+          if (deckId) this.engine.setPitch(deckId, 0);
           break;
-        }
         case 'eq-kill': {
           const band = target.dataset.band as 'low' | 'mid' | 'high' | undefined;
-          if (deckId && band) {
-            this.engine.toggleDeckEQKill(deckId, band);
-          }
+          if (deckId && band) this.engine.toggleDeckEQKill(deckId, band);
           break;
         }
         case 'bass-swap': {
-          const active = this.engine.swapBassStems();
+          const active = this.engine.swapBass();
           this.showToast(`Бас передан на Деку ${active}`);
           break;
         }
-        case 'reset-eq': {
+        case 'reset-eq':
           for (const d of ['A', 'B'] as DeckId[]) {
             this.engine.setDeckEQ(d, 'low', 0);
             this.engine.setDeckEQ(d, 'mid', 0);
@@ -808,28 +759,19 @@ export class SpectralCockpitUI {
           }
           this.showToast('EQ и фильтры сброшены');
           break;
-        }
-        case 'hot-cue': {
-          const slot = Number(target.dataset.slot ?? '0');
-          if (deckId) {
-            this.engine.jumpHotCue(deckId, slot);
-          }
+        case 'hot-cue':
+          if (deckId) this.engine.jumpHotCue(deckId, Number(target.dataset.slot ?? '0'));
           break;
-        }
         case 'fx-pad': {
           const fx = target.dataset.fx as ActiveFxName;
-          if (fx) {
-            this.engine.triggerFx(fx);
-          }
+          if (fx) this.engine.triggerFx(fx);
           break;
         }
-        case 'toggle-automix': {
+        case 'toggle-automix':
           this.engine.toggleMixAuto();
           break;
-        }
         case 'toggle-autoset': {
-          const setRunning = this.engine.state.tenTrackSet.isRunning;
-          if (setRunning) {
+          if (this.engine.state.tenTrackSet.isRunning) {
             this.engine.stopTenTrackSet();
             this.showToast('Авто-сет остановлен');
           } else {
@@ -841,29 +783,20 @@ export class SpectralCockpitUI {
         }
         case 'automix-style': {
           const style = target.dataset.style as MixAutoStyle | undefined;
-          if (style) {
-            this.engine.setMixAutoStyle(style);
-          }
+          if (style) this.engine.setMixAutoStyle(style);
           break;
         }
-        case 'automix-bars': {
-          const bars = Number(target.dataset.bars ?? '8') as 4 | 8 | 16;
-          this.engine.setMixAutoBars(bars);
+        case 'automix-bars':
+          this.engine.setMixAutoBars(Number(target.dataset.bars ?? '8') as 4 | 8 | 16);
           break;
-        }
-        case 'xf-snap': {
-          const val = Number(target.dataset.val ?? '0.5');
-          this.engine.setCrossfader(val, true);
+        case 'xf-snap':
+          this.engine.setCrossfader(Number(target.dataset.val ?? '0.5'), true);
           break;
-        }
       }
     });
 
-    // Long-press / contextmenu on Hot Cues to clear cue point
     appEl.addEventListener('contextmenu', (e) => {
-      const cueBtn = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        '[data-action="hot-cue"]'
-      );
+      const cueBtn = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-action="hot-cue"]');
       if (cueBtn) {
         e.preventDefault();
         const deckId = cueBtn.dataset.deck as DeckId;
@@ -873,15 +806,11 @@ export class SpectralCockpitUI {
       }
     });
 
-    // Backdrop click closes track sheet
     const sheetBackdrop = this.domRefs.get('ref-track-sheet');
     sheetBackdrop?.addEventListener('click', (e) => {
-      if (e.target === sheetBackdrop) {
-        this.closeTrackSheet();
-      }
+      if (e.target === sheetBackdrop) this.closeTrackSheet();
     });
 
-    // File input loaders (WAV, MP3, FLAC, M4A, etc.)
     this.fileInputA.addEventListener('change', () => {
       const file = this.fileInputA.files?.[0];
       if (file) void this.loadLocalFile('A', file);
@@ -891,46 +820,31 @@ export class SpectralCockpitUI {
       if (file) void this.loadLocalFile('B', file);
     });
 
-    // Range sliders (EQ & Filter)
     appEl.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement;
       const spec = input.dataset.range;
       if (!spec) return;
       const val = Number(input.value);
-      if (spec === 'filter-A') {
-        this.engine.setDeckFilter('A', val / 100);
-      } else if (spec === 'filter-B') {
-        this.engine.setDeckFilter('B', val / 100);
-      } else if (spec.startsWith('eq-')) {
-        const [, deckId, band] = spec.split('-') as [
-          string,
-          DeckId,
-          'low' | 'mid' | 'high',
-        ];
+      if (spec === 'filter-A') this.engine.setDeckFilter('A', val / 100);
+      else if (spec === 'filter-B') this.engine.setDeckFilter('B', val / 100);
+      else if (spec.startsWith('eq-')) {
+        const [, deckId, band] = spec.split('-') as [string, DeckId, 'low' | 'mid' | 'high'];
         this.engine.setDeckEQ(deckId, band, val);
       }
     });
 
-    // Double-click / double-tap range sliders to snap to flat center
     appEl.addEventListener('dblclick', (e) => {
-      const input = (e.target as HTMLElement | null)?.closest<HTMLInputElement>(
-        'input[data-range]'
-      );
+      const input = (e.target as HTMLElement | null)?.closest<HTMLInputElement>('input[data-range]');
       if (!input) return;
       const spec = input.dataset.range;
       if (spec === 'filter-A') this.engine.setDeckFilter('A', 0.5);
       else if (spec === 'filter-B') this.engine.setDeckFilter('B', 0.5);
       else if (spec?.startsWith('eq-')) {
-        const [, deckId, band] = spec.split('-') as [
-          string,
-          DeckId,
-          'low' | 'mid' | 'high',
-        ];
+        const [, deckId, band] = spec.split('-') as [string, DeckId, 'low' | 'mid' | 'high'];
         this.engine.setDeckEQ(deckId, band, 0);
       }
     });
 
-    // Bind ultra-responsive Jog Wheel multi-touch physics (inner vinyl scratch + outer rim pitch bend)
     for (const deckId of ['A', 'B'] as DeckId[]) {
       this.bindJogInteraction(deckId);
       this.bindScrubBar(deckId);
@@ -938,27 +852,19 @@ export class SpectralCockpitUI {
       this.bindDesktopVolumeSlider(deckId);
     }
 
-    // Bind precision touch/pointer crossfader
     this.bindCrossfader();
-
-    // Keyboard shortcuts on desktop (Space = Play A, Shift+Space = Play B, M = AutoMix)
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement
-    ) {
-      return;
-    }
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.code === 'Space') {
       e.preventDefault();
       this.engine.togglePlay(e.shiftKey ? 'B' : 'A');
     } else if (e.code === 'KeyM') {
       this.engine.toggleMixAuto();
     } else if (e.code === 'KeyB') {
-      const active = this.engine.swapBassStems();
+      const active = this.engine.swapBass();
       this.showToast(`Бас передан на Деку ${active}`);
     }
   };
@@ -975,18 +881,13 @@ export class SpectralCockpitUI {
       const rect = shell.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
       const cy = rect.top + rect.height * 0.5;
-      const radius = rect.width * 0.5;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
-      const distRatio = Math.hypot(dx, dy) / Math.max(1, radius);
+      const distRatio = Math.hypot(e.clientX - cx, e.clientY - cy) / Math.max(1, rect.width * 0.5);
 
-      // Double-tap center hub triggers authentic Technics vinyl brake stop/start
       if (distRatio < 0.36) {
         const now = performance.now();
         if (now - this.lastTapHubMs[deckId] < 320) {
           this.lastTapHubMs[deckId] = 0;
-          const d = this.engine.state.decks[deckId];
-          if (d.isPlaying) {
+          if (this.engine.state.decks[deckId].isPlaying) {
             this.engine.triggerVinylBrake(deckId, 0.72);
           } else {
             this.engine.togglePlay(deckId);
@@ -1009,9 +910,7 @@ export class SpectralCockpitUI {
         mode,
       };
 
-      if (mode === 'vinyl') {
-        this.engine.beginJogTouch(deckId);
-      }
+      if (mode === 'vinyl') this.engine.beginJogTouch(deckId);
     });
 
     shell.addEventListener('pointermove', (e) => {
@@ -1026,28 +925,19 @@ export class SpectralCockpitUI {
 
       ptr.lastAngleDeg = nextAngle;
       ptr.lastTimeMs = now;
-
       if (Math.abs(delta) < 0.05) return;
 
-      if (ptr.mode === 'rim') {
-        this.engine.nudgeJogRim(deckId, delta, dtSec);
-      } else {
-        this.engine.rotateJog(deckId, delta, dtSec);
-      }
+      if (ptr.mode === 'rim') this.engine.nudgeJogRim(deckId, delta, dtSec);
+      else this.engine.rotateJog(deckId, delta, dtSec);
     });
 
     const releasePointer = (e: PointerEvent) => {
       const ptr = this.jogPointers[deckId];
       if (!ptr || ptr.pointerId !== e.pointerId) return;
       shell.classList.remove('is-scratching', 'is-rim-nudge');
-      if (shell.hasPointerCapture(e.pointerId)) {
-        shell.releasePointerCapture(e.pointerId);
-      }
-      if (ptr.mode === 'rim') {
-        this.engine.endJogRimNudge(deckId);
-      } else {
-        this.engine.releaseJog(deckId);
-      }
+      if (shell.hasPointerCapture(e.pointerId)) shell.releasePointerCapture(e.pointerId);
+      if (ptr.mode === 'rim') this.engine.endJogRimNudge(deckId);
+      else this.engine.releaseJog(deckId);
       this.jogPointers[deckId] = null;
     };
 
@@ -1073,8 +963,7 @@ export class SpectralCockpitUI {
       seekAt(e.clientX);
     });
     scrub.addEventListener('pointermove', (e) => {
-      if (activePtr !== e.pointerId) return;
-      seekAt(e.clientX);
+      if (activePtr === e.pointerId) seekAt(e.clientX);
     });
     const end = (e: PointerEvent) => {
       if (activePtr !== e.pointerId) return;
@@ -1091,11 +980,10 @@ export class SpectralCockpitUI {
     let activePtr = -1;
     let lastTapMs = 0;
 
-    const updateFromClientX = (clientX: number) => {
+    const updateFromX = (clientX: number) => {
       const rect = track.getBoundingClientRect();
       const pad = 22;
-      const usable = Math.max(20, rect.width - pad * 2);
-      const val = Math.max(0, Math.min(1, (clientX - rect.left - pad) / usable));
+      const val = Math.max(0, Math.min(1, (clientX - rect.left - pad) / Math.max(20, rect.width - pad * 2)));
       this.engine.setCrossfader(val, true);
     };
 
@@ -1110,19 +998,14 @@ export class SpectralCockpitUI {
       lastTapMs = now;
       activePtr = e.pointerId;
       track.setPointerCapture(e.pointerId);
-      track.classList.add('is-dragging');
-      updateFromClientX(e.clientX);
+      updateFromX(e.clientX);
     });
-
     track.addEventListener('pointermove', (e) => {
-      if (activePtr !== e.pointerId) return;
-      updateFromClientX(e.clientX);
+      if (activePtr === e.pointerId) updateFromX(e.clientX);
     });
-
     const release = (e: PointerEvent) => {
       if (activePtr !== e.pointerId) return;
       activePtr = -1;
-      track.classList.remove('is-dragging');
       if (track.hasPointerCapture(e.pointerId)) track.releasePointerCapture(e.pointerId);
     };
     track.addEventListener('pointerup', release);
@@ -1147,8 +1030,7 @@ export class SpectralCockpitUI {
       setFromY(e.clientY);
     });
     slider.addEventListener('pointermove', (e) => {
-      if (activePtr !== e.pointerId) return;
-      setFromY(e.clientY);
+      if (activePtr === e.pointerId) setFromY(e.clientY);
     });
     const end = (e: PointerEvent) => {
       if (activePtr !== e.pointerId) return;
@@ -1166,16 +1048,12 @@ export class SpectralCockpitUI {
       e.preventDefault();
       card.classList.add('is-drop-hover');
     });
-    card.addEventListener('dragleave', () => {
-      card.classList.remove('is-drop-hover');
-    });
+    card.addEventListener('dragleave', () => card.classList.remove('is-drop-hover'));
     card.addEventListener('drop', (e) => {
       e.preventDefault();
       card.classList.remove('is-drop-hover');
       const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        void this.loadLocalFile(deckId, file);
-      }
+      if (file) void this.loadLocalFile(deckId, file);
     });
   }
 
@@ -1184,26 +1062,47 @@ export class SpectralCockpitUI {
     this.showToast(`Загрузка ${file.name}...`);
     const ok = await this.engine.loadCustomTrack(deckId, file);
     if (ok) {
+      const deck = this.engine.state.decks[deckId];
+      void this.crate.saveTrack(file, {
+        format: deck.fileFormat || 'AUDIO',
+        bpm: deck.bpm,
+        key: deck.camelotKey,
+        duration: deck.duration,
+      });
       this.showToast(`Дека ${deckId}: ${file.name}`);
     } else {
       this.showToast('Не удалось декодировать файл');
     }
   }
 
+  private async loadFromOfflineCrate(deckId: DeckId, id: string): Promise<void> {
+    const file = await this.crate.getFile(id);
+    if (!file) {
+      this.showToast('Файл не найден в кэше');
+      return;
+    }
+    this.showToast(`Загрузка ${file.name}...`);
+    const ok = await this.engine.loadCustomTrack(deckId, file);
+    if (ok) this.showToast(`Дека ${deckId}: ${file.name}`);
+  }
+
   private async handleRecordToggle(): Promise<void> {
     const rec = this.engine.state.recorder;
     if (rec.isRecording) {
+      const dur = rec.durationSec;
       const blob = await this.engine.stopMasterRecording();
       if (blob) {
+        const name = `ARTSS-DJ-Mix-${Date.now()}.wav`;
+        void this.crate.saveMix(name, blob, this.engine.state.decks.A.bpm, dur);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `ARTSS-DJ-Mix-${Date.now()}.wav`;
+        a.download = name;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-        this.showToast('Микс сохранён в WAV');
+        this.showToast('Микс сохранён в WAV и в медиатеку');
       }
     } else {
       await this.engine.startMasterRecording();
@@ -1211,12 +1110,85 @@ export class SpectralCockpitUI {
     }
   }
 
-  private handleMidiControl(target: string, norm: number): void {
-    if (target === 'crossfader') this.engine.setCrossfader(norm, true);
-    else if (target === 'deckA.volume') this.engine.setDeckVolume('A', norm);
-    else if (target === 'deckB.volume') this.engine.setDeckVolume('B', norm);
-    else if (target === 'deckA.filter') this.engine.setDeckFilter('A', norm);
-    else if (target === 'deckB.filter') this.engine.setDeckFilter('B', norm);
+  private handleMidiControl(target: string, norm: number, rawByte?: number): void {
+    if (target === 'crossfader') {
+      this.engine.setCrossfader(norm, true);
+      return;
+    }
+    if (target === 'mixer.aimix' && norm > 0.5) {
+      this.engine.toggleMixAuto();
+      return;
+    }
+    if (target === 'mixer.bassSwap' && norm > 0.5) {
+      this.engine.swapBass();
+      return;
+    }
+
+    const deckId: DeckId | null = target.startsWith('deckA.')
+      ? 'A'
+      : target.startsWith('deckB.')
+        ? 'B'
+        : null;
+    if (!deckId) return;
+    const cmd = target.slice(6);
+
+    switch (cmd) {
+      case 'volume':
+        this.engine.setDeckVolume(deckId, norm);
+        break;
+      case 'filter':
+        this.engine.setDeckFilter(deckId, norm);
+        break;
+      case 'eqHigh':
+        this.engine.setDeckEQ(deckId, 'high', (norm - 0.5) * 24);
+        break;
+      case 'eqMid':
+        this.engine.setDeckEQ(deckId, 'mid', (norm - 0.5) * 24);
+        break;
+      case 'eqLow':
+        this.engine.setDeckEQ(deckId, 'low', (norm - 0.5) * 24);
+        break;
+      case 'pitch':
+        this.engine.setPitch(deckId, (0.5 - norm) * 16);
+        break;
+      case 'play':
+        if (norm > 0.5) this.engine.togglePlay(deckId);
+        break;
+      case 'cue':
+        if (norm > 0.5) this.engine.cueDeck(deckId);
+        break;
+      case 'sync':
+        if (norm > 0.5) this.engine.syncDeck(deckId);
+        break;
+      case 'loop4':
+        if (norm > 0.5) this.engine.toggleLoop(deckId, 4);
+        break;
+      case 'loopHalf':
+        if (norm > 0.5) this.engine.halveLoop(deckId);
+        break;
+      case 'loopDouble':
+        if (norm > 0.5) this.engine.doubleLoop(deckId);
+        break;
+      case 'loopExit':
+        if (norm > 0.5 && this.engine.state.decks[deckId].loopBeats > 0) {
+          this.engine.toggleLoop(deckId, this.engine.state.decks[deckId].loopBeats);
+        }
+        break;
+      case 'jogTouch':
+        if (norm > 0.5) this.engine.beginJogTouch(deckId);
+        else this.engine.releaseJog(deckId);
+        break;
+      case 'jogScratch': {
+        const deltaSteps = (rawByte ?? 64) - 64;
+        if (deltaSteps !== 0) this.engine.rotateJog(deckId, deltaSteps * 2.8, 0.016);
+        break;
+      }
+      case 'jogBend': {
+        const deltaSteps = (rawByte ?? 64) - 64;
+        if (deltaSteps !== 0) this.engine.nudgeJogRim(deckId, deltaSteps * 2.0, 0.016);
+        break;
+      }
+    }
   }
 
   private handleMidiNote(note: number): void {
@@ -1232,7 +1204,6 @@ export class SpectralCockpitUI {
   }
 
   private setFocusMode(mode: DeckFocusMode): void {
-    this.focusMode = mode;
     const appEl = this.root.querySelector('.dj-app') as HTMLElement | null;
     if (appEl) appEl.dataset.focus = mode;
     for (const m of ['A', 'AB', 'B'] as DeckFocusMode[]) {
@@ -1247,7 +1218,6 @@ export class SpectralCockpitUI {
   }
 
   private setStripTab(tab: StripTab): void {
-    this.activeStripTab = tab;
     const appEl = this.root.querySelector('.dj-app') as HTMLElement | null;
     if (appEl) appEl.dataset.strip = tab;
     for (const t of ['AUTOMIX', 'MIXER', 'LOOPS', 'CUES_FX'] as StripTab[]) {
@@ -1266,20 +1236,48 @@ export class SpectralCockpitUI {
     this.trackSheetDeck = deckId;
     this.setSkinPopoverOpen(false);
     this.setText('ref-sheet-title', `Трек для Деки ${deckId}`);
+    this.renderTrackSheetLists();
+    const sheet = this.domRefs.get('ref-track-sheet');
+    if (sheet) sheet.hidden = false;
+  }
+
+  private renderTrackSheetLists(): void {
     const listEl = this.domRefs.get('ref-track-list');
-    if (listEl) {
-      const tracks = this.engine.state.tenTrackSet.tracks;
-      listEl.innerHTML = tracks
+    if (!listEl) return;
+
+    const saved = this.crate.state.items;
+    const savedHtml =
+      saved.length > 0
+        ? `<div class="dj-sheet-subtitle">Мои сохранённые треки (Офлайн)</div>` +
+          saved
+            .map(
+              (item) => `
+          <div class="dj-track-item">
+            <div class="dj-track-item-info">
+              <div class="dj-track-item-title">${escapeHtml(item.name.replace(/\.[^/.]+$/, ''))}</div>
+              <div class="dj-track-item-sub">${escapeHtml(item.format)} · ${
+                item.bpm ? `${item.bpm.toFixed(0)} BPM` : 'AUDIO'
+              }${item.duration ? ` · ${formatTime(item.duration)}` : ''}</div>
+            </div>
+            <div class="dj-track-item-btns">
+              <button type="button" class="dj-load-btn dj-load-a" data-action="load-crate-track" data-deck="A" data-crate-id="${escapeHtml(item.id)}">A</button>
+              <button type="button" class="dj-load-btn dj-load-b" data-action="load-crate-track" data-deck="B" data-crate-id="${escapeHtml(item.id)}">B</button>
+              <button type="button" class="dj-load-btn dj-load-del" data-action="delete-crate-track" data-crate-id="${escapeHtml(item.id)}" aria-label="Удалить">×</button>
+            </div>
+          </div>`
+            )
+            .join('')
+        : '';
+
+    const presetHtml =
+      `<div class="dj-sheet-subtitle" style="margin-top:${saved.length > 0 ? '10px' : '0'}">Встроенные клубные треки</div>` +
+      this.engine.state.tenTrackSet.tracks
         .map(
           (tr, idx) => `
           <div class="dj-track-item">
             <div class="dj-track-item-info">
-              <div class="dj-track-item-title">${String(idx + 1).padStart(2, '0')} · ${escapeHtml(
-                tr.title
-              )}</div>
-              <div class="dj-track-item-sub">${escapeHtml(tr.artist)} · ${tr.bpm.toFixed(
-                0
-              )} BPM · ${escapeHtml(tr.camelotKey)}</div>
+              <div class="dj-track-item-title">${String(idx + 1).padStart(2, '0')} · ${escapeHtml(tr.title)}</div>
+              <div class="dj-track-item-sub">${escapeHtml(tr.artist)} · ${tr.bpm.toFixed(0)} BPM · ${escapeHtml(tr.camelotKey)}</div>
             </div>
             <div class="dj-track-item-btns">
               <button type="button" class="dj-load-btn dj-load-a" data-action="load-preset-track" data-deck="A" data-slot="${idx}">A</button>
@@ -1288,9 +1286,8 @@ export class SpectralCockpitUI {
           </div>`
         )
         .join('');
-    }
-    const sheet = this.domRefs.get('ref-track-sheet');
-    if (sheet) sheet.hidden = false;
+
+    listEl.innerHTML = savedHtml + presetHtml;
   }
 
   private closeTrackSheet(): void {
@@ -1300,10 +1297,9 @@ export class SpectralCockpitUI {
   }
 
   private showToast(msg: string): void {
-    this.toastMessage = msg;
     const el = this.domRefs.get('ref-toast');
     if (!el) return;
-    el.textContent = this.toastMessage;
+    el.textContent = msg;
     el.hidden = false;
     el.classList.add('is-visible');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
@@ -1315,7 +1311,6 @@ export class SpectralCockpitUI {
     }, 2200);
   }
 
-  // MARK: - 60–120 FPS Zero-Reflow Render Loop
   private startFrameLoop(): void {
     const loop = () => {
       if (this.disposed) return;
@@ -1326,12 +1321,11 @@ export class SpectralCockpitUI {
     this.rafId = requestAnimationFrame(loop);
   }
 
-  private renderFastFrame(state: CockpitEngineState): void {
+  private renderFastFrame(state: DjEngineState): void {
     for (const id of ['A', 'B'] as DeckId[]) {
       const deck = state.decks[id];
       const ptr = this.jogPointers[id];
 
-      // 1. Pure GPU-composited jog platter rotation (rotate3d forces hardware layer, 0 layout)
       const angleRounded = Math.round(deck.jogAngle * 20) / 20;
       if (angleRounded !== this.lastJogAngleApplied[id]) {
         this.lastJogAngleApplied[id] = angleRounded;
@@ -1341,7 +1335,6 @@ export class SpectralCockpitUI {
         }
       }
 
-      // 2. Zero-reflow outer LED progress & beat-phase ring (skips identical frames automatically)
       this.jogRenderers[id]?.draw(
         deck,
         this.activeSkin,
@@ -1349,11 +1342,8 @@ export class SpectralCockpitUI {
         ptr?.mode === 'rim'
       );
 
-      // 3. Time & Scrub playhead
       const progPct =
-        deck.duration > 0
-          ? Math.max(0, Math.min(100, (deck.currentTime / deck.duration) * 100))
-          : 0;
+        deck.duration > 0 ? Math.max(0, Math.min(100, (deck.currentTime / deck.duration) * 100)) : 0;
       const progStr = `${progPct.toFixed(2)}%`;
       this.setStyle(`ref-scrub-fill-${id}`, 'width', progStr);
       this.setStyle(`ref-scrub-head-${id}`, 'left', progStr);
@@ -1362,29 +1352,16 @@ export class SpectralCockpitUI {
       this.setText(`ref-rem-${id}`, `-${formatTime(Math.max(0, deck.duration - deck.currentTime))}`);
       this.setText(`ref-bpm-${id}`, deck.bpm.toFixed(1));
 
-      // 4. VU meters (pure transform scale — 0 reflow)
       const vuScale = Math.max(0.02, Math.min(1, deck.vuLevel)).toFixed(3);
       this.setStyle(`ref-dock-vu-${id}`, 'transform', `scaleX(${vuScale})`);
       this.setStyle(`ref-desk-vu-${id}`, 'transform', `scaleY(${vuScale})`);
     }
 
-    // Master stereo VU bars (desktop center column)
-    this.setStyle(
-      'ref-desk-vu-L',
-      'transform',
-      `scaleY(${Math.max(0.02, Math.min(1, state.vuMasterLeft)).toFixed(3)})`
-    );
-    this.setStyle(
-      'ref-desk-vu-R',
-      'transform',
-      `scaleY(${Math.max(0.02, Math.min(1, state.vuMasterRight)).toFixed(3)})`
-    );
+    this.setStyle('ref-desk-vu-L', 'transform', `scaleY(${Math.max(0.02, Math.min(1, state.vuMasterLeft)).toFixed(3)})`);
+    this.setStyle('ref-desk-vu-R', 'transform', `scaleY(${Math.max(0.02, Math.min(1, state.vuMasterRight)).toFixed(3)})`);
 
-    // Crossfader smooth thumb position (also moves automatically during AutoMix!)
-    const xfPct = `${(state.crossfader * 100).toFixed(2)}%`;
-    this.setStyle('ref-xf-thumb', 'left', xfPct);
+    this.setStyle('ref-xf-thumb', 'left', `${(state.crossfader * 100).toFixed(2)}%`);
 
-    // AutoMix live progress fill
     const ma = state.mixAuto;
     const amPct = ma.active ? `${(ma.progress * 100).toFixed(1)}%` : '0%';
     this.setStyle('ref-automix-prog', 'width', amPct);
@@ -1396,27 +1373,24 @@ export class SpectralCockpitUI {
       this.setText('ref-desk-automix-label', activeText);
     }
 
-    // Recording timer
     if (state.recorder.isRecording) {
       this.setText('ref-rec-label', formatTime(state.recorder.durationSec));
     }
   }
 
-  private syncAllUiFromState(state: CockpitEngineState): void {
+  private syncAllUiFromState(state: DjEngineState): void {
     this.setClass('ref-audio-dot', 'is-live', state.audioReady);
 
     for (const id of ['A', 'B'] as DeckId[]) {
       this.syncDeckUi(id, state.decks[id]);
     }
 
-    // AutoMix controls
     const ma = state.mixAuto;
     const nextFrom: DeckId = state.crossfader <= 0.5 ? 'A' : 'B';
     const nextTo: DeckId = nextFrom === 'A' ? 'B' : 'A';
-    const idleLabel = `АВТОСВОДКА ${nextFrom} → ${nextTo}`;
     const btnLabel = ma.active
       ? `СВОДКА ${ma.sourceDeck} → ${ma.targetDeck} · ${ma.barsRemaining} Т.`
-      : idleLabel;
+      : `АВТОСВОДКА ${nextFrom} → ${nextTo}`;
 
     this.setText('ref-automix-label', btnLabel);
     this.setText('ref-desk-automix-label', btnLabel);
@@ -1426,18 +1400,8 @@ export class SpectralCockpitUI {
     const autoSetRunning = state.tenTrackSet.isRunning;
     this.setClass('ref-autoset-btn', 'is-active', autoSetRunning);
     this.setClass('ref-desk-autoset', 'is-active', autoSetRunning);
-    this.setText(
-      'ref-autoset-btn',
-      autoSetRunning
-        ? `СЕТ ${state.tenTrackSet.activeIndex + 1}/10`
-        : 'АВТО-СЕТ'
-    );
-    this.setText(
-      'ref-desk-autoset',
-      autoSetRunning
-        ? `СЕТ ${state.tenTrackSet.activeIndex + 1}/10`
-        : 'АВТО-СЕТ 10'
-    );
+    this.setText('ref-autoset-btn', autoSetRunning ? `СЕТ ${state.tenTrackSet.activeIndex + 1}/10` : 'АВТО-СЕТ');
+    this.setText('ref-desk-autoset', autoSetRunning ? `СЕТ ${state.tenTrackSet.activeIndex + 1}/10` : 'АВТО-СЕТ 10');
 
     this.setText('ref-desk-harmony', `${ma.keyMatchLabel} · ${ma.energyLabel}`);
     this.setText(
@@ -1460,12 +1424,10 @@ export class SpectralCockpitUI {
       this.setClass(`ref-desk-bar-${b}`, 'is-active', on);
     }
 
-    // FX active highlights
     for (const fx of FX_BUTTONS) {
       this.setClass(`ref-fx-${fx.id}`, 'is-active', state.activeFx === fx.id);
     }
 
-    // Recorder
     this.setClass('ref-rec-btn', 'is-recording', state.recorder.isRecording);
     if (!state.recorder.isRecording) {
       this.setText('ref-rec-label', 'REC');
@@ -1473,14 +1435,10 @@ export class SpectralCockpitUI {
   }
 
   private syncDeckUi(id: DeckId, deck: DeckRuntimeState): void {
-    this.setText(
-      `ref-title-${id}`,
-      deck.isLoading ? 'Декодирование...' : deck.title || `Дека ${id}`
-    );
+    this.setText(`ref-title-${id}`, deck.isLoading ? 'Декодирование...' : deck.title || `Дека ${id}`);
     this.setText(`ref-key-${id}`, deck.camelotKey || deck.key || '8A');
 
-    const pitchSign = deck.pitchOffsetPercent > 0 ? '+' : '';
-    const pitchStr = `${pitchSign}${deck.pitchOffsetPercent.toFixed(1)}%`;
+    const pitchStr = `${deck.pitchOffsetPercent > 0 ? '+' : ''}${deck.pitchOffsetPercent.toFixed(1)}%`;
     this.setText(`ref-pitch-${id}`, pitchStr);
     this.setText(`ref-qpitch-${id}`, pitchStr);
 
@@ -1491,10 +1449,7 @@ export class SpectralCockpitUI {
 
     const loopActive = deck.loopBeats > 0;
     this.setClass(`ref-qloop-${id}`, 'is-active', loopActive);
-    this.setText(
-      `ref-qloop-${id}`,
-      loopActive ? `LOOP ${formatLoopLabel(deck.loopBeats)}` : 'LOOP 4'
-    );
+    this.setText(`ref-qloop-${id}`, loopActive ? `LOOP ${formatLoopLabel(deck.loopBeats)}` : 'LOOP 4');
     const loopBadge = this.domRefs.get(`ref-loopbadge-${id}`);
     if (loopBadge) {
       loopBadge.hidden = !loopActive;
@@ -1505,13 +1460,11 @@ export class SpectralCockpitUI {
       this.setClass(`ref-loop-${id}-${b}`, 'is-active', deck.loopBeats === b);
     }
 
-    // Hot Cues
     for (let slot = 0; slot < 4; slot++) {
       const hasCue = deck.hotCues[slot] !== null && deck.hotCues[slot] !== undefined;
       this.setClass(`ref-cue-${id}-${slot}`, 'is-set', hasCue);
     }
 
-    // EQ & Filter inputs
     this.setRangeValue(`ref-eq-${id}-high`, deck.eqHigh);
     this.setRangeValue(`ref-eq-${id}-mid`, deck.eqMid);
     this.setRangeValue(`ref-eq-${id}-low`, deck.eqLow);
@@ -1530,9 +1483,7 @@ export class SpectralCockpitUI {
           : `HPF ${Math.round((deck.filter - 0.5) * 200)}%`;
     this.setText(`ref-desk-fltval-${id}`, fltLabel);
 
-    // Desktop vertical volume fader
-    const volClamped = Math.max(0, Math.min(1, deck.volume));
-    const volPct = `${Math.round(volClamped * 100)}%`;
+    const volPct = `${Math.round(Math.max(0, Math.min(1, deck.volume)) * 100)}%`;
     this.setText(`ref-desk-volval-${id}`, volPct);
     this.setStyle(`ref-desk-volfill-${id}`, 'height', volPct);
     this.setStyle(`ref-desk-volthumb-${id}`, 'bottom', volPct);
@@ -1573,6 +1524,7 @@ export class SpectralCockpitUI {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.handleKeyDown);
     this.unsubscribeEngine?.();
+    this.unsubscribeCrate?.();
     this.jogRenderers.A?.dispose();
     this.jogRenderers.B?.dispose();
   }

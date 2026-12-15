@@ -1,7 +1,7 @@
-import { SpectralCockpitEngine } from './audio/SpectralCockpitEngine';
-import { SpectralCockpitUI } from './ui/SpectralCockpitUI';
+import { DjReleaseEngine } from './audio/DjReleaseEngine';
+import { DjReleaseUI } from './ui/DjReleaseUI';
 
-// Prevent benign browser ResizeObserver delivery warnings from surfacing as uncaught errors
+// Suppress benign ResizeObserver loop notifications in mobile Safari / Chromium
 window.addEventListener(
   'error',
   (event) => {
@@ -19,18 +19,16 @@ window.addEventListener(
 
 let started = false;
 
-function startSpectralCockpitApp(): void {
+function startReleaseApp(): void {
   if (started) return;
   started = true;
 
-  const engine = new SpectralCockpitEngine();
-  new SpectralCockpitUI(engine);
+  const engine = new DjReleaseEngine();
+  new DjReleaseUI(engine);
 }
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', startSpectralCockpitApp);
+  document.addEventListener('DOMContentLoaded', startReleaseApp);
 } else {
-  startSpectralCockpitApp();
+  startReleaseApp();
 }
-
-

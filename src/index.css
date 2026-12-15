@@ -1554,6 +1554,12 @@ button {
   background: var(--accent-b);
 }
 
+.dj-load-del {
+  background: var(--bg-surface-3);
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+
 /* Toast */
 .dj-toast {
   position: absolute;
