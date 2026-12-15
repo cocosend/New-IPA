@@ -1743,6 +1743,40 @@ export class SpectralCockpitEngine {
     }
   }
 
+  /**
+   * Outer jog wheel rim nudge: momentary tempo bend (±8%) without stopping vinyl groove.
+   * Mirrors Pioneer CDJ / WeDJ outer-ring pitch bend behavior.
+   */
+  public nudgeJogRim(deckId: DeckId, deltaAngleDeg: number, dtSec = 0.016): void {
+    const deck = this.state.decks[deckId];
+    const safeDt = Math.max(0.004, Math.min(0.06, dtSec));
+    const angularVel = Math.max(-720, Math.min(720, deltaAngleDeg / safeDt));
+    const bendRatio = Math.max(-0.085, Math.min(0.085, angularVel / 3400));
+
+    deck.jogAngle = (deck.jogAngle + deltaAngleDeg * 0.45 + 36000) % 360;
+    deck.jogVelocityDegSec = angularVel;
+
+    if (this.ctx && deck.isPlaying) {
+      const src = this.sources[deckId];
+      if (src) {
+        const targetRate = Math.max(0.5, Math.min(1.5, deck.rate * (1 + bendRatio)));
+        src.playbackRate.setTargetAtTime(targetRate, this.ctx.currentTime, 0.018);
+      }
+    } else {
+      const scrubSec = (deltaAngleDeg / 360) * 0.28;
+      const safeDur = Math.max(0.01, deck.duration);
+      deck.currentTime = (deck.currentTime + scrubSec + safeDur * 10) % safeDur;
+    }
+  }
+
+  public endJogRimNudge(deckId: DeckId): void {
+    const deck = this.state.decks[deckId];
+    const src = this.sources[deckId];
+    if (this.ctx && src && deck.isPlaying) {
+      src.playbackRate.setTargetAtTime(deck.rate, this.ctx.currentTime, 0.055);
+    }
+  }
+
   // MARK: - Mixer, Isolator EQ, Filter & Crossfader
   public setCrossfader(value01: number, isUserManual = true): void {
     if (isUserManual && this.state.mixAuto.active) {
@@ -2762,11 +2796,21 @@ export class SpectralCockpitEngine {
     if (!this.state.decks[ma.sourceDeck].isPlaying) {
       await this.playDeck(ma.sourceDeck);
     }
+
+    const srcDeck = this.state.decks[ma.sourceDeck];
+    const tgtDeck = this.state.decks[ma.targetDeck];
+
+    // Record smooth tempo glide endpoints so ANY two decks glide seamlessly to target native BPM
+    this.mixStartBpm = srcDeck.bpm;
+    const rawTargetBpm = tgtDeck.originalBpm || tgtDeck.bpm || srcDeck.bpm;
+    this.mixTargetBpm = Math.max(
+      srcDeck.bpm * 0.86,
+      Math.min(srcDeck.bpm * 1.14, rawTargetBpm)
+    );
+
     this.syncDeck(ma.targetDeck);
 
     // Optical phase-align target deck beatPhase to source deck beatPhase
-    const srcDeck = this.state.decks[ma.sourceDeck];
-    const tgtDeck = this.state.decks[ma.targetDeck];
     const beatSec = 60 / Math.max(60, srcDeck.bpm);
     const phaseDiff = srcDeck.beatPhase - tgtDeck.beatPhase;
     if (Math.abs(phaseDiff) > 0.02 && tgtDeck.duration > 0) {
@@ -2945,6 +2989,14 @@ export class SpectralCockpitEngine {
       await this.playDeck(deckId);
     }
     this.notify();
+  }
+
+  public async loadPresetClubTrack(
+    deckId: DeckId,
+    slotIndex: number,
+    autoPlay = false
+  ): Promise<void> {
+    await this.loadSetTrackToDeck(slotIndex, deckId, autoPlay);
   }
 
   private resetDeckTransitionDsp(deckId: DeckId): void {
@@ -4937,16 +4989,8 @@ export class SpectralCockpitEngine {
 
   private lastTickMs = 0;
 
-  private static readonly SPEC_BIN_LUT: Uint8Array = (() => {
-    const lut = new Uint8Array(64);
-    for (let i = 0; i < 64; i++) {
-      lut[i] = Math.min(127, Math.floor(Math.pow(i / 63, 1.38) * 116));
-    }
-    return lut;
-  })();
-
   // MARK: - Per-Frame Engine Tick (120Hz ProMotion ready)
-  public tick(detailedMetering = true): void {
+  public tick(): void {
     const now = performance.now();
     if (this.lastTickMs === 0) {
       this.lastTickMs = now;
@@ -4955,10 +4999,10 @@ export class SpectralCockpitEngine {
     const elapsedMs = now - this.lastTickMs;
     if (elapsedMs < 3.5) return; // Allows full 120Hz/144Hz/240Hz refresh rates
     this.lastTickMs = now;
-    this.update(elapsedMs / 1000, detailedMetering);
+    this.update(elapsedMs / 1000);
   }
 
-  public update(deltaSec: number, detailedMetering = true): void {
+  public update(deltaSec: number): void {
     const dt = Math.min(Math.max(deltaSec, 0.001), 0.1);
     let structuralChange = false;
 
@@ -5107,11 +5151,8 @@ export class SpectralCockpitEngine {
       const smoothCurve = 0.5 - 0.5 * Math.cos(Math.PI * p);
       let curve = smoothCurve;
 
-      // Smooth cosine BPM Tempo Ramp so pitch moves invisibly across the phrase
-      if (
-        set.isRunning &&
-        Math.abs(this.mixTargetBpm - this.mixStartBpm) > 0.05
-      ) {
+      // Smooth cosine BPM Tempo Ramp across the phrase for ALL AutoMix transitions
+      if (Math.abs(this.mixTargetBpm - this.mixStartBpm) > 0.08) {
         const currentTargetBpm =
           this.mixStartBpm + (this.mixTargetBpm - this.mixStartBpm) * smoothCurve;
         for (const dId of [ma.sourceDeck, ma.targetDeck]) {
@@ -5138,7 +5179,18 @@ export class SpectralCockpitEngine {
       let inMid = smoothCurve;
       let inHigh = smoothCurve;
 
-      if (ma.style === 'CUT') {
+      if (ma.style === 'SMOOTH') {
+        curve = smoothCurve;
+        // Pro club smooth blend: prevent low-end mud by gently cross-dipping bass & carving a -1.8dB vocal pocket
+        const pocket = Math.sin(Math.PI * p);
+        const srcLowDb = Number((-8.5 * Math.max(0, (p - 0.35) / 0.65)).toFixed(1));
+        const tgtLowDb = Number((-8.5 * Math.max(0, (0.65 - p) / 0.65)).toFixed(1));
+        const midPocketDb = Number((-1.8 * pocket).toFixed(1));
+        this.setDeckEQ(ma.sourceDeck, 'low', srcLowDb, true);
+        this.setDeckEQ(ma.targetDeck, 'low', tgtLowDb, true);
+        this.setDeckEQ(ma.sourceDeck, 'mid', midPocketDb, true);
+        this.setDeckEQ(ma.targetDeck, 'mid', midPocketDb, true);
+      } else if (ma.style === 'CUT') {
         curve = p > 0.5 ? 1 : 0;
         outLow = p > 0.5 ? 0 : 1;
         outMid = outLow;
@@ -5325,10 +5377,14 @@ export class SpectralCockpitEngine {
         } else if (ma.continuousMode) {
           this.autoPilotPhraseWaitSec = 0;
           ma.nextPhraseCountdownBars = 8;
-          ma.statusText = `Deck ${liveTargetDeck} live · next auto-blend in 8 bars`;
+          ma.statusText = `В эфире Дека ${liveTargetDeck} · след. сводка через 8 тактов`;
         } else {
+          // Gently park outgoing deck so only the incoming deck plays cleanly
+          if (this.state.decks[finishedSourceDeck].isPlaying) {
+            this.pauseDeck(finishedSourceDeck);
+          }
           set.phaseStage = 'STANDBY';
-          ma.statusText = `Transition complete on Deck ${liveTargetDeck}`;
+          ma.statusText = `Сводка завершена · В эфире Дека ${liveTargetDeck}`;
         }
         structuralChange = true;
       }
@@ -5578,15 +5634,15 @@ export class SpectralCockpitEngine {
       }
     }
 
-    if (this.masterAnalyser && detailedMetering) {
+    if (this.masterAnalyser) {
       if (anyAudioActive) {
         this.masterAnalyser.getByteFrequencyData(this.masterFreqData);
-        // Map 128 linear FFT bins into 64 perceptual spectrum bins + 3 real energy bands (precomputed LUT)
+        // Map 128 linear FFT bins into 64 perceptual spectrum bins + 3 real energy bands
         const spec = this.state.spectrum;
         const fd = this.masterFreqData;
-        const lut = SpectralCockpitEngine.SPEC_BIN_LUT;
         for (let i = 0; i < 64; i++) {
-          spec[i] = fd[lut[i]];
+          const idx = Math.min(127, Math.floor(Math.pow(i / 63, 1.38) * 116));
+          spec[i] = fd[idx];
         }
         let bassSum = 0;
         for (let i = 0; i < 8; i++) bassSum += fd[i];

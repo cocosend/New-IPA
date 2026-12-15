@@ -1,0 +1,50 @@
+name: ARTSS DJ — Autonomous Self-Improvement Agent
+
+on:
+  schedule:
+    # Runs automatically every day at 04:00 UTC without manual intervention
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: 'Optional focus area (e.g. performance, audio, midi, ui, mobile)'
+        required: false
+        default: 'performance and stability'
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: 'artss-auto-improve'
+  cancel-in-progress: true
+
+jobs:
+  autonomous-improve:
+    name: Analyze, Patch, Verify & Open PR
+    runs-on: ${{ vars.USE_SELF_HOSTED_RUNNER == 'true' && 'self-hosted' || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run autonomous AI improvement & verification agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          IMPROVE_FOCUS: ${{ inputs.focus || 'performance and stability' }}
+          AUTO_MERGE_IMPROVEMENTS: ${{ vars.AUTO_MERGE_IMPROVEMENTS || 'false' }}
+        run: node scripts/auto-improve-agent.mjs

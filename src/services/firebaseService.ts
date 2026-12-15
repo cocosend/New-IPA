@@ -42,15 +42,19 @@ const MAX_THEME_LEN = 40;
 const MAX_LANE_STEPS = 64;
 
 export type EdjSkinId =
+  | 'pure-white'
   | 'cyber-milk'
   | 'warm-milk'
+  | 'midnight-violet'
   | 'gold-vinyl'
   | 'chrome-v4'
   | 'diamond-mint';
 
 const VALID_SKINS: ReadonlySet<string> = new Set<EdjSkinId>([
+  'pure-white',
   'cyber-milk',
   'warm-milk',
+  'midnight-violet',
   'gold-vinyl',
   'chrome-v4',
   'diamond-mint',
