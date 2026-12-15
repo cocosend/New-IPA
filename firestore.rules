@@ -36,7 +36,7 @@ service cloud.firestore {
       return skin is string
         && skin.size() >= 1
         && skin.size() <= 32
-        && skin in ['pure-white', 'cyber-milk', 'warm-milk', 'midnight-violet', 'gold-vinyl', 'chrome-v4', 'diamond-mint'];
+        && skin in ['cyber-milk', 'warm-milk', 'gold-vinyl', 'chrome-v4', 'diamond-mint'];
     }
 
     function isValidLang(lang) {
