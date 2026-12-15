@@ -35,3 +35,11 @@ npm run dev      # Starts dev server on 0.0.0.0:3000
 npm run lint     # TypeScript typecheck (tsc --noEmit)
 npm run build    # Production bundle in dist/
 ```
+
+## iOS IPA release
+
+Run **Build iOS IPA** from the `main` branch in GitHub Actions. The workflow
+validates and builds the latest web bundle, syncs the Capacitor iOS project, and
+publishes an unsigned IPA as both an Actions artifact and a versioned GitHub
+Release. Sign the IPA with an Apple Developer certificate before installing it
+on a device.

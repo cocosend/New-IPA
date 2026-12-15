@@ -1,0 +1,10 @@
+{
+  "appId": "com.artss.djcreator",
+  "appName": "ARTSS DJ",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "backgroundColor": "#111214"
+  }
+}

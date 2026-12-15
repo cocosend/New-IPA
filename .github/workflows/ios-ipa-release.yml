@@ -1,0 +1,126 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-release
+  cancel-in-progress: false
+
+jobs:
+  build-ipa:
+    name: Build and publish unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Require the latest main branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Run this release workflow from the main branch."
+            exit 1
+          fi
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked web dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned Capacitor tooling
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund \
+            @capacitor/core@9.2.0 \
+            @capacitor/cli@9.2.0 \
+            @capacitor/ios@9.2.0
+
+      - name: Validate and build current web app
+        run: |
+          bun run lint
+          bun run build
+
+      - name: Sync Capacitor iOS project
+        run: |
+          npx cap sync ios
+
+      - name: Build unsigned iOS app
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.artss.djcreator" \
+            MARKETING_VERSION="$(node -p "require('./package.json').version")" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -type d -name '*.app' -print -quit)"
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "No iOS .app bundle was produced."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$GITHUB_WORKSPACE/release"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/App.app"
+          rm -rf "$RUNNER_TEMP/ipa/Payload/App.app/_CodeSignature"
+          (
+            cd "$RUNNER_TEMP/ipa"
+            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ARTSS-DJ-Creator.ipa" Payload
+          )
+          shasum -a 256 "$GITHUB_WORKSPACE/release/ARTSS-DJ-Creator.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARTSS-DJ-Creator-iOS-IPA
+          path: release/ARTSS-DJ-Creator.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
+          TAG="ios-v${VERSION}-${SHORT_SHA}"
+          NOTES="Unsigned iOS IPA built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate before installing it."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/ARTSS-DJ-Creator.ipa --clobber
+          else
+            gh release create "$TAG" release/ARTSS-DJ-Creator.ipa \
+              --target "$GITHUB_SHA" \
+              --title "ARTSS DJ iOS ${VERSION} (${SHORT_SHA})" \
+              --notes "$NOTES"
+          fi
+
+          echo "## iOS IPA release" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`ARTSS-DJ-Creator.ipa\` from commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"
