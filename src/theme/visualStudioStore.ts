@@ -84,11 +84,11 @@ export const DEFAULT_VISUAL_STUDIO_CONFIG: VisualStudioConfig = {
   customCoverBDataUrl: null,
   surfaceTexture: 'matte',
   spectrumStyle: 'mirror',
-  glowIntensity: 0.72,
-  panelOpacity: 0.9,
-  stageDepth: 0.85,
-  animationSpeed: 1.0,
-  webglEnabled: true,
+  glowIntensity: 0.46,
+  panelOpacity: 0.94,
+  stageDepth: 0.42,
+  animationSpeed: 0.72,
+  webglEnabled: false,
   colors: {
     panelBg: null,
     sidebarBg: null,
@@ -128,12 +128,12 @@ export function loadVisualStudioConfig(): VisualStudioConfig {
       spectrumStyle: isValidSpectrumStyle(parsed.spectrumStyle)
         ? parsed.spectrumStyle
         : 'mirror',
-      glowIntensity: clampNum(parsed.glowIntensity, 0, 1.5, 0.72),
-      panelOpacity: clampNum(parsed.panelOpacity, 0.55, 1.0, 0.9),
-      stageDepth: clampNum(parsed.stageDepth, 0, 1.4, 0.85),
-      animationSpeed: clampNum(parsed.animationSpeed, 0, 2.0, 1.0),
+      glowIntensity: clampNum(parsed.glowIntensity, 0, 1.5, 0.46),
+      panelOpacity: clampNum(parsed.panelOpacity, 0.55, 1.0, 0.94),
+      stageDepth: clampNum(parsed.stageDepth, 0, 1.4, 0.42),
+      animationSpeed: clampNum(parsed.animationSpeed, 0, 2.0, 0.72),
       webglEnabled:
-        typeof parsed.webglEnabled === 'boolean' ? parsed.webglEnabled : true,
+        typeof parsed.webglEnabled === 'boolean' ? parsed.webglEnabled : false,
       colors: {
         panelBg: isHexColor(parsed.colors?.panelBg) ? parsed.colors!.panelBg! : null,
         sidebarBg: isHexColor(parsed.colors?.sidebarBg) ? parsed.colors!.sidebarBg! : null,
