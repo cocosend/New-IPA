@@ -67,6 +67,11 @@ export const MIDI_LEARN_TARGETS: readonly MidiLearnTargetDef[] = [
   { id: 'deckA.loopHalf', label: 'Deck A Loop ÷2', labelRu: 'Дека A Луп ÷2', kind: 'note', group: 'deckA' },
   { id: 'deckA.loopDouble', label: 'Deck A Loop ×2', labelRu: 'Дека A Луп ×2', kind: 'note', group: 'deckA' },
   { id: 'deckA.loopExit', label: 'Deck A Loop Off', labelRu: 'Дека A Выкл. луп', kind: 'note', group: 'deckA' },
+  { id: 'deckA.slip', label: 'Deck A Slip Mode', labelRu: 'Дека A Slip Mode', kind: 'note', group: 'deckA' },
+  { id: 'deckA.hotCue0', label: 'Deck A Hot Cue 1', labelRu: 'Дека A Hot Cue 1', kind: 'note', group: 'deckA' },
+  { id: 'deckA.hotCue1', label: 'Deck A Hot Cue 2', labelRu: 'Дека A Hot Cue 2', kind: 'note', group: 'deckA' },
+  { id: 'deckA.hotCue2', label: 'Deck A Hot Cue 3', labelRu: 'Дека A Hot Cue 3', kind: 'note', group: 'deckA' },
+  { id: 'deckA.hotCue3', label: 'Deck A Hot Cue 4', labelRu: 'Дека A Hot Cue 4', kind: 'note', group: 'deckA' },
 
   // Deck B
   { id: 'deckB.play', label: 'Deck B Play / Pause', labelRu: 'Дека B Play / Pause', kind: 'note', group: 'deckB' },
@@ -82,6 +87,11 @@ export const MIDI_LEARN_TARGETS: readonly MidiLearnTargetDef[] = [
   { id: 'deckB.loopHalf', label: 'Deck B Loop ÷2', labelRu: 'Дека B Луп ÷2', kind: 'note', group: 'deckB' },
   { id: 'deckB.loopDouble', label: 'Deck B Loop ×2', labelRu: 'Дека B Луп ×2', kind: 'note', group: 'deckB' },
   { id: 'deckB.loopExit', label: 'Deck B Loop Off', labelRu: 'Дека B Выкл. луп', kind: 'note', group: 'deckB' },
+  { id: 'deckB.slip', label: 'Deck B Slip Mode', labelRu: 'Дека B Slip Mode', kind: 'note', group: 'deckB' },
+  { id: 'deckB.hotCue0', label: 'Deck B Hot Cue 1', labelRu: 'Дека B Hot Cue 1', kind: 'note', group: 'deckB' },
+  { id: 'deckB.hotCue1', label: 'Deck B Hot Cue 2', labelRu: 'Дека B Hot Cue 2', kind: 'note', group: 'deckB' },
+  { id: 'deckB.hotCue2', label: 'Deck B Hot Cue 3', labelRu: 'Дека B Hot Cue 3', kind: 'note', group: 'deckB' },
+  { id: 'deckB.hotCue3', label: 'Deck B Hot Cue 4', labelRu: 'Дека B Hot Cue 4', kind: 'note', group: 'deckB' },
 ];
 
 const STORAGE_KEY_MAPPINGS = 'artss_midi_mappings_v2';
@@ -370,13 +380,30 @@ export class MidiService {
    * Bidirectional LED feedback for Pioneer DDJ & compatible controllers.
    */
   public syncHardwareLeds(deckStates: {
-    A: { isPlaying: boolean; isSync: boolean; loopBeats: number };
-    B: { isPlaying: boolean; isSync: boolean; loopBeats: number };
+    A: {
+      isPlaying: boolean;
+      isSync: boolean;
+      loopBeats: number;
+      hasTrack?: boolean;
+      hotCues?: (number | null)[];
+    };
+    B: {
+      isPlaying: boolean;
+      isSync: boolean;
+      loopBeats: number;
+      hasTrack?: boolean;
+      hotCues?: (number | null)[];
+    };
   }): void {
     if (!this.access || this.state.outputCount === 0) return;
     if (this.state.profile === 'generic') return;
 
-    const sig = `${deckStates.A.isPlaying ? 1 : 0}${deckStates.A.isSync ? 1 : 0}${deckStates.A.loopBeats > 0 ? 1 : 0}|${deckStates.B.isPlaying ? 1 : 0}${deckStates.B.isSync ? 1 : 0}${deckStates.B.loopBeats > 0 ? 1 : 0}`;
+    const cueA = Boolean(deckStates.A.hasTrack && !deckStates.A.isPlaying);
+    const cueB = Boolean(deckStates.B.hasTrack && !deckStates.B.isPlaying);
+    const padsA = [0, 1, 2, 3].map((i) => (deckStates.A.hotCues?.[i] != null ? 1 : 0));
+    const padsB = [0, 1, 2, 3].map((i) => (deckStates.B.hotCues?.[i] != null ? 1 : 0));
+
+    const sig = `${deckStates.A.isPlaying ? 1 : 0}${cueA ? 1 : 0}${deckStates.A.isSync ? 1 : 0}${deckStates.A.loopBeats > 0 ? 1 : 0}${padsA.join('')}|${deckStates.B.isPlaying ? 1 : 0}${cueB ? 1 : 0}${deckStates.B.isSync ? 1 : 0}${deckStates.B.loopBeats > 0 ? 1 : 0}${padsB.join('')}`;
     if (sig === this.lastLedSig) return;
     this.lastLedSig = sig;
 
@@ -393,13 +420,36 @@ export class MidiService {
       });
     };
 
-    // Pioneer DDJ Deck A (Ch 0) & Deck B (Ch 1) LEDs
+    // Pioneer DDJ Deck A (Ch 0) & Deck B (Ch 1) transport LEDs
     sendNote(0, 0x0b, deckStates.A.isPlaying);
+    sendNote(0, 0x0c, cueA);
     sendNote(0, 0x58, deckStates.A.isSync);
     sendNote(0, 0x10, deckStates.A.loopBeats > 0);
     sendNote(1, 0x0b, deckStates.B.isPlaying);
+    sendNote(1, 0x0c, cueB);
     sendNote(1, 0x58, deckStates.B.isSync);
     sendNote(1, 0x10, deckStates.B.loopBeats > 0);
+
+    // Pioneer DDJ Hot Cue Pad LEDs (Ch 8 / index 7 for Deck A, Ch 10 / index 9 for Deck B)
+    for (let i = 0; i < 4; i++) {
+      sendNote(7, i, padsA[i] === 1);
+      sendNote(9, i, padsB[i] === 1);
+    }
+  }
+
+  public dispose(): void {
+    if (this.access) {
+      this.access.onstatechange = null;
+      this.access.inputs.forEach((input) => {
+        input.onmidimessage = null;
+      });
+      this.access = null;
+    }
+    this.msbCache.clear();
+    this.lastLedSig = '';
+    this.state.connected = false;
+    this.state.devices = [];
+    this.state.outputCount = 0;
   }
 
   private findMapping(type: 'cc' | 'note', channel: number, number: number): MidiMapping | undefined {
@@ -493,8 +543,10 @@ export class MidiService {
 
     if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
       const match = this.findMapping('note', channel, d1);
-      if (match && match.target.endsWith('.jogTouch')) {
-        this.callbacks.onControlTarget(match.target, 0, 0);
+      if (match) {
+        if (match.target.endsWith('.jogTouch')) {
+          this.callbacks.onControlTarget(match.target, 0, 0);
+        }
       } else {
         this.callbacks.onNoteOff?.(d1);
       }

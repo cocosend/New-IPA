@@ -9,22 +9,97 @@ export type ActiveFxName =
   | 'crush'
   | null;
 
-export type MixAutoStyle =
-  | 'BASS_SWAP'
-  | 'SMOOTH'
-  | 'FILTER_SWEEP'
-  | 'ECHO_OUT'
-  | 'ENERGY';
+export type FxCategory = 'BUILD' | 'MOTION' | 'SPACE';
 
-export interface SpectralBin {
-  low: number;
-  mid: number;
-  high: number;
-  peak: number;
+export type MixAutoStyle =
+  | 'SMOOTH'
+  | 'ENERGY'
+  | 'CUT'
+  | 'STEM'
+  | 'BASS_SWAP'
+  | 'FILTER_SWEEP'
+  | 'ECHO_OUT';
+
+export type StemName = 'drums' | 'bass' | 'vocals' | 'music';
+
+export interface StemChannelState {
+  gain: number; // 0..1.5 (1.0 = 0.0 dB)
+  muted: boolean;
+  solo: boolean;
+  level: number; // 0..1 live meter
+}
+
+export type DeckStemsState = Record<StemName, StemChannelState>;
+
+export interface SpectralWaveformData {
+  bins: number;
+  low: Float32Array;
+  mid: Float32Array;
+  high: Float32Array;
+  peak: Float32Array;
+  avgEnergy: number; // 0..1
+  energyTag: 'LOW' | 'MID' | 'HIGH' | 'PEAK';
+  duration: number;
+}
+
+export interface DeckBandLevels {
+  low: number;  // 0..1 sub/bass
+  mid: number;  // 0..1 vocals/mids
+  high: number; // 0..1 hats/air
+  full: number; // 0..1 overall energy/body
+}
+
+export interface SpectralCompareState {
+  lowA: number;
+  lowB: number;
+  midA: number;
+  midB: number;
+  highA: number;
+  highB: number;
+  fullA: number;
+  fullB: number;
+  harmonyScore: number; // 0..100
+  autoModeHint: string;
+}
+
+export type TransitionMacroId = 'echo_out' | 'filter_sweep' | 'vinyl_brake' | null;
+
+export type MasterSoundProfile = 'flat' | 'warm' | 'punch';
+
+export type CrossfaderCurve = 'blend' | 'linear' | 'cut';
+
+export type PhraseMarkerType = 'intro' | 'build' | 'drop' | 'outro';
+
+export interface PhraseMarker {
+  pos01: number; // 0..1 normalized track position
+  type: PhraseMarkerType;
+  strength: number; // 0..1 intensity
+}
+
+export interface AutoSetQueueItem {
+  id: string;
+  name: string;
+  bpm?: number;
+  camelotKey?: string;
+  status: 'queued' | 'active' | 'next' | 'played';
+}
+
+export interface AutoSetState {
+  active: boolean;
+  orderMode: 'SMART' | 'ORDER';
+  totalCount: number;
+  currentIndex: number; // 1-based index of currently playing track
+  nextTitle: string;
+  nextCamelotKey?: string;
+  nextCompatibilityTag?: string;
+  countdownSec: number;
+  isPreloading: boolean;
+  items: AutoSetQueueItem[];
 }
 
 export interface DeckRuntimeState {
   id: DeckId;
+  hasTrack: boolean;
   title: string;
   artist: string;
   fileFormat?: string;
@@ -33,6 +108,7 @@ export interface DeckRuntimeState {
   originalBpm: number;
   key: string;
   camelotKey: string;
+  energyTag: 'LOW' | 'MID' | 'HIGH' | 'PEAK';
   duration: number;
   currentTime: number;
   isPlaying: boolean;
@@ -50,53 +126,46 @@ export interface DeckRuntimeState {
   killMid: boolean;
   killHigh: boolean;
   filter: number; // 0..1 (0.5 = flat)
+  stems: DeckStemsState;
   jogAngle: number; // degrees
   jogVelocityDegSec: number;
   jogSlipFriction: number; // 0..1
   vuLevel: number; // 0..1
   loopBeats: number; // 0 = off, 0.25, 0.5, 1, 2, 4, 8
+  loopStartSec: number;
+  loopEndSec: number;
   slipMode: boolean;
   slipAnchorTime: number;
   beatPhase: number; // 0..1
   motorSpeed: number; // 0..1.5
   isBraking: boolean;
+  bandProfile: DeckBandLevels;
+  liveBands: DeckBandLevels;
+  beatGridOffsetSec: number;
+  mixInSec: number;
+  mixOutSec: number;
+  phraseMarkers: PhraseMarker[];
+  transitionMacro: TransitionMacroId;
+  integratedLufs: number;
+  truePeakDbtp: number;
+  vocalPresence: number; // 0..1
+  subEnergy: number; // 0..1
 }
 
 export interface MixAutoPlanState {
   active: boolean;
   style: MixAutoStyle;
   transitionBars: 4 | 8 | 16;
-  continuousMode: boolean;
-  nextPhraseCountdownBars: number;
+  phraseAlignBars: 16 | 32;
   barsRemaining: number;
   progress: number; // 0..1
   sourceDeck: DeckId;
   targetDeck: DeckId;
   keyMatchLabel: string;
+  keyMatchDetail: string;
   energyLabel: string;
+  energyTransition: string;
   statusText: string;
-}
-
-export interface SetTrackItem {
-  id: string;
-  slotIndex: number;
-  title: string;
-  artist: string;
-  bpm: number;
-  key: string;
-  camelotKey: string;
-  energy: number;
-  transitionStyle: MixAutoStyle;
-  transitionBars: 4 | 8 | 16;
-  synthSeed: number;
-}
-
-export interface TenTrackSetState {
-  tracks: SetTrackItem[];
-  activeIndex: number;
-  nextIndex: number;
-  isRunning: boolean;
-  autoHoldBars: number;
 }
 
 export interface RecorderRuntimeState {
@@ -104,15 +173,32 @@ export interface RecorderRuntimeState {
   durationSec: number;
 }
 
+export interface FxRuntimeState {
+  active: ActiveFxName;
+  category: FxCategory;
+  intensity: number; // 0..1 (XY pad X)
+  modY: number; // 0..1 (XY pad Y)
+  xyActive: boolean;
+}
+
 export interface DjEngineState {
   audioReady: boolean;
   crossfader: number; // 0 = A, 0.5 = center, 1 = B
+  crossfaderCurve: CrossfaderCurve;
   activeFx: ActiveFxName;
+  fx: FxRuntimeState;
   vuMasterLeft: number;
   vuMasterRight: number;
+  masterPeakHoldL: number;
+  masterPeakHoldR: number;
+  masterClip: boolean;
+  masterCompGrDb: number;
+  masterSoundProfile: MasterSoundProfile;
+  syncPhaseDelta: number; // -0.5..+0.5 circular beat-phase offset between Deck A and B
   decks: Record<DeckId, DeckRuntimeState>;
   mixAuto: MixAutoPlanState;
-  tenTrackSet: TenTrackSetState;
+  spectralCompare: SpectralCompareState;
+  autoSet: AutoSetState;
   recorder: RecorderRuntimeState;
 }
 

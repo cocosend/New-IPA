@@ -1,3 +1,5 @@
+import { CrossfaderCurve } from '../types';
+
 /**
  * ARTSS DJ CREATOR — Audio Quality & Headroom Protection Module
  * Ported & enhanced from Project 2's audio-quality.js:
@@ -26,14 +28,33 @@ export function lowpassHz(filterPercent: number): number {
   return Math.round(260 * Math.pow(62, ratio));
 }
 
-export function crossfaderGains(value01: number): {
+export function crossfaderGains(
+  value01: number,
+  curve: CrossfaderCurve = 'blend'
+): {
   deckAGain: number;
   deckBGain: number;
 } {
   const x = clamp(value01, 0, 1);
+  const head = AUDIO_HEADROOM.crossfaderHeadroom;
+
+  if (curve === 'linear') {
+    return {
+      deckAGain: (1 - x) * head,
+      deckBGain: x * head,
+    };
+  }
+
+  if (curve === 'cut') {
+    const cutZone = 0.08;
+    const deckAGain = x >= 1 - cutZone ? Math.max(0, (1 - x) / cutZone) * head : head;
+    const deckBGain = x <= cutZone ? Math.max(0, x / cutZone) * head : head;
+    return { deckAGain, deckBGain };
+  }
+
   return {
-    deckAGain: Math.cos(x * Math.PI * 0.5) * AUDIO_HEADROOM.crossfaderHeadroom,
-    deckBGain: Math.sin(x * Math.PI * 0.5) * AUDIO_HEADROOM.crossfaderHeadroom,
+    deckAGain: Math.cos(x * Math.PI * 0.5) * head,
+    deckBGain: Math.sin(x * Math.PI * 0.5) * head,
   };
 }
 

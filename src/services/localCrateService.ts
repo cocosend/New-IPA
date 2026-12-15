@@ -37,6 +37,7 @@ function isStoredBinaryPayload(val: unknown): val is StoredBinaryPayload {
  */
 export class LocalCrateService {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  private hydratePromise: Promise<void> | null = null;
   private listeners = new Set<LocalCrateListener>();
 
   public state: LocalCrateState = {
@@ -66,6 +67,7 @@ export class LocalCrateService {
     if (this.dbPromise) return this.dbPromise;
     this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
+        this.dbPromise = null;
         reject(new Error('IndexedDB unavailable'));
         return;
       }
@@ -79,32 +81,54 @@ export class LocalCrateService {
           db.createObjectStore(STORE_BLOBS);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          this.dbPromise = null;
+        };
+        db.onclose = () => {
+          this.dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onblocked = () => {
+        this.dbPromise = null;
+        reject(new Error('IndexedDB blocked by another tab'));
+      };
+      req.onerror = () => {
+        this.dbPromise = null;
+        reject(req.error ?? new Error('Failed to open IndexedDB'));
+      };
     });
     return this.dbPromise;
   }
 
   public async hydrate(): Promise<void> {
+    if (this.hydratePromise) return this.hydratePromise;
     this.state.isHydrating = true;
-    try {
-      const db = await this.openDb();
-      const items = await new Promise<LocalCrateItemMeta[]>((resolve, reject) => {
-        const tx = db.transaction(STORE_META, 'readonly');
-        const req = tx.objectStore(STORE_META).getAll();
-        req.onsuccess = () => resolve((req.result as LocalCrateItemMeta[]) ?? []);
-        req.onerror = () => reject(req.error);
-      });
-      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      this.state.items = items;
-      this.state.totalBytes = items.reduce((acc, it) => acc + (it.size || 0), 0);
-      this.state.errorMessage = null;
-    } catch {
-      this.state.errorMessage = 'Офлайн-хранилище недоступно';
-    } finally {
-      this.state.isHydrating = false;
-      this.notify();
-    }
+    this.hydratePromise = (async () => {
+      try {
+        const db = await this.openDb();
+        const items = await new Promise<LocalCrateItemMeta[]>((resolve, reject) => {
+          const tx = db.transaction(STORE_META, 'readonly');
+          const req = tx.objectStore(STORE_META).getAll();
+          req.onsuccess = () => resolve((req.result as LocalCrateItemMeta[]) ?? []);
+          req.onerror = () => reject(req.error);
+        });
+        items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        this.state.items = items;
+        this.state.totalBytes = items.reduce((acc, it) => acc + (it.size || 0), 0);
+        this.state.errorMessage = null;
+      } catch {
+        this.state.errorMessage = 'Офлайн-хранилище недоступно';
+      } finally {
+        this.state.isHydrating = false;
+        this.hydratePromise = null;
+        this.notify();
+      }
+    })();
+    return this.hydratePromise;
   }
 
   public async saveTrack(
@@ -130,6 +154,55 @@ export class LocalCrateService {
       createdAt: new Date().toISOString(),
     };
     return this.putRecord(record, file);
+  }
+
+  public async updateTrackMetaByFile(
+    file: File,
+    meta: { format?: string; bpm: number; key: string; duration: number }
+  ): Promise<void> {
+    const existing = this.state.items.find(
+      (it) =>
+        it.kind === 'track' &&
+        it.name.toLowerCase() === file.name.toLowerCase() &&
+        it.size === file.size
+    );
+    if (!existing) return;
+
+    const nextBpm = Number(meta.bpm.toFixed(1));
+    const nextKey = meta.key || existing.key;
+    const nextDur = meta.duration || existing.duration;
+    const nextFmt = meta.format || existing.format;
+
+    if (
+      existing.bpm === nextBpm &&
+      existing.key === nextKey &&
+      existing.duration === nextDur &&
+      existing.format === nextFmt
+    ) {
+      return;
+    }
+
+    const updated: LocalCrateItemMeta = {
+      ...existing,
+      format: nextFmt,
+      bpm: nextBpm,
+      key: nextKey,
+      duration: nextDur,
+    };
+
+    try {
+      const db = await this.openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readwrite');
+        tx.objectStore(STORE_META).put(updated);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      this.state.items = this.state.items.map((it) => (it.id === updated.id ? updated : it));
+      this.notify();
+    } catch {
+      // ignore metadata backfill error
+    }
   }
 
   public async saveMix(
@@ -174,9 +247,16 @@ export class LocalCrateService {
       next.unshift(record);
       this.state.items = next;
       this.state.totalBytes = next.reduce((acc, it) => acc + (it.size || 0), 0);
+      this.state.errorMessage = null;
       this.notify();
       return record;
-    } catch {
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      this.state.errorMessage =
+        name === 'QuotaExceededError'
+          ? 'Недостаточно места в офлайн-хранилище'
+          : 'Ошибка записи в офлайн-хранилище';
+      this.notify();
       return null;
     }
   }

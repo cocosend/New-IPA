@@ -32,23 +32,40 @@ export function estimateTempoFromPulses(
   pulses: number[],
   envelopeRate: number
 ): { bpm: number; firstBeat: number } {
-  let bestBpm = 124;
+  const minLag = Math.max(2, Math.floor((60 / 168) * envelopeRate));
+  const maxLag = Math.min(pulses.length - 1, Math.ceil((60 / 86) * envelopeRate));
+  const scores = new Float64Array(maxLag + 2);
+  let bestLag = Math.max(2, Math.round((60 / 124) * envelopeRate));
   let bestScore = -1;
 
-  for (let bpm = 86; bpm <= 168; bpm += 1) {
-    const lag = Math.round((60 / bpm) * envelopeRate);
-    if (lag < 2 || lag >= pulses.length) continue;
-
+  for (let lag = minLag; lag <= maxLag; lag += 1) {
     let score = 0;
     for (let index = lag; index < pulses.length; index += 1) {
       score += pulses[index] * pulses[index - lag];
     }
-
+    scores[lag] = score;
     if (score > bestScore) {
       bestScore = score;
-      bestBpm = bpm;
+      bestLag = lag;
     }
   }
+
+  let exactLag = bestLag;
+  if (bestLag > minLag && bestLag < maxLag) {
+    const sPrev = scores[bestLag - 1];
+    const sCurr = scores[bestLag];
+    const sNext = scores[bestLag + 1];
+    const denom = 2 * (sPrev - 2 * sCurr + sNext);
+    if (Math.abs(denom) > 1e-9) {
+      exactLag = bestLag + clamp((sPrev - sNext) / denom, -0.5, 0.5);
+    }
+  }
+
+  const bestBpm = clamp(
+    Math.round((60 * envelopeRate) / Math.max(2, exactLag)),
+    86,
+    168
+  );
 
   const beatLag = Math.max(2, Math.round((60 / bestBpm) * envelopeRate));
   let bestPhase = 0;
@@ -72,7 +89,9 @@ export function estimateTempoFromPulses(
 }
 
 export function analyzeBuffer(audioBuffer: AudioBuffer): AutoMixTrackAnalysis {
-  const channelData = audioBuffer.getChannelData(0);
+  const ch0 = audioBuffer.getChannelData(0);
+  const hasStereo = audioBuffer.numberOfChannels > 1;
+  const ch1 = hasStereo ? audioBuffer.getChannelData(1) : ch0;
   const sampleRate = audioBuffer.sampleRate;
   const blockSize = Math.max(256, Math.floor(sampleRate * 0.04));
   const envelopeRate = sampleRate / blockSize;
@@ -83,13 +102,13 @@ export function analyzeBuffer(audioBuffer: AudioBuffer): AutoMixTrackAnalysis {
   let peak = 0;
   let previousRms = 0;
 
-  for (let start = 0; start < channelData.length; start += blockSize) {
-    const end = Math.min(channelData.length, start + blockSize);
+  for (let start = 0; start < ch0.length; start += blockSize) {
+    const end = Math.min(ch0.length, start + blockSize);
     let blockEnergy = 0;
 
     for (let index = start; index < end; index += 1) {
-      const sample = channelData[index];
-      const abs = Math.abs(sample);
+      const sample = hasStereo ? (ch0[index] + ch1[index]) * 0.5 : ch0[index];
+      const abs = sample < 0 ? -sample : sample;
       if (abs > peak) peak = abs;
       blockEnergy += sample * sample;
     }
@@ -101,7 +120,7 @@ export function analyzeBuffer(audioBuffer: AudioBuffer): AutoMixTrackAnalysis {
     totalEnergy += blockEnergy;
   }
 
-  const globalRms = Math.sqrt(totalEnergy / Math.max(1, channelData.length));
+  const globalRms = Math.sqrt(totalEnergy / Math.max(1, ch0.length));
   const threshold = Math.max(0.015, globalRms * 0.38);
 
   let firstActiveBlock = envelope.findIndex((value) => value >= threshold);
@@ -146,6 +165,19 @@ export function normalizeGain(
   const rmsGain = targetRms / Math.max(0.02, analysis.rms || 0.08);
   const peakLimit = 0.89 / Math.max(0.05, analysis.peak || 0.5);
   return clamp(Math.min(rmsGain, peakLimit), 0.35, 2.2);
+}
+
+export function normalizeLufsGainDb(
+  integratedLufs: number,
+  truePeakLinear: number,
+  targetLufs = -14,
+  maxPeakDbtp = -1.0
+): number {
+  const desiredDb = targetLufs - integratedLufs;
+  const maxAllowedLinear = Math.pow(10, maxPeakDbtp / 20) / Math.max(0.02, truePeakLinear);
+  const maxAllowedDb = 20 * Math.log10(maxAllowedLinear);
+  const boundedDb = clamp(Math.min(desiredDb, maxAllowedDb), -7.5, 6.5);
+  return Number(boundedDb.toFixed(1));
 }
 
 export function planTransition(
