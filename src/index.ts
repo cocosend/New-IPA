@@ -1,4 +1,5 @@
 import { DjReleaseEngine } from './audio/DjReleaseEngine';
+import { performanceGuard } from './core/PerformanceGuard';
 import { DjReleaseUI } from './ui/DjReleaseUI';
 
 // Suppress benign ResizeObserver loop notifications in mobile Safari / Chromium
@@ -24,7 +25,41 @@ function startReleaseApp(): void {
   started = true;
 
   const engine = new DjReleaseEngine();
-  new DjReleaseUI(engine);
+  const ui = new DjReleaseUI(engine);
+
+  // Layer 3 Bootstrap owns iOS Safari / Capacitor DOM gesture & visibility lifecycle
+  // so Layer 1 AudioCore stays 100% DOM-free while audio unlocks reliably on first touch.
+  const unlockOnGesture = (): void => {
+    engine.unlockAudioForMobileGesture();
+  };
+  const gestureOpts: AddEventListenerOptions = { passive: true, capture: true };
+  window.addEventListener('pointerdown', unlockOnGesture, gestureOpts);
+  window.addEventListener('touchstart', unlockOnGesture, gestureOpts);
+  window.addEventListener('touchend', unlockOnGesture, gestureOpts);
+  window.addEventListener('click', unlockOnGesture, gestureOpts);
+  window.addEventListener('keydown', unlockOnGesture, { passive: true });
+
+  // Background-tab / iOS app-switch protection:
+  // Pauses rAF UI rendering cleanly when hidden (0% UI/GPU overhead) while AudioCore + Worker
+  // LookaheadScheduler continue smoothly; resumes AudioContext & visual loop on return.
+  const syncVisibility = (): void => {
+    const hidden = document.hidden;
+    performanceGuard.setBackgrounded(hidden);
+    ui.setBackgroundPaused(hidden);
+    if (!hidden) {
+      void engine.resumeAudio();
+    }
+  };
+  document.addEventListener('visibilitychange', syncVisibility);
+  window.addEventListener('pageshow', () => {
+    performanceGuard.setBackgrounded(false);
+    ui.setBackgroundPaused(false);
+    void engine.resumeAudio();
+  });
+  window.addEventListener('pagehide', () => {
+    performanceGuard.setBackgrounded(true);
+    ui.setBackgroundPaused(true);
+  });
 }
 
 if (document.readyState === 'loading') {

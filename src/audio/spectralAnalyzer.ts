@@ -116,37 +116,54 @@ export function extractSpectralWaveform(
 }
 
 /**
- * Converts 3-band spectral energy (low/mid/high) into the Spectral Cockpit signal color:
- * Bass = Deep Red/Orange (#FF3B30 -> #FF660C)
- * Mids = Amber/Gold/Yellow (#FFB800 -> #FFE548)
- * Highs = Luminous Cyan/Electric Violet (#4ED8EB -> #A78DFB)
+ * Zero-allocation 3-band frequency RGB colorizer:
+ * - Sub-Bass (<250 Hz): Deep Ultramarine / Violet (#4A38FF -> #7B36FF)
+ * - Mid (250 Hz–2.5 kHz): Turquoise / Emerald (#0EE0BC -> #18EC9F)
+ * - High (>2.5 kHz): Amber / Warm White (#FFC452 -> #FFF6E6)
  */
-export function spectralRgbTuple(
+export function writeSpectralRgb(
   l: number,
   m: number,
-  h: number
-): [number, number, number] {
+  h: number,
+  out: Uint8ClampedArray,
+  offset = 0
+): void {
   const sum = l + m + h + 0.0001;
   const wl = l / sum;
   const wm = m / sum;
   const wh = h / sum;
 
-  // Low -> (255, 62, 48), Mid -> (255, 206, 52), High -> (78, 216, 235)
-  let r = wl * 255 + wm * 255 + wh * 78;
-  let g = wl * 62 + wm * 204 + wh * 218;
-  let b = wl * 48 + wm * 44 + wh * 242;
+  let r = wl * 76 + wm * 16 + wh * 255;
+  let g = wl * 54 + wm * 228 + wh * 204;
+  let b = wl * 255 + wm * 192 + wh * 96;
 
-  // Boost luminous transients when both high and bass hit simultaneously (magenta/white spark)
-  if (wh > 0.36 && wl > 0.32) {
-    r = Math.min(255, r + 42);
-    b = Math.min(255, b + 58);
+  if (wh > 0.34) {
+    const airBoost = Math.min(1, (wh - 0.34) * 2.4);
+    r += (255 - r) * airBoost * 0.72;
+    g += (246 - g) * airBoost * 0.72;
+    b += (232 - b) * airBoost * 0.72;
   }
 
-  return [
-    Math.round(Math.max(24, Math.min(255, r))),
-    Math.round(Math.max(24, Math.min(255, g))),
-    Math.round(Math.max(28, Math.min(255, b))),
-  ];
+  if (wl > 0.45) {
+    const subBoost = Math.min(1, (wl - 0.45) * 1.9);
+    r += subBoost * 38;
+    b = Math.min(255, b + subBoost * 18);
+  }
+
+  out[offset] = r < 20 ? 20 : r > 255 ? 255 : (r + 0.5) | 0;
+  out[offset + 1] = g < 22 ? 22 : g > 255 ? 255 : (g + 0.5) | 0;
+  out[offset + 2] = b < 34 ? 34 : b > 255 ? 255 : (b + 0.5) | 0;
+}
+
+const RGB_SCRATCH = new Uint8ClampedArray(3);
+
+export function spectralRgbTuple(
+  l: number,
+  m: number,
+  h: number
+): [number, number, number] {
+  writeSpectralRgb(l, m, h, RGB_SCRATCH, 0);
+  return [RGB_SCRATCH[0], RGB_SCRATCH[1], RGB_SCRATCH[2]];
 }
 
 // Krumhansl-Schmuckler tonal hierarchy profiles (C=0 .. B=11)

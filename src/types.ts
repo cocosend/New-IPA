@@ -68,7 +68,20 @@ export type MasterSoundProfile = 'flat' | 'warm' | 'punch';
 
 export type CrossfaderCurve = 'blend' | 'linear' | 'cut';
 
-export type PhraseMarkerType = 'intro' | 'build' | 'drop' | 'outro';
+export type PhraseMarkerType = 'intro' | 'build' | 'drop' | 'breakdown' | 'outro';
+
+export type StructureSectionType = PhraseMarkerType;
+
+export interface StructureSegment {
+  startSec: number;
+  endSec: number;
+  startBar: number;
+  endBar: number;
+  type: StructureSectionType;
+  energy: number; // 0..1 normalized
+  vocalDensity: number; // 0..1 dense 300Hz-3kHz vocal/lead presence
+  bassDensity: number; // 0..1 sub/bass presence
+}
 
 export interface PhraseMarker {
   pos01: number; // 0..1 normalized track position
@@ -76,11 +89,39 @@ export interface PhraseMarker {
   strength: number; // 0..1 intensity
 }
 
+export type AutoMixFsmState =
+  | 'IDLE'
+  | 'PRELOADING'
+  | 'ARMED'
+  | 'ALIGNING'
+  | 'MIXING'
+  | 'BASS_SWAP'
+  | 'EXITING'
+  | 'COMPLETED';
+
+export type TransitionBars = 4 | 8 | 16 | 32;
+
+export type SoftTakeoverLane =
+  | 'crossfader'
+  | 'srcLow'
+  | 'srcMid'
+  | 'srcHigh'
+  | 'srcFilter'
+  | 'srcVol'
+  | 'srcPitch'
+  | 'tgtLow'
+  | 'tgtMid'
+  | 'tgtHigh'
+  | 'tgtFilter'
+  | 'tgtVol'
+  | 'tgtPitch';
+
 export interface AutoSetQueueItem {
   id: string;
   name: string;
   bpm?: number;
   camelotKey?: string;
+  energy?: number;
   status: 'queued' | 'active' | 'next' | 'played';
 }
 
@@ -145,6 +186,7 @@ export interface DeckRuntimeState {
   mixInSec: number;
   mixOutSec: number;
   phraseMarkers: PhraseMarker[];
+  structureSegments: StructureSegment[];
   transitionMacro: TransitionMacroId;
   integratedLufs: number;
   truePeakDbtp: number;
@@ -154,13 +196,20 @@ export interface DeckRuntimeState {
 
 export interface MixAutoPlanState {
   active: boolean;
+  fsmState: AutoMixFsmState;
   style: MixAutoStyle;
-  transitionBars: 4 | 8 | 16;
+  profileAutoSelected: boolean;
+  activeProfileName: string;
+  transitionBars: TransitionBars;
   phraseAlignBars: 16 | 32;
   barsRemaining: number;
   progress: number; // 0..1
   sourceDeck: DeckId;
   targetDeck: DeckId;
+  bassSwapBar: number;
+  vocalClashAvoided: boolean;
+  dropClashAvoided: boolean;
+  softTakeoverLanes: SoftTakeoverLane[];
   keyMatchLabel: string;
   keyMatchDetail: string;
   energyLabel: string;

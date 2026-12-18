@@ -1,24 +1,27 @@
 :root,
 [data-skin="spectral-dark"] {
-  --bg-canvas: #0d0e11;
-  --bg-surface: #14161b;
-  --bg-raised: #1c1f26;
-  --bg-well: #08090c;
-  --border-hair: rgba(255, 255, 255, 0.065);
-  --border-strong: rgba(255, 255, 255, 0.13);
-  --spec-top: rgba(255, 255, 255, 0.07);
-  --text-main: #f4f6fa;
-  --text-muted: #8c93a2;
-  --text-dim: #585f6e;
-  --deck-a: #48e5fa;
-  --deck-b: #ff6b1a;
-  --mix-auto: #b398ff;
-  --led-green: #22d97f;
-  --led-amber: #ffb424;
+  --bg-canvas: #07080c;
+  --bg-surface: #0e1118;
+  --bg-raised: #161a24;
+  --bg-well: #050609;
+  --border-hair: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.145);
+  --spec-top: rgba(255, 255, 255, 0.09);
+  --text-main: #f5f7fc;
+  --text-muted: #9099ab;
+  --text-dim: #5d6678;
+  --deck-a: #3be4f5;
+  --deck-b: #ff7426;
+  --mix-auto: #9e86ff;
+  --led-green: #14e3a0;
+  --led-amber: #ffc145;
   --led-red: #ff3c4b;
-  --fader-cap-bg: linear-gradient(180deg, #3c424e 0%, #232730 48%, #181b21 100%);
-  --fader-cap-line: rgba(255, 255, 255, 0.86);
-  --knob-cap-bg: radial-gradient(circle at 32% 26%, #383e49 0%, #1c1f26 52%, #111318 100%);
+  --fader-cap-bg: linear-gradient(180deg, #3c4352 0%, #222631 48%, #151820 100%);
+  --fader-cap-line: rgba(255, 255, 255, 0.9);
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #373e4c 0%, #1a1e28 52%, #0e1017 100%);
+  --ar-sub: 0;
+  --ar-mid: 0;
+  --ar-high: 0;
 }
 
 [data-skin="pure-white"] {
@@ -78,23 +81,118 @@
   --knob-cap-bg: radial-gradient(circle at 32% 26%, #f8fafc 0%, #cfd7e3 60%, #b1bccb 100%);
 }
 
-[data-skin="gold-vinyl"] {
-  --bg-canvas: #0f0d09;
-  --bg-surface: #18140d;
-  --bg-raised: #241e14;
-  --bg-well: #090705;
-  --border-hair: rgba(246, 198, 92, 0.14);
-  --border-strong: rgba(246, 198, 92, 0.28);
-  --spec-top: rgba(253, 230, 138, 0.12);
-  --text-main: #fef3c7;
-  --text-muted: #c8b68c;
-  --text-dim: #8a7853;
-  --deck-a: #f6ae2d;
-  --deck-b: #ff5e3a;
-  --mix-auto: #c084fc;
-  --fader-cap-bg: linear-gradient(180deg, #4b3b1e 0%, #2b2110 52%, #191308 100%);
-  --fader-cap-line: #fde68a;
-  --knob-cap-bg: radial-gradient(circle at 32% 26%, #4e3d1e 0%, #241c0e 56%, #130e07 100%);
+[data-skin="tokyo-cyber"] {
+  --bg-canvas: #070514;
+  --bg-surface: #110b26;
+  --bg-raised: #1a1238;
+  --bg-well: #05030e;
+  --border-hair: rgba(0, 245, 255, 0.14);
+  --border-strong: rgba(255, 46, 151, 0.3);
+  --spec-top: rgba(0, 245, 255, 0.16);
+  --text-main: #f5f3ff;
+  --text-muted: #b0a4d8;
+  --text-dim: #7365a8;
+  --deck-a: #00f5ff;
+  --deck-b: #ff2e97;
+  --mix-auto: #c77dff;
+  --fader-cap-bg: linear-gradient(180deg, #3c296b 0%, #20153d 50%, #120b24 100%);
+  --fader-cap-line: #00f5ff;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #3f2b70 0%, #1c1236 55%, #0d081c 100%);
+}
+
+[data-skin="miami-sunset"] {
+  --bg-canvas: #120716;
+  --bg-surface: #1d0c24;
+  --bg-raised: #2b1333;
+  --bg-well: #0b040e;
+  --border-hair: rgba(255, 168, 92, 0.14);
+  --border-strong: rgba(255, 94, 58, 0.32);
+  --spec-top: rgba(255, 210, 63, 0.16);
+  --text-main: #fff5f0;
+  --text-muted: #cda7b8;
+  --text-dim: #8a647a;
+  --deck-a: #ff5e3a;
+  --deck-b: #ffd23f;
+  --mix-auto: #e85dff;
+  --fader-cap-bg: linear-gradient(180deg, #57244d 0%, #30122c 50%, #1c0a1b 100%);
+  --fader-cap-line: #ffd23f;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #59264e 0%, #2a1026 55%, #160714 100%);
+}
+
+[data-skin="acid-emerald"] {
+  --bg-canvas: #040d08;
+  --bg-surface: #0a1911;
+  --bg-raised: #11291b;
+  --bg-well: #030805;
+  --border-hair: rgba(57, 255, 20, 0.13);
+  --border-strong: rgba(0, 245, 184, 0.28);
+  --spec-top: rgba(57, 255, 20, 0.14);
+  --text-main: #ecfdf5;
+  --text-muted: #8fbca2;
+  --text-dim: #527d65;
+  --deck-a: #39ff14;
+  --deck-b: #00f5b8;
+  --mix-auto: #d4ff2a;
+  --fader-cap-bg: linear-gradient(180deg, #214a32 0%, #11291b 50%, #09170f 100%);
+  --fader-cap-line: #39ff14;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #244f36 0%, #102619 55%, #07120c 100%);
+}
+
+[data-skin="crimson-ruby"] {
+  --bg-canvas: #110508;
+  --bg-surface: #1c090f;
+  --bg-raised: #2b1019;
+  --bg-well: #0a0305;
+  --border-hair: rgba(255, 92, 140, 0.14);
+  --border-strong: rgba(255, 30, 66, 0.34);
+  --spec-top: rgba(255, 130, 160, 0.15);
+  --text-main: #fff1f2;
+  --text-muted: #cca1ad;
+  --text-dim: #875d6a;
+  --deck-a: #ff1e42;
+  --deck-b: #ff8a2b;
+  --mix-auto: #ff5ca8;
+  --fader-cap-bg: linear-gradient(180deg, #591c2d 0%, #300e18 50%, #1c070e 100%);
+  --fader-cap-line: #ff6ea8;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #5c1e30 0%, #2c0d16 55%, #17060b 100%);
+}
+
+[data-skin="aurora-prism"] {
+  --bg-canvas: #060916;
+  --bg-surface: #0e142b;
+  --bg-raised: #161f40;
+  --bg-well: #04060f;
+  --border-hair: rgba(24, 255, 196, 0.13);
+  --border-strong: rgba(192, 108, 255, 0.3);
+  --spec-top: rgba(24, 255, 196, 0.15);
+  --text-main: #f0fdfa;
+  --text-muted: #98accf;
+  --text-dim: #5c6f96;
+  --deck-a: #18ffc4;
+  --deck-b: #c06cff;
+  --mix-auto: #60a5fa;
+  --fader-cap-bg: linear-gradient(180deg, #2b3a6e 0%, #161f40 50%, #0d1226 100%);
+  --fader-cap-line: #18ffc4;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #2f3f75 0%, #151e3d 55%, #0a0f21 100%);
+}
+
+[data-skin="arctic-cobalt"] {
+  --bg-canvas: #050b18;
+  --bg-surface: #0b162d;
+  --bg-raised: #132345;
+  --bg-well: #030710;
+  --border-hair: rgba(125, 211, 252, 0.14);
+  --border-strong: rgba(59, 155, 255, 0.32);
+  --spec-top: rgba(186, 230, 253, 0.16);
+  --text-main: #f0f9ff;
+  --text-muted: #93b4d8;
+  --text-dim: #587599;
+  --deck-a: #3b9bff;
+  --deck-b: #2eefd5;
+  --mix-auto: #818cf8;
+  --fader-cap-bg: linear-gradient(180deg, #254478 0%, #132547 50%, #0b162b 100%);
+  --fader-cap-line: #bae6fd;
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #284880 0%, #122342 55%, #091224 100%);
 }
 
 *,
@@ -136,8 +234,8 @@ select {
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background:
-    radial-gradient(ellipse 90% 42% at 50% -6%, rgba(72, 229, 250, 0.055), transparent 62%),
-    radial-gradient(ellipse 80% 38% at 50% 106%, rgba(179, 152, 255, 0.045), transparent 60%),
+    radial-gradient(ellipse 90% 42% at 50% -6%, color-mix(in srgb, var(--deck-a) 8%, transparent), transparent 62%),
+    radial-gradient(ellipse 80% 38% at 50% 106%, color-mix(in srgb, var(--mix-auto) 7%, transparent), transparent 60%),
     var(--bg-canvas);
   overflow: hidden;
 }
@@ -1854,6 +1952,32 @@ select {
   height: 100%;
 }
 
+/* Stage 3 OffscreenCanvas 3-Band RGB Deck Waveform Strip */
+.sc-deck-wave-wrap {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--border-hair);
+  background: #07090f;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65);
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.sc-deck-wave-wrap.is-mob {
+  height: 24px;
+  margin-bottom: 4px;
+}
+
+.sc-deck-wave-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .sc-auto-styles {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -2255,16 +2379,16 @@ select {
 
 .sc-jog-hub.is-playing {
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -3px 10px rgba(0, 0, 0, 0.55),
-    0 0 14px rgba(72, 229, 250, 0.24);
+    0 0 16px color-mix(in srgb, var(--deck-a) 34%, transparent);
 }
 
 .sc-jog-hub.is-b.is-playing {
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -3px 10px rgba(0, 0, 0, 0.55),
-    0 0 14px rgba(255, 107, 26, 0.24);
+    0 0 16px color-mix(in srgb, var(--deck-b) 34%, transparent);
 }
 
 .sc-jog-emblem {
@@ -2273,12 +2397,12 @@ select {
   line-height: 0.95;
   letter-spacing: -0.02em;
   color: var(--deck-a);
-  text-shadow: 0 0 14px rgba(72, 229, 250, 0.35);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--deck-a) 42%, transparent);
 }
 
 .sc-jog-hub.is-b .sc-jog-emblem {
   color: var(--deck-b);
-  text-shadow: 0 0 14px rgba(255, 107, 26, 0.35);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--deck-b) 42%, transparent);
 }
 
 .sc-jog-bpm {
@@ -2385,7 +2509,7 @@ select {
 
 .sc-setup-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   border-bottom: 1px solid var(--border-hair);
 }
 
@@ -2590,40 +2714,58 @@ select {
 }
 
 .sc-skin-preview {
-  height: 54px;
-  border-radius: 7px;
+  height: 62px;
+  border-radius: 8px;
   border: 1px solid var(--border-strong);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.25);
+  gap: 12px;
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.34);
   position: relative;
   overflow: hidden;
+  padding: 4px 8px;
 }
 
-.sc-skin-platter {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 50%, var(--platter-hub, #111318) 28%, #0c0e12 31%, #1b1f27 65%, #090a0d 100%);
-  border: 2px solid var(--platter-ring);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 10px color-mix(in srgb, var(--platter-ring) 35%, transparent);
-  position: relative;
+.sc-skin-platter-svg {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.sc-skin-platter::after {
-  content: "";
-  position: absolute;
-  inset: 9px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--platter-ring) 70%, #ffffff);
+.sc-skin-card:hover .sc-skin-platter-svg {
+  transform: rotate(24deg) scale(1.04);
+}
+
+.sc-skin-card.is-active .sc-skin-platter-svg {
+  transform: rotate(18deg) scale(1.04);
+}
+
+.sc-skin-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .sc-skin-name {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-skin-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.9;
+  flex-shrink: 0;
 }
 
 .sc-sound-grid {
@@ -3623,5 +3765,418 @@ select {
   .sc-jog-shell {
     transition: none;
   }
+
+  .sc-ambient-field {
+    display: none;
+  }
 }
+
+/* ================= STAGE 4: OBSIDIAN HARDWARE MINIMALISM & SPECTRAL ATMOSPHERE ================= */
+
+/* Strict tabular-nums alignment across all numeric telemetry readouts */
+.sc-master-bpm,
+.sc-deck-bpm,
+.sc-deck-key-time,
+.sc-mob-bpm-sync,
+.sc-tempo-val,
+.sc-stem-db,
+.sc-auto-countdown,
+.sc-auto-meta-line,
+.sc-hud-val,
+.sc-hud-phase-readout,
+.sc-hud-camelot-val,
+.sc-live-hud-val {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-app {
+  position: relative;
+  isolation: isolate;
+}
+
+.sc-topbar,
+.sc-mob-decks-header,
+.sc-workspace,
+.sc-mobile-dock {
+  position: relative;
+  z-index: 1;
+}
+
+/* Refined Obsidian surface glass & metallic edge discipline (dark skins) */
+[data-skin="spectral-dark"] .sc-topbar,
+[data-skin="carbon-dark"] .sc-topbar {
+  background: linear-gradient(180deg, rgba(16, 20, 29, 0.92) 0%, rgba(11, 13, 20, 0.96) 100%);
+  border-bottom: 1px solid var(--border-hair);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-skin="spectral-dark"] .sc-deck-wave-wrap,
+[data-skin="carbon-dark"] .sc-deck-wave-wrap {
+  background: #05070c;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 5px rgba(0, 0, 0, 0.78),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* GPU-Composited Audio-Reactive Spectral Field (zero layout thrash, zero static neon) */
+.sc-ambient-field {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+}
+
+.sc-ar-layer {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition: opacity 0.14s linear, transform 0.16s linear;
+}
+
+/* Sub-Bass (<250 Hz): skin-harmonized atmospheric depth from bottom horizon */
+.sc-ar-layer.is-sub {
+  background:
+    radial-gradient(62% 46% at 50% 96%, color-mix(in srgb, var(--mix-auto) 26%, transparent) 0%, color-mix(in srgb, var(--deck-a) 11%, transparent) 42%, transparent 76%);
+  opacity: calc(0.16 + var(--ar-sub, 0) * 0.64);
+  transform: translate3d(0, 0, 0) scale(calc(0.96 + var(--ar-sub, 0) * 0.09));
+}
+
+/* Midrange (250 Hz–2.5 kHz): skin-harmonized dual-deck lateral chromatic breath */
+.sc-ar-layer.is-mid {
+  background:
+    radial-gradient(46% 36% at 16% 24%, color-mix(in srgb, var(--deck-a) 16%, transparent) 0%, transparent 70%),
+    radial-gradient(46% 36% at 84% 24%, color-mix(in srgb, var(--deck-b) 15%, transparent) 0%, transparent 70%);
+  opacity: calc(0.08 + var(--ar-mid, 0) * 0.58);
+  transform: translate3d(0, 0, 0);
+}
+
+/* Highs & Percussion (>2.5 kHz): razor-thin specular crest along top chassis */
+.sc-ar-layer.is-high {
+  inset: 0;
+  background:
+    radial-gradient(58% 120px at 50% 0%, color-mix(in srgb, var(--deck-b) 16%, rgba(255, 224, 150, 0.14)) 0%, rgba(255, 245, 224, 0.04) 45%, transparent 100%);
+  opacity: calc(var(--ar-high, 0) * 0.74);
+  transform: translate3d(0, 0, 0);
+}
+
+/* Light hardware skins tone down atmospheric field to crisp metallic reflection */
+[data-skin="pure-white"] .sc-ambient-field,
+[data-skin="titanium-silver"] .sc-ambient-field {
+  opacity: 0.28;
+}
+
+/* ================= STAGE 4: AUTOMIX TELEMETRY HUD ================= */
+.sc-automix-hud {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1.05fr;
+  align-items: stretch;
+  border-radius: 9px;
+  border: 1px solid var(--border-hair);
+  background: linear-gradient(180deg, rgba(19, 23, 33, 0.92) 0%, rgba(11, 13, 20, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--spec-top),
+    0 2px 10px rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+[data-skin="pure-white"] .sc-automix-hud,
+[data-skin="titanium-silver"] .sc-automix-hud {
+  background: var(--bg-surface);
+  box-shadow: inset 0 1px 0 var(--spec-top);
+}
+
+.sc-automix-hud.is-blending {
+  border-color: rgba(158, 134, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(196, 180, 255, 0.2),
+    0 0 16px rgba(124, 92, 255, 0.14);
+}
+
+.sc-automix-hud.is-swap {
+  border-color: rgba(255, 193, 69, 0.56);
+}
+
+.sc-hud-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  min-width: 0;
+  border-right: 1px solid var(--border-hair);
+}
+
+.sc-hud-cell:last-child {
+  border-right: none;
+}
+
+.sc-hud-k {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-hud-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-hud-val.is-swap {
+  color: var(--led-amber);
+}
+
+.sc-hud-val.is-active {
+  color: var(--mix-auto);
+}
+
+.sc-hud-val.is-lock {
+  color: var(--led-green);
+}
+
+/* Precision Beat-Phase Alignment Meter (GPU translate3d pips, text-backed state) */
+.sc-hud-phase-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.sc-hud-phase-readout {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.sc-hud-phase-readout.is-locked {
+  color: var(--led-green);
+}
+
+.sc-hud-phase-track {
+  position: relative;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-hair);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.sc-hud-phase-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.sc-hud-phase-track.is-locked .sc-hud-phase-center {
+  background: var(--led-green);
+  box-shadow: 0 0 8px rgba(20, 227, 160, 0.65);
+}
+
+.sc-hud-phase-pip {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 50%;
+  width: 5px;
+  margin-left: -2.5px;
+  border-radius: 1.5px;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.sc-hud-phase-pip.is-a {
+  background: var(--deck-a);
+}
+
+.sc-hud-phase-pip.is-b {
+  background: var(--deck-b);
+}
+
+.sc-hud-camelot-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-hud-camelot-val.is-match {
+  color: var(--led-green);
+}
+
+.sc-hud-camelot-val.is-lift {
+  color: var(--deck-a);
+}
+
+.sc-hud-camelot-val.is-clash {
+  color: var(--led-amber);
+}
+
+/* Compact Global AutoMix Strip (Desktop Center Header — only shown while Armed/Blending/AutoSet) */
+.sc-global-auto-strip {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-hair);
+  background: linear-gradient(90deg, rgba(124, 92, 255, 0.12) 0%, rgba(14, 224, 188, 0.07) 100%);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-global-auto-strip.is-visible {
+  display: flex;
+}
+
+.sc-global-auto-main {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-global-auto-sub {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--led-green);
+  flex-shrink: 0;
+}
+
+/* Progressive Disclosure: Clean Tuning Button in MIXAUTO header & Detailed Profile Cards in Drawer */
+.sc-auto-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-auto-profile-chip {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-main);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: inset 0 1px 0 var(--spec-top);
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.sc-auto-profile-chip:hover {
+  border-color: var(--mix-auto);
+  color: var(--mix-auto);
+}
+
+.sc-tune-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-tune-profile-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-canvas);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--spec-top);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.sc-tune-profile-card:hover {
+  border-color: var(--border-strong);
+}
+
+.sc-tune-profile-card.is-active {
+  border-color: rgba(158, 134, 255, 0.72);
+  background: rgba(158, 134, 255, 0.12);
+}
+
+.sc-tune-profile-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-tune-profile-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--text-main);
+}
+
+.sc-tune-profile-card.is-active .sc-tune-profile-name {
+  color: var(--mix-auto);
+}
+
+.sc-tune-profile-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.sc-tune-profile-desc {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+@media (max-width: 720px) {
+  .sc-automix-hud {
+    grid-template-columns: 1fr 1fr;
+  }
+  .sc-hud-cell.is-phase {
+    grid-column: 1 / -1;
+    border-right: none;
+    border-top: 1px solid var(--border-hair);
+  }
+}
+
 

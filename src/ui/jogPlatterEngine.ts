@@ -1,21 +1,48 @@
-import { spectralRgbTuple } from '../audio/spectralAnalyzer';
+import { performanceGuard } from '../core/PerformanceGuard';
 import { DeckId, DeckRuntimeState, SpectralWaveformData } from '../types';
+import {
+  createOffscreenSurface,
+  writeThreeBandRgb,
+  type Offscreen2DContext,
+  type OffscreenSurface,
+} from './OffscreenWaveformCache';
 
 export type HardwareSkinId =
   | 'spectral-dark'
-  | 'pure-white'
   | 'carbon-dark'
+  | 'pure-white'
   | 'titanium-silver'
-  | 'gold-vinyl';
+  | 'tokyo-cyber'
+  | 'miami-sunset'
+  | 'acid-emerald'
+  | 'crimson-ruby'
+  | 'aurora-prism'
+  | 'arctic-cobalt';
+
+export type JogCoverStyle =
+  | 'prism'
+  | 'radar'
+  | 'swiss'
+  | 'chrono'
+  | 'synthwave'
+  | 'sunset'
+  | 'vortex'
+  | 'mandala'
+  | 'nebula'
+  | 'crystal';
 
 export interface HardwareSkinSpec {
   id: HardwareSkinId;
   name: string;
   shortName: string;
+  badge: string;
+  coverStyle: JogCoverStyle;
   isDark: boolean;
   swatchBg: string;
   swatchAccentA: string;
   swatchAccentB: string;
+  coverArtA: [string, string, string];
+  coverArtB: [string, string, string];
   deckAColor: string;
   deckBColor: string;
   mixAutoColor: string;
@@ -38,16 +65,20 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
     id: 'spectral-dark',
     name: 'Obsidian Studio',
     shortName: 'OBSIDIAN',
+    badge: 'STUDIO',
+    coverStyle: 'prism',
     isDark: true,
     swatchBg: '#0D0E11',
     swatchAccentA: '#48E5FA',
     swatchAccentB: '#FF6B1A',
+    coverArtA: ['#082436', '#48E5FA', '#7C5CFF'],
+    coverArtB: ['#331308', '#FF6B1A', '#FFB84D'],
     deckAColor: '#48E5FA',
     deckBColor: '#FF6B1A',
     mixAutoColor: '#B398FF',
     vinylOuter: '#171A20',
     vinylInner: '#08090C',
-    grooveColor: 'rgba(255,255,255,0.055)',
+    grooveColor: 'rgba(255,255,255,0.06)',
     bezelOuter: '#2A2F38',
     bezelInner: '#111317',
     strobeDot: 'rgba(255,255,255,0.22)',
@@ -59,43 +90,191 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
     ringTickColor: 'rgba(255, 255, 255, 0.16)',
   },
   {
-    id: 'pure-white',
-    name: 'Pure Ceramic',
-    shortName: 'CERAMIC',
-    isDark: false,
-    swatchBg: '#F4F6FA',
-    swatchAccentA: '#0095D9',
-    swatchAccentB: '#F25C05',
-    deckAColor: '#0095D9',
-    deckBColor: '#F25C05',
-    mixAutoColor: '#7C5CFA',
-    vinylOuter: '#1C2028',
-    vinylInner: '#0D0F14',
-    grooveColor: 'rgba(255,255,255,0.08)',
-    bezelOuter: '#E7ECF3',
-    bezelInner: '#C9D2DF',
-    strobeDot: 'rgba(15,23,42,0.22)',
-    labelBg: '#FFFFFF',
-    labelRing: '#DCE3EE',
-    spindleColor: '#94A3B8',
+    id: 'tokyo-cyber',
+    name: 'Tokyo Cyber',
+    shortName: 'TOKYO',
+    badge: 'NEON',
+    coverStyle: 'synthwave',
+    isDark: true,
+    swatchBg: '#0A0718',
+    swatchAccentA: '#00F5FF',
+    swatchAccentB: '#FF2E97',
+    coverArtA: ['#0B173D', '#00F5FF', '#9D4EDD'],
+    coverArtB: ['#2E0829', '#FF2E97', '#FFBE0B'],
+    deckAColor: '#00F5FF',
+    deckBColor: '#FF2E97',
+    mixAutoColor: '#C77DFF',
+    vinylOuter: '#16112B',
+    vinylInner: '#080614',
+    grooveColor: 'rgba(0,245,255,0.09)',
+    bezelOuter: '#2B1F4A',
+    bezelInner: '#110B22',
+    strobeDot: 'rgba(0,245,255,0.34)',
+    labelBg: '#0E091E',
+    labelRing: '#47287A',
+    spindleColor: '#F5D0FE',
     markerColor: '#FFFFFF',
-    ringTrackColor: 'rgba(15, 23, 42, 0.09)',
-    ringTickColor: 'rgba(15, 23, 42, 0.18)',
+    ringTrackColor: 'rgba(0, 245, 255, 0.11)',
+    ringTickColor: 'rgba(255, 46, 151, 0.28)',
+  },
+  {
+    id: 'miami-sunset',
+    name: 'Miami Sunset',
+    shortName: 'MIAMI',
+    badge: 'VIBRANT',
+    coverStyle: 'sunset',
+    isDark: true,
+    swatchBg: '#160A1A',
+    swatchAccentA: '#FF5E3A',
+    swatchAccentB: '#FFD23F',
+    coverArtA: ['#3A0D2E', '#FF5E3A', '#FFD23F'],
+    coverArtB: ['#1E0B3B', '#D946EF', '#00F0FF'],
+    deckAColor: '#FF5E3A',
+    deckBColor: '#FFD23F',
+    mixAutoColor: '#E85DFF',
+    vinylOuter: '#241028',
+    vinylInner: '#100614',
+    grooveColor: 'rgba(255,210,63,0.09)',
+    bezelOuter: '#3F1C3E',
+    bezelInner: '#1A0B1D',
+    strobeDot: 'rgba(255,210,63,0.32)',
+    labelBg: '#17091C',
+    labelRing: '#5C2250',
+    spindleColor: '#FDE68A',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(255, 94, 58, 0.12)',
+    ringTickColor: 'rgba(255, 210, 63, 0.25)',
+  },
+  {
+    id: 'acid-emerald',
+    name: 'Acid Emerald',
+    shortName: 'ACID',
+    badge: 'RAVE',
+    coverStyle: 'vortex',
+    isDark: true,
+    swatchBg: '#06120C',
+    swatchAccentA: '#39FF14',
+    swatchAccentB: '#00F5B8',
+    coverArtA: ['#082B16', '#39FF14', '#D9FF00'],
+    coverArtB: ['#052A28', '#00F5B8', '#38BDF8'],
+    deckAColor: '#39FF14',
+    deckBColor: '#00F5B8',
+    mixAutoColor: '#D4FF2A',
+    vinylOuter: '#0F2217',
+    vinylInner: '#050E09',
+    grooveColor: 'rgba(57,255,20,0.085)',
+    bezelOuter: '#1C3B28',
+    bezelInner: '#0A1A11',
+    strobeDot: 'rgba(57,255,20,0.3)',
+    labelBg: '#07140D',
+    labelRing: '#1E5233',
+    spindleColor: '#BBF7D0',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(57, 255, 20, 0.1)',
+    ringTickColor: 'rgba(0, 245, 184, 0.26)',
+  },
+  {
+    id: 'crimson-ruby',
+    name: 'Crimson Velvet',
+    shortName: 'RUBY',
+    badge: 'CLUB',
+    coverStyle: 'mandala',
+    isDark: true,
+    swatchBg: '#14060A',
+    swatchAccentA: '#FF1E42',
+    swatchAccentB: '#FF8A2B',
+    coverArtA: ['#3A0815', '#FF1E42', '#FF6EA8'],
+    coverArtB: ['#331308', '#FF8A2B', '#FFD166'],
+    deckAColor: '#FF1E42',
+    deckBColor: '#FF8A2B',
+    mixAutoColor: '#FF5CA8',
+    vinylOuter: '#240C13',
+    vinylInner: '#0F0407',
+    grooveColor: 'rgba(255,110,168,0.085)',
+    bezelOuter: '#421622',
+    bezelInner: '#1B080E',
+    strobeDot: 'rgba(255,92,168,0.3)',
+    labelBg: '#16060B',
+    labelRing: '#661B30',
+    spindleColor: '#FECDD3',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(255, 30, 66, 0.12)',
+    ringTickColor: 'rgba(255, 138, 43, 0.25)',
+  },
+  {
+    id: 'aurora-prism',
+    name: 'Aurora Prism',
+    shortName: 'AURORA',
+    badge: 'COSMIC',
+    coverStyle: 'nebula',
+    isDark: true,
+    swatchBg: '#070B18',
+    swatchAccentA: '#18FFC4',
+    swatchAccentB: '#C06CFF',
+    coverArtA: ['#082B36', '#18FFC4', '#38BDF8'],
+    coverArtB: ['#250B3E', '#C06CFF', '#FF56B2'],
+    deckAColor: '#18FFC4',
+    deckBColor: '#C06CFF',
+    mixAutoColor: '#60A5FA',
+    vinylOuter: '#111933',
+    vinylInner: '#060914',
+    grooveColor: 'rgba(24,255,196,0.08)',
+    bezelOuter: '#233159',
+    bezelInner: '#0D1326',
+    strobeDot: 'rgba(24,255,196,0.3)',
+    labelBg: '#090F22',
+    labelRing: '#354880',
+    spindleColor: '#CCFBF1',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(24, 255, 196, 0.1)',
+    ringTickColor: 'rgba(192, 108, 255, 0.28)',
+  },
+  {
+    id: 'arctic-cobalt',
+    name: 'Arctic Cobalt',
+    shortName: 'COBALT',
+    badge: 'ICE',
+    coverStyle: 'crystal',
+    isDark: true,
+    swatchBg: '#060E1C',
+    swatchAccentA: '#3B9BFF',
+    swatchAccentB: '#2EEFD5',
+    coverArtA: ['#0B2354', '#3B9BFF', '#BAE6FD'],
+    coverArtB: ['#07333C', '#2EEFD5', '#818CF8'],
+    deckAColor: '#3B9BFF',
+    deckBColor: '#2EEFD5',
+    mixAutoColor: '#818CF8',
+    vinylOuter: '#10203A',
+    vinylInner: '#050B16',
+    grooveColor: 'rgba(186,230,253,0.085)',
+    bezelOuter: '#223C66',
+    bezelInner: '#0B172B',
+    strobeDot: 'rgba(186,230,253,0.34)',
+    labelBg: '#081326',
+    labelRing: '#2A4F87',
+    spindleColor: '#E0F2FE',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(59, 155, 255, 0.12)',
+    ringTickColor: 'rgba(46, 239, 213, 0.26)',
   },
   {
     id: 'carbon-dark',
     name: 'Carbon CDJ',
     shortName: 'CARBON',
+    badge: 'PRO',
+    coverStyle: 'radar',
     isDark: true,
     swatchBg: '#090B0E',
     swatchAccentA: '#00D8FF',
     swatchAccentB: '#FF3B4E',
+    coverArtA: ['#082533', '#00D8FF', '#38BDF8'],
+    coverArtB: ['#330910', '#FF3B4E', '#FB7185'],
     deckAColor: '#00D8FF',
     deckBColor: '#FF3B4E',
     mixAutoColor: '#A78DFB',
     vinylOuter: '#151820',
     vinylInner: '#07090D',
-    grooveColor: 'rgba(255,255,255,0.06)',
+    grooveColor: 'rgba(255,255,255,0.065)',
     bezelOuter: '#2A303C',
     bezelInner: '#12151C',
     strobeDot: 'rgba(255,255,255,0.26)',
@@ -107,19 +286,51 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
     ringTickColor: 'rgba(255, 255, 255, 0.2)',
   },
   {
+    id: 'pure-white',
+    name: 'Pure Ceramic',
+    shortName: 'CERAMIC',
+    badge: 'LIGHT',
+    coverStyle: 'swiss',
+    isDark: false,
+    swatchBg: '#F4F6FA',
+    swatchAccentA: '#0095D9',
+    swatchAccentB: '#F25C05',
+    coverArtA: ['#E0F2FE', '#0095D9', '#38BDF8'],
+    coverArtB: ['#FFEDD5', '#F25C05', '#FB923C'],
+    deckAColor: '#0095D9',
+    deckBColor: '#F25C05',
+    mixAutoColor: '#7C5CFA',
+    vinylOuter: '#1C2028',
+    vinylInner: '#0D0F14',
+    grooveColor: 'rgba(255,255,255,0.085)',
+    bezelOuter: '#E7ECF3',
+    bezelInner: '#C9D2DF',
+    strobeDot: 'rgba(15,23,42,0.24)',
+    labelBg: '#FFFFFF',
+    labelRing: '#DCE3EE',
+    spindleColor: '#94A3B8',
+    markerColor: '#FFFFFF',
+    ringTrackColor: 'rgba(15, 23, 42, 0.09)',
+    ringTickColor: 'rgba(15, 23, 42, 0.18)',
+  },
+  {
     id: 'titanium-silver',
     name: 'Brushed Titanium',
     shortName: 'TITAN',
+    badge: 'METAL',
+    coverStyle: 'chrono',
     isDark: false,
     swatchBg: '#DCE2EB',
     swatchAccentA: '#2563EB',
     swatchAccentB: '#EA580C',
+    coverArtA: ['#1E3A8A', '#3B82F6', '#93C5FD'],
+    coverArtB: ['#7C2D12', '#EA580C', '#FDBA74'],
     deckAColor: '#2563EB',
     deckBColor: '#EA580C',
     mixAutoColor: '#7C3AED',
     vinylOuter: '#252A33',
     vinylInner: '#14171D',
-    grooveColor: 'rgba(255,255,255,0.08)',
+    grooveColor: 'rgba(255,255,255,0.085)',
     bezelOuter: '#CFD6E0',
     bezelInner: '#AAB4C2',
     strobeDot: 'rgba(15,23,42,0.24)',
@@ -130,33 +341,9 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
     ringTrackColor: 'rgba(15, 23, 42, 0.11)',
     ringTickColor: 'rgba(15, 23, 42, 0.22)',
   },
-  {
-    id: 'gold-vinyl',
-    name: 'Champagne Gold',
-    shortName: 'GOLD',
-    isDark: true,
-    swatchBg: '#100E0A',
-    swatchAccentA: '#F6AE2D',
-    swatchAccentB: '#FF5E3A',
-    deckAColor: '#F6AE2D',
-    deckBColor: '#FF5E3A',
-    mixAutoColor: '#C084FC',
-    vinylOuter: '#1A1610',
-    vinylInner: '#0A0805',
-    grooveColor: 'rgba(246, 198, 92, 0.11)',
-    bezelOuter: '#785E2B',
-    bezelInner: '#362A12',
-    strobeDot: 'rgba(253, 230, 138, 0.34)',
-    labelBg: '#18140D',
-    labelRing: '#B48B3E',
-    spindleColor: '#FCD34D',
-    markerColor: '#FEF3C7',
-    ringTrackColor: 'rgba(251, 191, 36, 0.12)',
-    ringTickColor: 'rgba(251, 191, 36, 0.25)',
-  },
 ];
 
-const SKIN_STORAGE_KEY = 'spectral_cockpit_skin_v5';
+const SKIN_STORAGE_KEY = 'spectral_cockpit_skin_v6';
 
 export function loadSavedSkin(): HardwareSkinId {
   try {
@@ -181,7 +368,341 @@ export function getSkinSpec(id: HardwareSkinId): HardwareSkinSpec {
 }
 
 /**
- * Studio-lit photorealistic machined CNC aluminum + deep micro-groove vinyl platter.
+ * Generates bespoke high-craft procedural SVG picture-disc vinyl cover art
+ * tailored to each skin and deck (Deck A = Side A colorway, Deck B = Side B colorway).
+ * Rendered inside the spinning vinyl platter between radius 60 and 129.
+ */
+function buildPlatterCoverArtSvg(
+  deckId: DeckId,
+  skin: HardwareSkinSpec,
+  uid: string
+): { defs: string; layer: string } {
+  const [cDeep, cPrimary, cSecondary] = deckId === 'A' ? skin.coverArtA : skin.coverArtB;
+  const rotBias = deckId === 'A' ? 0 : 35;
+
+  switch (skin.coverStyle) {
+    case 'synthwave': {
+      const stripes: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        const y = 78 + i * 11;
+        const h = Math.max(1.5, 6.2 - i * 0.65);
+        stripes.push(
+          `<rect x="44" y="${y}" width="212" height="${h.toFixed(1)}" fill="${cDeep}" opacity="${(0.65 - i * 0.05).toFixed(2)}"/>`
+        );
+      }
+      const gridRays: string[] = [];
+      for (let i = 0; i < 16; i++) {
+        const a = ((i * 22.5 + rotBias) * Math.PI) / 180;
+        const x2 = 150 + Math.cos(a) * 129;
+        const y2 = 150 + Math.sin(a) * 129;
+        gridRays.push(
+          `<line x1="150" y1="150" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${
+            i % 2 === 0 ? cPrimary : cSecondary
+          }" stroke-opacity="${i % 4 === 0 ? 0.42 : 0.18}" stroke-width="${i % 4 === 0 ? 1.4 : 0.8}"/>`
+        );
+      }
+      return {
+        defs: `
+          <linearGradient id="${uid}_art_grad" x1="15%" y1="10%" x2="85%" y2="90%">
+            <stop offset="0%" stop-color="${cPrimary}" stop-opacity="0.72"/>
+            <stop offset="48%" stop-color="${cSecondary}" stop-opacity="0.62"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0.96"/>
+          </linearGradient>
+          <radialGradient id="${uid}_art_sun" cx="50%" cy="38%" r="48%">
+            <stop offset="0%" stop-color="${cSecondary}" stop-opacity="0.92"/>
+            <stop offset="52%" stop-color="${cPrimary}" stop-opacity="0.58"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_grad)"/>
+          <circle cx="150" cy="128" r="76" fill="url(#${uid}_art_sun)"/>
+          ${stripes.join('')}
+          ${gridRays.join('')}
+          <circle cx="150" cy="150" r="102" fill="none" stroke="${cPrimary}" stroke-opacity="0.52" stroke-width="1.6" stroke-dasharray="28 10 8 10"/>
+          <circle cx="150" cy="150" r="81" fill="none" stroke="${cSecondary}" stroke-opacity="0.68" stroke-width="2" stroke-dasharray="48 16"/>
+          <polygon points="150,28 242,196 58,196" fill="none" stroke="${cPrimary}" stroke-opacity="0.45" stroke-width="1.6"/>
+        `,
+      };
+    }
+
+    case 'sunset': {
+      const waves: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const y = 166 + i * 16;
+        waves.push(
+          `<path d="M18,${y} Q84,${y - 16} 150,${y} T282,${y}" fill="none" stroke="${
+            i % 2 === 0 ? cSecondary : cPrimary
+          }" stroke-opacity="${(0.72 - i * 0.08).toFixed(2)}" stroke-width="${(3.4 - i * 0.35).toFixed(1)}"/>`
+        );
+      }
+      const sunCuts: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const y = 66 + i * 12;
+        sunCuts.push(
+          `<rect x="50" y="${y}" width="200" height="${(1.8 + i * 0.9).toFixed(1)}" fill="${cDeep}" opacity="0.58"/>`
+        );
+      }
+      return {
+        defs: `
+          <linearGradient id="${uid}_art_sky" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="${cSecondary}" stop-opacity="0.88"/>
+            <stop offset="46%" stop-color="${cPrimary}" stop-opacity="0.82"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0.96"/>
+          </linearGradient>
+          <radialGradient id="${uid}_art_orb" cx="50%" cy="34%" r="44%">
+            <stop offset="0%" stop-color="#FFF5C0" stop-opacity="0.95"/>
+            <stop offset="45%" stop-color="${cSecondary}" stop-opacity="0.85"/>
+            <stop offset="100%" stop-color="${cPrimary}" stop-opacity="0"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_sky)"/>
+          <circle cx="150" cy="112" r="78" fill="url(#${uid}_art_orb)"/>
+          ${sunCuts.join('')}
+          ${waves.join('')}
+          <circle cx="150" cy="150" r="112" fill="none" stroke="${cSecondary}" stroke-opacity="0.55" stroke-width="2.2" stroke-dasharray="70 18 18 18"/>
+          <circle cx="150" cy="150" r="86" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.2"/>
+        `,
+      };
+    }
+
+    case 'vortex': {
+      const blades: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const a1 = ((i * 30 + rotBias) * Math.PI) / 180;
+        const a2 = a1 + 0.42;
+        const a3 = a1 + 0.95;
+        const x1 = 150 + Math.cos(a1) * 60;
+        const y1 = 150 + Math.sin(a1) * 60;
+        const cx = 150 + Math.cos(a2) * 102;
+        const cy = 150 + Math.sin(a2) * 102;
+        const x2 = 150 + Math.cos(a3) * 129;
+        const y2 = 150 + Math.sin(a3) * 129;
+        blades.push(
+          `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2.toFixed(
+            1
+          )},${y2.toFixed(1)}" fill="none" stroke="${i % 2 === 0 ? cPrimary : cSecondary}" stroke-opacity="${
+            i % 2 === 0 ? 0.72 : 0.44
+          }" stroke-width="${i % 2 === 0 ? 4.4 : 2.2}" stroke-linecap="round"/>`
+        );
+      }
+      return {
+        defs: `
+          <radialGradient id="${uid}_art_acid" cx="50%" cy="50%" r="54%">
+            <stop offset="28%" stop-color="${cPrimary}" stop-opacity="0.48"/>
+            <stop offset="68%" stop-color="${cDeep}" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="${cSecondary}" stop-opacity="0.34"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_acid)"/>
+          ${blades.join('')}
+          <circle cx="150" cy="150" r="108" fill="none" stroke="${cPrimary}" stroke-opacity="0.58" stroke-width="1.8" stroke-dasharray="14 8"/>
+          <circle cx="150" cy="150" r="78" fill="none" stroke="${cSecondary}" stroke-opacity="0.65" stroke-width="2.2" stroke-dasharray="36 12"/>
+        `,
+      };
+    }
+
+    case 'mandala': {
+      const petals: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const deg = i * 30 + rotBias;
+        const isPrimary = i % 2 === 0;
+        petals.push(
+          `<g transform="rotate(${deg} 150 150)">
+            <polygon points="150,24 166,86 150,104 134,86" fill="${
+              isPrimary ? cPrimary : cSecondary
+            }" fill-opacity="${isPrimary ? 0.56 : 0.34}" stroke="${
+              isPrimary ? cSecondary : cPrimary
+            }" stroke-opacity="0.68" stroke-width="1.1"/>
+          </g>`
+        );
+      }
+      return {
+        defs: `
+          <radialGradient id="${uid}_art_ruby" cx="50%" cy="50%" r="52%">
+            <stop offset="25%" stop-color="${cPrimary}" stop-opacity="0.62"/>
+            <stop offset="64%" stop-color="${cDeep}" stop-opacity="0.94"/>
+            <stop offset="100%" stop-color="${cPrimary}" stop-opacity="0.36"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_ruby)"/>
+          ${petals.join('')}
+          <circle cx="150" cy="150" r="96" fill="none" stroke="${cSecondary}" stroke-opacity="0.6" stroke-width="1.6"/>
+          <circle cx="150" cy="150" r="118" fill="none" stroke="${cPrimary}" stroke-opacity="0.5" stroke-width="1.4" stroke-dasharray="6 6"/>
+        `,
+      };
+    }
+
+    case 'nebula': {
+      const stars: string[] = [];
+      for (let i = 0; i < 24; i++) {
+        const a = (i * 15 + (i % 3) * 7 + rotBias) * (Math.PI / 180);
+        const rr = 68 + ((i * 23) % 56);
+        const sx = 150 + Math.cos(a) * rr;
+        const sy = 150 + Math.sin(a) * rr;
+        stars.push(
+          `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${i % 4 === 0 ? 1.9 : 1.05}" fill="#FFFFFF" fill-opacity="${
+            i % 3 === 0 ? 0.85 : 0.45
+          }"/>`
+        );
+      }
+      return {
+        defs: `
+          <linearGradient id="${uid}_art_aur1" x1="0%" y1="15%" x2="100%" y2="85%">
+            <stop offset="0%" stop-color="${cPrimary}" stop-opacity="0.72"/>
+            <stop offset="50%" stop-color="${cSecondary}" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0.95"/>
+          </linearGradient>
+          <radialGradient id="${uid}_art_aur2" cx="28%" cy="30%" r="65%">
+            <stop offset="0%" stop-color="${cPrimary}" stop-opacity="0.65"/>
+            <stop offset="55%" stop-color="${cSecondary}" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_aur1)"/>
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_aur2)"/>
+          <ellipse cx="150" cy="150" rx="116" ry="64" transform="rotate(${-28 + rotBias} 150 150)" fill="none" stroke="${cPrimary}" stroke-opacity="0.68" stroke-width="3.2"/>
+          <ellipse cx="150" cy="150" rx="112" ry="54" transform="rotate(${42 + rotBias} 150 150)" fill="none" stroke="${cSecondary}" stroke-opacity="0.62" stroke-width="2.4"/>
+          <path d="M34,116 C92,52 208,248 266,184" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="4.5" stroke-linecap="round"/>
+          ${stars.join('')}
+        `,
+      };
+    }
+
+    case 'crystal': {
+      const shards: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        const deg = i * 45 + rotBias;
+        shards.push(
+          `<g transform="rotate(${deg} 150 150)">
+            <polygon points="150,22 174,78 150,92" fill="${cPrimary}" fill-opacity="0.52"/>
+            <polygon points="150,22 126,78 150,92" fill="${cSecondary}" fill-opacity="0.34"/>
+            <line x1="150" y1="22" x2="150" y2="92" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="1"/>
+          </g>`
+        );
+      }
+      return {
+        defs: `
+          <radialGradient id="${uid}_art_ice" cx="42%" cy="32%" r="64%">
+            <stop offset="0%" stop-color="${cSecondary}" stop-opacity="0.62"/>
+            <stop offset="48%" stop-color="${cPrimary}" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0.96"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_ice)"/>
+          ${shards.join('')}
+          <polygon points="150,42 258,150 150,258 42,150" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.5"/>
+          <polygon points="150,58 242,150 150,242 58,150" fill="none" stroke="${cSecondary}" stroke-opacity="0.58" stroke-width="1.3" transform="rotate(45 150 150)"/>
+        `,
+      };
+    }
+
+    case 'swiss': {
+      return {
+        defs: `
+          <linearGradient id="${uid}_art_swiss" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="${cDeep}" stop-opacity="0.96"/>
+            <stop offset="100%" stop-color="#0F172A" stop-opacity="0.92"/>
+          </linearGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_swiss)"/>
+          <path d="M150,26 A124,124 0 0,1 274,150 L216,150 A66,66 0 0,0 150,84 Z" fill="${cPrimary}" fill-opacity="0.82"/>
+          <path d="M150,274 A124,124 0 0,1 26,150 L84,150 A66,66 0 0,0 150,216 Z" fill="${cSecondary}" fill-opacity="0.64"/>
+          <circle cx="150" cy="150" r="106" fill="none" stroke="#FFFFFF" stroke-opacity="0.52" stroke-width="2.2" stroke-dasharray="56 20"/>
+          <circle cx="150" cy="150" r="78" fill="none" stroke="${cPrimary}" stroke-opacity="0.72" stroke-width="2.8" stroke-dasharray="90 32"/>
+          <line x1="22" y1="150" x2="90" y2="150" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2"/>
+          <line x1="210" y1="150" x2="278" y2="150" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2"/>
+        `,
+      };
+    }
+
+    case 'chrono': {
+      const ticks: string[] = [];
+      for (let i = 0; i < 36; i++) {
+        const a = (i * 10 * Math.PI) / 180;
+        const isMajor = i % 3 === 0;
+        const r1 = isMajor ? 86 : 96;
+        const r2 = 114;
+        ticks.push(
+          `<line x1="${(150 + Math.cos(a) * r1).toFixed(1)}" y1="${(150 + Math.sin(a) * r1).toFixed(
+            1
+          )}" x2="${(150 + Math.cos(a) * r2).toFixed(1)}" y2="${(150 + Math.sin(a) * r2).toFixed(
+            1
+          )}" stroke="${isMajor ? cPrimary : cSecondary}" stroke-opacity="${isMajor ? 0.82 : 0.42}" stroke-width="${
+            isMajor ? 2.4 : 1.1
+          }" stroke-linecap="round"/>`
+        );
+      }
+      return {
+        defs: `
+          <radialGradient id="${uid}_art_chrono" cx="38%" cy="32%" r="68%">
+            <stop offset="0%" stop-color="${cSecondary}" stop-opacity="0.34"/>
+            <stop offset="52%" stop-color="${cDeep}" stop-opacity="0.9"/>
+            <stop offset="100%" stop-color="#11151C" stop-opacity="0.96"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_chrono)"/>
+          <path d="M150,30 A120,120 0 0,1 254,90" fill="none" stroke="${cPrimary}" stroke-opacity="0.72" stroke-width="8" stroke-linecap="round"/>
+          <path d="M150,270 A120,120 0 0,1 46,210" fill="none" stroke="${cSecondary}" stroke-opacity="0.58" stroke-width="5" stroke-linecap="round"/>
+          ${ticks.join('')}
+          <circle cx="150" cy="150" r="80" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.3"/>
+        `,
+      };
+    }
+
+    case 'radar': {
+      return {
+        defs: `
+          <linearGradient id="${uid}_art_radar" x1="20%" y1="0%" x2="80%" y2="100%">
+            <stop offset="0%" stop-color="${cPrimary}" stop-opacity="0.45"/>
+            <stop offset="52%" stop-color="${cDeep}" stop-opacity="0.88"/>
+            <stop offset="100%" stop-color="${cSecondary}" stop-opacity="0.28"/>
+          </linearGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_radar)"/>
+          <path d="M150,150 L150,22 A128,128 0 0,1 261,86 Z" fill="${cPrimary}" fill-opacity="0.22"/>
+          <circle cx="150" cy="150" r="112" fill="none" stroke="${cPrimary}" stroke-opacity="0.5" stroke-width="1.6" stroke-dasharray="40 16 10 16"/>
+          <circle cx="150" cy="150" r="88" fill="none" stroke="${cSecondary}" stroke-opacity="0.48" stroke-width="1.4" stroke-dasharray="22 14"/>
+          <line x1="150" y1="24" x2="150" y2="88" stroke="${cPrimary}" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="150" y1="212" x2="150" y2="276" stroke="${cPrimary}" stroke-opacity="0.35" stroke-width="1.1"/>
+          <line x1="24" y1="150" x2="88" y2="150" stroke="${cPrimary}" stroke-opacity="0.35" stroke-width="1.1"/>
+          <line x1="212" y1="150" x2="276" y2="150" stroke="${cPrimary}" stroke-opacity="0.35" stroke-width="1.1"/>
+        `,
+      };
+    }
+
+    case 'prism':
+    default: {
+      return {
+        defs: `
+          <radialGradient id="${uid}_art_prism" cx="36%" cy="28%" r="68%">
+            <stop offset="0%" stop-color="${cPrimary}" stop-opacity="0.44"/>
+            <stop offset="48%" stop-color="${cSecondary}" stop-opacity="0.26"/>
+            <stop offset="100%" stop-color="${cDeep}" stop-opacity="0.94"/>
+          </radialGradient>
+        `,
+        layer: `
+          <circle cx="150" cy="150" r="129.5" fill="url(#${uid}_art_prism)"/>
+          <path d="M68,68 A116,116 0 0,1 232,68" fill="none" stroke="${cPrimary}" stroke-opacity="0.72" stroke-width="4.2" stroke-linecap="round"/>
+          <path d="M232,232 A116,116 0 0,1 68,232" fill="none" stroke="${cSecondary}" stroke-opacity="0.62" stroke-width="3.6" stroke-linecap="round"/>
+          <circle cx="150" cy="150" r="96" fill="none" stroke="${cPrimary}" stroke-opacity="0.38" stroke-width="1.5" stroke-dasharray="52 18 12 18"/>
+          <circle cx="150" cy="150" r="76" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.1"/>
+        `,
+      };
+    }
+  }
+}
+
+/**
+ * Studio-lit photorealistic machined CNC aluminum + deep micro-groove picture-disc vinyl platter.
  * Rotates at 120fps on GPU via transform: rotate3d while static studio lighting stays fixed above.
  */
 export function buildVinylPlatterSvg(
@@ -191,21 +712,20 @@ export function buildVinylPlatterSvg(
 ): string {
   const accent = deckId === 'A' ? skin.deckAColor : skin.deckBColor;
   const uid = `platter_${scope}_${deckId}_${skin.id}`;
+  const coverArt = buildPlatterCoverArtSvg(deckId, skin, uid);
 
-  // Authentic multi-band concentric vinyl micro-grooves
   const grooves: string[] = [];
-  for (let r = 63; r <= 126.5; r += 2.6) {
+  for (let r = 63; r <= 126.5; r += 3.1) {
     const isBandBreak =
-      Math.abs(r - 78) < 1.5 || Math.abs(r - 97) < 1.5 || Math.abs(r - 114) < 1.5;
-    const opacity = isBandBreak ? 0.17 : r % 5.2 < 2.6 ? 0.072 : 0.028;
+      Math.abs(r - 78) < 1.8 || Math.abs(r - 97) < 1.8 || Math.abs(r - 114) < 1.8;
+    const opacity = isBandBreak ? 0.22 : r % 6.2 < 3.1 ? 0.1 : 0.04;
     grooves.push(
       `<circle cx="150" cy="150" r="${r.toFixed(1)}" fill="none" stroke="${
         skin.isDark ? '#FFFFFF' : '#E2E8F0'
-      }" stroke-opacity="${opacity}" stroke-width="${isBandBreak ? 1.15 : 0.65}"/>`
+      }" stroke-opacity="${opacity}" stroke-width="${isBandBreak ? 1.1 : 0.65}"/>`
     );
   }
 
-  // CNC diamond-knurled outer grip ticks + precision strobe dots (72 radial divisions)
   const strobeMarks: string[] = [];
   for (let i = 0; i < 72; i++) {
     const rad = (i * 5 * Math.PI) / 180;
@@ -214,7 +734,6 @@ export function buildVinylPlatterSvg(
     const isQuarter = i % 18 === 0;
     const isMajor = i % 6 === 0;
 
-    // Fine CNC knurled rim ticks on chamfered aluminum skirt
     const x1 = 150 + cos * 141.5;
     const y1 = 150 + sin * 141.5;
     const x2 = 150 + cos * 146.2;
@@ -223,7 +742,7 @@ export function buildVinylPlatterSvg(
       `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(
         1
       )}" stroke="${isQuarter ? accent : skin.strobeDot}" stroke-opacity="${
-        isQuarter ? 0.9 : isMajor ? 0.55 : 0.28
+        isQuarter ? 0.92 : isMajor ? 0.56 : 0.28
       }" stroke-width="${isQuarter ? 1.8 : isMajor ? 1.2 : 0.75}" stroke-linecap="round"/>`
     );
 
@@ -233,29 +752,29 @@ export function buildVinylPlatterSvg(
       strobeMarks.push(
         `<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="${isMajor ? 1.35 : 0.82}" fill="${
           isMajor ? accent : skin.strobeDot
-        }" fill-opacity="${isMajor ? 0.78 : 0.42}"/>`
+        }" fill-opacity="${isMajor ? 0.82 : 0.44}"/>`
       );
     }
   }
 
-    const collarTicks: string[] = [];
-    for (let c = 0; c < 12; c++) {
-      const cRad = (c * 30 * Math.PI) / 180;
-      const cCos = Math.cos(cRad);
-      const cSin = Math.sin(cRad);
-      const isCard = c % 3 === 0;
-      const cx1 = 150 + cCos * (isCard ? 56.1 : 56.8);
-      const cy1 = 150 + cSin * (isCard ? 56.1 : 56.8);
-      const cx2 = 150 + cCos * 58.7;
-      const cy2 = 150 + cSin * 58.7;
-      collarTicks.push(
-        `<line x1="${cx1.toFixed(1)}" y1="${cy1.toFixed(1)}" x2="${cx2.toFixed(1)}" y2="${cy2.toFixed(
-          1
-        )}" stroke="${isCard ? accent : 'rgba(255,255,255,0.42)'}" stroke-opacity="${
-          isCard ? 0.85 : 0.36
-        }" stroke-width="${isCard ? 1.35 : 0.75}" stroke-linecap="round"/>`
-      );
-    }
+  const collarTicks: string[] = [];
+  for (let c = 0; c < 12; c++) {
+    const cRad = (c * 30 * Math.PI) / 180;
+    const cCos = Math.cos(cRad);
+    const cSin = Math.sin(cRad);
+    const isCard = c % 3 === 0;
+    const cx1 = 150 + cCos * (isCard ? 55.6 : 56.4);
+    const cy1 = 150 + cSin * (isCard ? 55.6 : 56.4);
+    const cx2 = 150 + cCos * 58.6;
+    const cy2 = 150 + cSin * 58.6;
+    collarTicks.push(
+      `<line x1="${cx1.toFixed(1)}" y1="${cy1.toFixed(1)}" x2="${cx2.toFixed(1)}" y2="${cy2.toFixed(
+        1
+      )}" stroke="${isCard ? accent : 'rgba(255,255,255,0.44)'}" stroke-opacity="${
+        isCard ? 0.88 : 0.36
+      }" stroke-width="${isCard ? 1.35 : 0.75}" stroke-linecap="round"/>`
+    );
+  }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300" class="jog-vinyl-svg" aria-hidden="true">
     <defs>
@@ -282,32 +801,67 @@ export function buildVinylPlatterSvg(
         <stop offset="58%" stop-color="${skin.labelBg}"/>
         <stop offset="100%" stop-color="${skin.isDark ? '#040508' : '#E2E8F0'}"/>
       </radialGradient>
+      <clipPath id="${uid}_art_clip">
+        <circle cx="150" cy="150" r="129.2"/>
+      </clipPath>
+      ${coverArt.defs}
     </defs>
 
     <!-- CNC Machined Chamfered Aluminum Skirt & Diamond-Knurled Rim -->
     <circle cx="150" cy="150" r="148.4" fill="none" stroke="rgba(0,0,0,0.68)" stroke-width="1.1"/>
-    <circle cx="150" cy="150" r="147.5" fill="url(#${uid}_bezel)" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>
+    <circle cx="150" cy="150" r="147.5" fill="url(#${uid}_bezel)" stroke="rgba(255,255,255,0.2)" stroke-width="1"/>
     <circle cx="150" cy="150" r="146.3" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.6"/>
     <circle cx="150" cy="150" r="140.5" fill="none" stroke="rgba(0,0,0,0.65)" stroke-width="1.2"/>
     ${strobeMarks.join('')}
 
-    <!-- Recessed Obsidian Micro-Groove Vinyl Platter -->
-    <circle cx="150" cy="150" r="131.5" fill="url(#${uid}_disc)" stroke="${accent}" stroke-opacity="0.78" stroke-width="1.7"/>
-    <circle cx="150" cy="150" r="129.4" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="0.65"/>
+    <!-- Pressed Picture-Disc Vinyl Base + Bespoke Skin Cover Artwork -->
+    <circle cx="150" cy="150" r="131.5" fill="url(#${uid}_disc)" stroke="${accent}" stroke-opacity="0.88" stroke-width="1.8"/>
+    <g clip-path="url(#${uid}_art_clip)">
+      ${coverArt.layer}
+    </g>
+    <circle cx="150" cy="150" r="129.4" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.75"/>
     ${grooves.join('')}
 
     <!-- Razor-Sharp Illuminated Optical Cue Needle -->
-    <rect x="146.5" y="18.5" width="7" height="30" rx="3.5" fill="${accent}" fill-opacity="0.24"/>
-    <rect x="148.3" y="19.5" width="3.4" height="26" rx="1.7" fill="${accent}"/>
-    <rect x="149.1" y="20.5" width="1.8" height="12.5" rx="0.9" fill="${skin.markerColor}"/>
+    <rect x="146.2" y="18.2" width="7.6" height="31" rx="3.8" fill="${accent}" fill-opacity="0.34"/>
+    <rect x="148.1" y="19.2" width="3.8" height="27" rx="1.9" fill="${accent}"/>
+    <rect x="149.0" y="20.4" width="2.0" height="13.5" rx="1.0" fill="${skin.markerColor}"/>
 
-    <!-- Machined Titanium Collar & Recessed Sapphire OLED Display Lens -->
-    <circle cx="150" cy="150" r="59.5" fill="url(#${uid}_collar)" stroke="rgba(255,255,255,0.18)" stroke-width="1.2"/>
+    <!-- Machined Collar & Recessed Sapphire OLED Display Lens -->
+    <circle cx="150" cy="150" r="59.0" fill="url(#${uid}_collar)" stroke="rgba(255,255,255,0.2)" stroke-width="1.2"/>
     ${collarTicks.join('')}
-    <path d="M108,116 A53,53 0 0,1 188,112" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="0.95" stroke-linecap="round"/>
-    <circle cx="150" cy="150" r="55.5" fill="none" stroke="${accent}" stroke-opacity="0.64" stroke-width="1.35"/>
-    <circle cx="150" cy="150" r="53.6" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="0.6"/>
-    <circle cx="150" cy="150" r="52.5" fill="url(#${uid}_oled)" stroke="rgba(0,0,0,0.78)" stroke-width="1.4"/>
+    <path d="M108,116 A53,53 0 0,1 188,112" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="0.95" stroke-linecap="round"/>
+    <circle cx="150" cy="150" r="55.0" fill="none" stroke="${accent}" stroke-opacity="0.72" stroke-width="1.45"/>
+    <circle cx="150" cy="150" r="53.1" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="0.6"/>
+    <circle cx="150" cy="150" r="52.0" fill="url(#${uid}_oled)" stroke="rgba(0,0,0,0.78)" stroke-width="1.4"/>
+  </svg>`;
+}
+
+/**
+ * Lightweight miniature preview SVG for the Skin Selector cards so users see each skin's
+ * actual illustrated Deck A & Deck B jog covers before switching.
+ */
+export function buildMiniPlatterPreviewSvg(
+  deckId: DeckId,
+  skin: HardwareSkinSpec
+): string {
+  const accent = deckId === 'A' ? skin.deckAColor : skin.deckBColor;
+  const uid = `mini_${deckId}_${skin.id}`;
+  const coverArt = buildPlatterCoverArtSvg(deckId, skin, uid);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" class="sc-skin-platter-svg" aria-hidden="true">
+    <defs>
+      <clipPath id="${uid}_clip">
+        <circle cx="150" cy="150" r="128"/>
+      </clipPath>
+      ${coverArt.defs}
+    </defs>
+    <circle cx="150" cy="150" r="144" fill="${skin.bezelInner}" stroke="${accent}" stroke-width="10"/>
+    <g clip-path="url(#${uid}_clip)">
+      ${coverArt.layer}
+    </g>
+    <rect x="144" y="20" width="12" height="44" rx="6" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="150" cy="150" r="54" fill="${skin.labelBg}" stroke="${accent}" stroke-width="8"/>
+    <circle cx="150" cy="150" r="14" fill="${accent}"/>
   </svg>`;
 }
 
@@ -362,8 +916,14 @@ export function buildStaticPlatterSheenSvg(scope = 'main'): string {
   </svg>`;
 }
 
+const JOG_DNA_RGB_SCRATCH = new Uint8ClampedArray(3);
+const CUE_RING_COLORS: readonly string[] = ['#48E5FA', '#22D97F', '#FFB424', '#D966FF'];
+
 /**
  * Retina-crisp outer optical LED halo & beat-breathing ring around each jog wheel.
+ * Stage 3: Pre-renders the 72-segment circular 3-band RGB spectral DNA halo onto an
+ * OffscreenCanvas cache (rebuilt ONLY on track load / resize / tier change) and uses
+ * zero-allocation numeric dirty tracking on every rAF tick.
  */
 export class JogRingRenderer {
   private canvas: HTMLCanvasElement;
@@ -371,8 +931,32 @@ export class JogRingRenderer {
   private deckId: DeckId;
   private cssSize = 0;
   private dpr = 1;
-  private lastSignature = '';
   private ro: ResizeObserver | null = null;
+
+  // OffscreenCanvas cache for the static 72-segment circular 3-band RGB spectral DNA halo
+  private dnaSurface: OffscreenSurface | null = null;
+  private dnaCtx: Offscreen2DContext | null = null;
+  private dnaBakedSpec: SpectralWaveformData | null = null;
+  private dnaBakedSize = 0;
+  private dnaBakedDpr = 0;
+
+  // Zero-alloc primitive dirty signature fields
+  private forceRedraw = true;
+  private lastSkinId = '';
+  private lastAngleQ = -9999;
+  private lastProgQ = -1;
+  private lastSlipQ = -2;
+  private lastBeatQ = -1;
+  private lastLowQ = -1;
+  private lastHighQ = -1;
+  private lastLoopHash = -1;
+  private lastMarkersLen = -1;
+  private lastMixHash = -1;
+  private lastCueHash = -1;
+  private lastMacro = '';
+  private lastSpecRef: SpectralWaveformData | null = null;
+  private lastFlagsMask = -1;
+  private lastWarnHash = -1;
 
   constructor(canvas: HTMLCanvasElement, deckId: DeckId) {
     this.canvas = canvas;
@@ -383,7 +967,7 @@ export class JogRingRenderer {
     if (typeof ResizeObserver !== 'undefined') {
       this.ro = new ResizeObserver(() => {
         this.syncSize();
-        this.lastSignature = '';
+        this.forceRedraw = true;
       });
       this.ro.observe(canvas);
     }
@@ -392,16 +976,92 @@ export class JogRingRenderer {
   public syncSize(): void {
     const rect = this.canvas.getBoundingClientRect();
     const size = Math.max(80, Math.round(Math.min(rect.width || 240, rect.height || 240)));
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    if (size === this.cssSize && dpr === this.dpr) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, performanceGuard.maxDpr);
+    if (size === this.cssSize && Math.abs(dpr - this.dpr) < 0.01) return;
     this.cssSize = size;
     this.dpr = dpr;
-    this.canvas.width = Math.round(size * dpr);
-    this.canvas.height = Math.round(size * dpr);
+    this.canvas.width = Math.max(1, Math.round(size * dpr));
+    this.canvas.height = Math.max(1, Math.round(size * dpr));
+    this.dnaBakedSize = 0;
+    this.forceRedraw = true;
   }
 
   public invalidate(): void {
-    this.lastSignature = '';
+    this.dnaBakedSize = 0;
+    this.forceRedraw = true;
+  }
+
+  /**
+   * Pre-renders the 72-segment circular 3-band RGB spectral DNA halo into an OffscreenCanvas
+   * ONCE per track/size/DPR change (eliminates 72 stroke calls + 72 string allocs per frame).
+   */
+  private ensureDnaHaloCache(spectralData: SpectralWaveformData | null): void {
+    if (!spectralData || spectralData.bins <= 0) {
+      this.dnaBakedSpec = null;
+      return;
+    }
+    if (
+      this.dnaSurface &&
+      this.dnaBakedSpec === spectralData &&
+      this.dnaBakedSize === this.cssSize &&
+      Math.abs(this.dnaBakedDpr - this.dpr) < 0.01
+    ) {
+      return;
+    }
+
+    this.dnaBakedSpec = spectralData;
+    this.dnaBakedSize = this.cssSize;
+    this.dnaBakedDpr = this.dpr;
+
+    const pxSize = Math.max(1, Math.round(this.cssSize * this.dpr));
+    if (!this.dnaSurface || this.dnaSurface.width !== pxSize || this.dnaSurface.height !== pxSize) {
+      const created = createOffscreenSurface(pxSize, pxSize);
+      this.dnaSurface = created.surface;
+      this.dnaCtx = created.ctx;
+    }
+
+    const c = this.dnaCtx;
+    if (!c) return;
+
+    const w = this.cssSize;
+    const cx = w * 0.5;
+    const cy = w * 0.5;
+    const r = w * 0.5 - 4.5;
+    const innerBaseR = r - 4.8;
+    const startRad = -Math.PI * 0.5;
+    const segs = 72;
+    const stepRad = (Math.PI * 2) / segs;
+
+    c.save();
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.clearRect(0, 0, w, w);
+    c.lineCap = 'round';
+    c.lineWidth = 1.45;
+
+    for (let i = 0; i < segs; i++) {
+      const norm = (i + 0.5) / segs;
+      const idx = Math.min(spectralData.bins - 1, Math.floor(norm * spectralData.bins));
+      const p = spectralData.peak[idx];
+      if (p < 0.04) continue;
+      writeThreeBandRgb(
+        spectralData.low[idx],
+        spectralData.mid[idx],
+        spectralData.high[idx],
+        JOG_DNA_RGB_SCRATCH,
+        0
+      );
+      const aRad = startRad + i * stepRad;
+      const cos = Math.cos(aRad);
+      const sin = Math.sin(aRad);
+      const tickLen = 1.1 + p * 3.1;
+      c.beginPath();
+      c.moveTo(cx + cos * innerBaseR, cy + sin * innerBaseR);
+      c.lineTo(cx + cos * (innerBaseR - tickLen), cy + sin * (innerBaseR - tickLen));
+      c.strokeStyle = `rgb(${JOG_DNA_RGB_SCRATCH[0]},${JOG_DNA_RGB_SCRATCH[1]},${JOG_DNA_RGB_SCRATCH[2]})`;
+      c.globalAlpha = 0.54;
+      c.stroke();
+    }
+    c.restore();
   }
 
   public draw(
@@ -415,51 +1075,98 @@ export class JogRingRenderer {
     const ctx = this.ctx;
     if (!ctx || this.cssSize <= 0) return;
 
-    const progress = deck.duration > 0 ? deck.currentTime / deck.duration : 0;
-    const remainingSec =
-      deck.hasTrack && deck.duration > 0 ? Math.max(0, deck.duration - deck.currentTime) : 999;
+    const durSafe = deck.duration > 0 ? deck.duration : 0;
+    const progress = durSafe > 0 ? deck.currentTime / durSafe : 0;
+    const remainingSec = deck.hasTrack && durSafe > 0 ? Math.max(0, durSafe - deck.currentTime) : 999;
     const isUrgentWarn = deck.isPlaying && remainingSec < 10;
     const isSoonWarn = deck.isPlaying && remainingSec >= 10 && remainingSec < 22;
     const warnPhase =
       isUrgentWarn || isSoonWarn
-        ? Math.floor(((performance.now() * (isUrgentWarn ? 4.2 : 2.1)) / 1000) % 2 * 5)
+        ? Math.floor((((performance.now() * (isUrgentWarn ? 4.2 : 2.1)) / 1000) % 2) * 5)
         : 0;
-    const warnTier = isUrgentWarn ? 2 : isSoonWarn ? 1 : 0;
+    const warnHash = (isUrgentWarn ? 20 : isSoonWarn ? 10 : 0) + warnPhase;
+
     const angleQ = Math.round(deck.jogAngle * 2);
     const progQ = Math.round(progress * 320);
     const beatQ = deck.isPlaying ? Math.round(deck.beatPhase * 16) : 0;
     const lowQ = deck.isPlaying ? Math.round(deck.liveBands.low * 8) : 0;
     const highQ = deck.isPlaying ? Math.round(deck.liveBands.high * 8) : 0;
-    const loopQ = deck.loopBeats > 0 ? 1 : 0;
-    const durSafe = deck.duration > 0 ? deck.duration : 0;
-    const loopBoundsSig =
+    const loopHash =
       deck.loopBeats > 0 && durSafe > 0 && deck.loopEndSec > deck.loopStartSec
-        ? `${Math.round((deck.loopStartSec / durSafe) * 320)}:${Math.round(
-            (deck.loopEndSec / durSafe) * 320
-          )}`
-        : '0';
-    const slipProg = deck.duration > 0 ? deck.slipAnchorTime / deck.duration : 0;
+        ? (Math.round((deck.loopStartSec / durSafe) * 320) * 512 +
+            Math.round((deck.loopEndSec / durSafe) * 320) +
+            1) |
+          0
+        : 0;
+    const slipProg = durSafe > 0 ? deck.slipAnchorTime / durSafe : 0;
     const slipQ = deck.slipMode && (deck.loopBeats > 0 || isTouched) ? Math.round(slipProg * 320) : -1;
     const markers = deck.phraseMarkers;
     const macroSig = deck.transitionMacro ?? '';
-    const specBins = spectralData ? spectralData.bins : 0;
-    const hcSig =
+
+    const cues = deck.hotCues;
+    const cueHash =
       durSafe > 0
-        ? deck.hotCues.map((c) => (c !== null ? Math.round((c / durSafe) * 320) : -1)).join(',')
-        : '-1';
+        ? (((cues[0] === null ? -1 : Math.round((cues[0] / durSafe) * 320)) * 31 +
+            (cues[1] === null ? -1 : Math.round((cues[1] / durSafe) * 320)) * 17 +
+            (cues[2] === null ? -1 : Math.round((cues[2] / durSafe) * 320)) * 7 +
+            (cues[3] === null ? -1 : Math.round((cues[3] / durSafe) * 320))) |
+            0)
+        : -1;
     const mixInQ = durSafe > 0 && deck.mixInSec > 0 ? Math.round((deck.mixInSec / durSafe) * 320) : -1;
     const mixOutQ = durSafe > 0 && deck.mixOutSec > 0 ? Math.round((deck.mixOutSec / durSafe) * 320) : -1;
-    const sig = `${skin.id}|${angleQ}|${progQ}|${slipQ}|${beatQ}|${lowQ}|${highQ}|${loopQ}:${loopBoundsSig}|${markers.length}|${mixInQ}:${mixOutQ}|${hcSig}|${macroSig}|${specBins}|${
-      isTouched ? 1 : 0
-    }|${isRimNudge ? 1 : 0}|${isNeedleMode ? 1 : 0}|${warnTier}:${warnPhase}|${deck.isPlaying ? 1 : 0}|${this.cssSize}`;
+    const mixHash = (mixInQ * 512 + mixOutQ) | 0;
 
-    if (sig === this.lastSignature) return;
-    this.lastSignature = sig;
+    const flagsMask =
+      (isTouched ? 1 : 0) |
+      (isRimNudge ? 2 : 0) |
+      (isNeedleMode ? 4 : 0) |
+      (deck.isPlaying ? 8 : 0) |
+      (deck.hasTrack ? 16 : 0) |
+      (performanceGuard.enableBloom ? 32 : 0);
+
+    if (
+      !this.forceRedraw &&
+      skin.id === this.lastSkinId &&
+      angleQ === this.lastAngleQ &&
+      progQ === this.lastProgQ &&
+      slipQ === this.lastSlipQ &&
+      beatQ === this.lastBeatQ &&
+      lowQ === this.lastLowQ &&
+      highQ === this.lastHighQ &&
+      loopHash === this.lastLoopHash &&
+      markers.length === this.lastMarkersLen &&
+      mixHash === this.lastMixHash &&
+      cueHash === this.lastCueHash &&
+      macroSig === this.lastMacro &&
+      spectralData === this.lastSpecRef &&
+      flagsMask === this.lastFlagsMask &&
+      warnHash === this.lastWarnHash
+    ) {
+      return;
+    }
+
+    this.forceRedraw = false;
+    this.lastSkinId = skin.id;
+    this.lastAngleQ = angleQ;
+    this.lastProgQ = progQ;
+    this.lastSlipQ = slipQ;
+    this.lastBeatQ = beatQ;
+    this.lastLowQ = lowQ;
+    this.lastHighQ = highQ;
+    this.lastLoopHash = loopHash;
+    this.lastMarkersLen = markers.length;
+    this.lastMixHash = mixHash;
+    this.lastCueHash = cueHash;
+    this.lastMacro = macroSig;
+    this.lastSpecRef = spectralData;
+    this.lastFlagsMask = flagsMask;
+    this.lastWarnHash = warnHash;
 
     const w = this.cssSize;
     const cx = w * 0.5;
     const cy = w * 0.5;
     const r = w * 0.5 - 4.5;
+    const bloom = performanceGuard.enableBloom;
     const accent = this.deckId === 'A' ? skin.deckAColor : skin.deckBColor;
     const warnFlash = warnPhase >= 2;
     const activeStroke =
@@ -490,47 +1197,26 @@ export class JogRingRenderer {
 
     const startRad = -Math.PI * 0.5;
 
-    // 72-segment circular 3-band spectral DNA halo tucked just inside the progress ring
+    // Single GPU blit of the OffscreenCanvas pre-rendered 72-segment 3-band RGB spectral DNA halo
     if (deck.hasTrack && spectralData && spectralData.bins > 0) {
-      const segs = 72;
-      const stepRad = (Math.PI * 2) / segs;
-      const innerBaseR = r - 4.8;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < segs; i++) {
-        const norm = (i + 0.5) / segs;
-        const idx = Math.min(spectralData.bins - 1, Math.floor(norm * spectralData.bins));
-        const l = spectralData.low[idx];
-        const m = spectralData.mid[idx];
-        const h = spectralData.high[idx];
-        const p = spectralData.peak[idx];
-        if (p < 0.04) continue;
-        const [sr, sg, sb] = spectralRgbTuple(l, m, h);
-        const aRad = startRad + i * stepRad;
-        const cos = Math.cos(aRad);
-        const sin = Math.sin(aRad);
-        const tickLen = 1.1 + p * 3.1;
-        const isPassed = norm <= progress;
-        ctx.beginPath();
-        ctx.moveTo(cx + cos * innerBaseR, cy + sin * innerBaseR);
-        ctx.lineTo(cx + cos * (innerBaseR - tickLen), cy + sin * (innerBaseR - tickLen));
-        ctx.strokeStyle = `rgb(${sr},${sg},${sb})`;
-        ctx.globalAlpha = isPassed ? 0.58 : 0.24;
-        ctx.lineWidth = 1.45;
-        ctx.stroke();
+      this.ensureDnaHaloCache(spectralData);
+      if (this.dnaSurface) {
+        ctx.drawImage(this.dnaSurface, 0, 0, w, w);
       }
-      ctx.globalAlpha = 1;
     }
 
-    // Track progress arc with multi-pass optical bloom (zero expensive shadowBlur!)
+    // Track progress arc
     if (progress > 0.002) {
       const endRad = startRad + progress * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, startRad, endRad);
-      ctx.strokeStyle = activeStroke;
-      ctx.globalAlpha = 0.24 + (deck.isPlaying ? deck.liveBands.low * 0.16 : 0);
-      ctx.lineWidth = 8.5;
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      if (bloom) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, startRad, endRad);
+        ctx.strokeStyle = activeStroke;
+        ctx.globalAlpha = 0.24 + (deck.isPlaying ? deck.liveBands.low * 0.16 : 0);
+        ctx.lineWidth = 8.5;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
 
       ctx.beginPath();
       ctx.arc(cx, cy, r, startRad, endRad);
@@ -541,20 +1227,22 @@ export class JogRingRenderer {
       ctx.stroke();
     }
 
-    // Circular Amber Loop Bracket Arc (CDJ-3000 spatial loop boundary visualization)
+    // Circular Amber Loop Bracket Arc
     if (deck.hasTrack && deck.loopBeats > 0 && durSafe > 0 && deck.loopEndSec > deck.loopStartSec) {
       const ls01 = Math.max(0, Math.min(1, deck.loopStartSec / durSafe));
       const le01 = Math.max(ls01 + 0.005, Math.min(1, deck.loopEndSec / durSafe));
       const lsRad = startRad + ls01 * Math.PI * 2;
       const leRad = startRad + le01 * Math.PI * 2;
 
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, lsRad, leRad);
-      ctx.strokeStyle = '#FFB424';
-      ctx.globalAlpha = 0.34;
-      ctx.lineWidth = 8.4;
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      if (bloom) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, lsRad, leRad);
+        ctx.strokeStyle = '#FFB424';
+        ctx.globalAlpha = 0.34;
+        ctx.lineWidth = 8.4;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
 
       ctx.beginPath();
       ctx.arc(cx, cy, r, lsRad, leRad);
@@ -564,31 +1252,34 @@ export class JogRingRenderer {
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      for (const bRad of [lsRad, leRad]) {
+      ctx.strokeStyle = '#FFF3C4';
+      ctx.globalAlpha = 0.95;
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = 'round';
+      for (let b = 0; b < 2; b++) {
+        const bRad = b === 0 ? lsRad : leRad;
         const bCos = Math.cos(bRad);
         const bSin = Math.sin(bRad);
         ctx.beginPath();
         ctx.moveTo(cx + bCos * (r - 4.1), cy + bSin * (r - 4.1));
         ctx.lineTo(cx + bCos * (r + 4.1), cy + bSin * (r + 4.1));
-        ctx.strokeStyle = '#FFF3C4';
-        ctx.globalAlpha = 0.95;
-        ctx.lineWidth = 1.9;
-        ctx.lineCap = 'round';
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
 
-    // Slip Mode ghost anchor indicator: shows real-time timeline advancing behind loops or scratches
-    if (deck.hasTrack && deck.slipMode && (deck.loopBeats > 0 || isTouched) && deck.duration > 0) {
+    // Slip Mode ghost anchor indicator
+    if (deck.hasTrack && deck.slipMode && (deck.loopBeats > 0 || isTouched) && durSafe > 0) {
       const slipRad = startRad + slipProg * Math.PI * 2;
       const sx = cx + Math.cos(slipRad) * r;
       const sy = cy + Math.sin(slipRad) * r;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.globalAlpha = 0.28;
-      ctx.fill();
+      if (bloom) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.globalAlpha = 0.28;
+        ctx.fill();
+      }
       ctx.beginPath();
       ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
       ctx.fillStyle = '#FFFFFF';
@@ -596,7 +1287,7 @@ export class JogRingRenderer {
       ctx.fill();
     }
 
-    // Structural Phrase & Drop Optical Landmarks on the LED Ring (Zero Waveform Clutter)
+    // Structural Phrase & Drop Optical Landmarks
     if (deck.hasTrack && markers.length > 0) {
       const progRad = startRad + progress * Math.PI * 2;
       for (let i = 0; i < markers.length; i++) {
@@ -620,7 +1311,6 @@ export class JogRingRenderer {
         }
 
         if (m.type === 'drop') {
-          // Luminous amber-gold radial drop tick + optical node
           ctx.beginPath();
           ctx.moveTo(cx + cos * (r - 3.1), cy + sin * (r - 3.1));
           ctx.lineTo(cx + cos * (r + 3.1), cy + sin * (r + 3.1));
@@ -631,11 +1321,13 @@ export class JogRingRenderer {
           ctx.stroke();
 
           const dotR = isApproaching ? 3.1 : 2.1;
-          ctx.beginPath();
-          ctx.arc(cx + cos * r, cy + sin * r, dotR + 2.4, 0, Math.PI * 2);
-          ctx.fillStyle = '#FFB424';
-          ctx.globalAlpha = isApproaching ? 0.34 : 0.16;
-          ctx.fill();
+          if (bloom) {
+            ctx.beginPath();
+            ctx.arc(cx + cos * r, cy + sin * r, dotR + 2.4, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFB424';
+            ctx.globalAlpha = isApproaching ? 0.34 : 0.16;
+            ctx.fill();
+          }
 
           ctx.beginPath();
           ctx.arc(cx + cos * r, cy + sin * r, dotR, 0, Math.PI * 2);
@@ -649,7 +1341,6 @@ export class JogRingRenderer {
           ctx.globalAlpha = isPassed ? 0.72 : 0.48;
           ctx.fill();
         } else {
-          // intro / outro structural phrase boundary tick
           ctx.beginPath();
           ctx.moveTo(cx + cos * (r - 2.6), cy + sin * (r - 2.6));
           ctx.lineTo(cx + cos * (r + 2.6), cy + sin * (r + 2.6));
@@ -662,24 +1353,25 @@ export class JogRingRenderer {
       }
     }
 
-    // Hot Cue 1..4 Optical Ring Pips (CDJ-3000 Jog Halo Markers)
+    // Hot Cue 1..4 Optical Ring Pips
     if (deck.hasTrack && durSafe > 0) {
-      const cueColors = ['#48E5FA', '#22D97F', '#FFB424', '#D966FF'];
       for (let i = 0; i < 4; i++) {
-        const cueSec = deck.hotCues[i];
+        const cueSec = cues[i];
         if (cueSec === null || cueSec === undefined) continue;
         const pos01 = Math.max(0, Math.min(1, cueSec / durSafe));
         const cRad = startRad + pos01 * Math.PI * 2;
         const hx = cx + Math.cos(cRad) * r;
         const hy = cy + Math.sin(cRad) * r;
         const approaching = Math.abs(pos01 - progress) < 0.025;
-        const col = cueColors[i];
+        const col = CUE_RING_COLORS[i];
 
-        ctx.beginPath();
-        ctx.arc(hx, hy, approaching ? 5.2 : 3.8, 0, Math.PI * 2);
-        ctx.fillStyle = col;
-        ctx.globalAlpha = approaching ? 0.36 : 0.2;
-        ctx.fill();
+        if (bloom) {
+          ctx.beginPath();
+          ctx.arc(hx, hy, approaching ? 5.2 : 3.8, 0, Math.PI * 2);
+          ctx.fillStyle = col;
+          ctx.globalAlpha = approaching ? 0.36 : 0.2;
+          ctx.fill();
+        }
 
         ctx.beginPath();
         ctx.arc(hx, hy, approaching ? 2.8 : 2.1, 0, Math.PI * 2);
@@ -689,7 +1381,7 @@ export class JogRingRenderer {
       }
     }
 
-    // Mix-In / Mix-Out subtle optical bracket ticks on the outer track
+    // Mix-In / Mix-Out bracket ticks
     if (deck.hasTrack && durSafe > 0) {
       if (deck.mixInSec > 0.5) {
         const miRad = startRad + Math.max(0, Math.min(1, deck.mixInSec / durSafe)) * Math.PI * 2;
@@ -719,7 +1411,7 @@ export class JogRingRenderer {
       }
     }
 
-    // Bright rotating comet arc locked to platter rotation
+    // Rotating comet arc locked to platter rotation
     const headRad = startRad + (deck.jogAngle * Math.PI) / 180;
     const span = isTouched ? 0.42 : isRimNudge ? 0.36 : deck.isPlaying ? 0.26 + deck.liveBands.high * 0.09 : 0.15;
     const cometColor = isTouched ? '#FFB020' : activeStroke;
@@ -734,13 +1426,15 @@ export class JogRingRenderer {
       ctx.stroke();
     }
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, headRad - span, headRad + span);
-    ctx.strokeStyle = cometColor;
-    ctx.globalAlpha = 0.30 + (deck.isPlaying ? deck.liveBands.low * 0.18 : 0);
-    ctx.lineWidth = 10.5;
-    ctx.lineCap = 'round';
-    ctx.stroke();
+    if (bloom) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, headRad - span, headRad + span);
+      ctx.strokeStyle = cometColor;
+      ctx.globalAlpha = 0.30 + (deck.isPlaying ? deck.liveBands.low * 0.18 : 0);
+      ctx.lineWidth = 10.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
 
     ctx.beginPath();
     ctx.arc(cx, cy, r, headRad - span, headRad + span);
@@ -750,7 +1444,7 @@ export class JogRingRenderer {
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Crisp white specular hot-tip & high-frequency glint at exact needle angle
+    // Specular hot-tip at exact needle angle
     ctx.beginPath();
     ctx.arc(cx, cy, r, headRad - 0.048, headRad + 0.048);
     ctx.strokeStyle = '#FFFFFF';
@@ -759,13 +1453,13 @@ export class JogRingRenderer {
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Beat- & sub-bass locked optical pulse halo + 12-o'clock downbeat strobe pip
+    // Beat-locked pulse halo & downbeat strobe pip
     if (deck.isPlaying) {
       const pulse = Math.max(
         Math.pow(Math.max(0, 1 - deck.beatPhase * 2.8), 1.8),
         deck.liveBands.low * 0.7
       );
-      if (pulse > 0.02) {
+      if (pulse > 0.02 && bloom) {
         ctx.beginPath();
         ctx.arc(cx, cy, r - 3.6, 0, Math.PI * 2);
         ctx.strokeStyle = activeStroke;
@@ -775,11 +1469,13 @@ export class JogRingRenderer {
       }
       if (deck.beatPhase < 0.15) {
         const beatGlow = 1 - deck.beatPhase / 0.15;
-        ctx.beginPath();
-        ctx.arc(cx, cy - r, 4.4 + beatGlow * 2.4, 0, Math.PI * 2);
-        ctx.fillStyle = activeStroke;
-        ctx.globalAlpha = 0.24 + beatGlow * 0.28;
-        ctx.fill();
+        if (bloom) {
+          ctx.beginPath();
+          ctx.arc(cx, cy - r, 4.4 + beatGlow * 2.4, 0, Math.PI * 2);
+          ctx.fillStyle = activeStroke;
+          ctx.globalAlpha = 0.24 + beatGlow * 0.28;
+          ctx.fill();
+        }
 
         ctx.beginPath();
         ctx.arc(cx, cy - r, 2.0 + beatGlow * 1.35, 0, Math.PI * 2);
@@ -796,5 +1492,12 @@ export class JogRingRenderer {
   public dispose(): void {
     this.ro?.disconnect();
     this.ro = null;
+    if (this.dnaSurface) {
+      this.dnaSurface.width = 1;
+      this.dnaSurface.height = 1;
+    }
+    this.dnaSurface = null;
+    this.dnaCtx = null;
+    this.dnaBakedSpec = null;
   }
 }
