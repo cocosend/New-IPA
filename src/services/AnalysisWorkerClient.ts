@@ -14,12 +14,18 @@ import {
   runUnifiedTrackAnalysis,
   type UnifiedTrackAnalysis,
 } from '../audio/dsp/trackAnalysisCore';
+import {
+  computeAnalysisStride,
+  createMonoAnalysisAccumulator,
+  parseRiffWavHeader,
+  streamDecodeWavIntoChannels,
+  streamExtractMonoAnalysisPcm,
+} from '../audio/dsp/wavStreamDecoder';
 import { AnalysisCacheDB, computeFileSignature } from '../storage/AnalysisCacheDB';
 import type {
   AnalysisWorkerRequest,
   AnalysisWorkerResponse,
   AnalyzePcmResponse,
-  DecodeWavResponse,
 } from '../workers/analysis.worker';
 
 export interface LoadedTrackPayload {
@@ -33,12 +39,6 @@ export interface LoadedTrackPayload {
 interface PendingJob {
   resolve: (res: AnalysisWorkerResponse) => void;
   reject: (err: Error) => void;
-}
-
-function hasRiffWavMagic(header: ArrayBuffer): boolean {
-  if (header.byteLength < 12) return false;
-  const view = new DataView(header);
-  return view.getUint32(0, false) === 0x52494646 && view.getUint32(8, false) === 0x57415645;
 }
 
 function stripId3Header(arr: ArrayBuffer): ArrayBuffer | null {
@@ -71,8 +71,8 @@ function decodeAudioNative(ctx: AudioContext, arr: ArrayBuffer): Promise<AudioBu
 }
 
 /**
- * Downsamples an AudioBuffer into lightweight <=22050 Hz planar Float32Arrays (~2–4 MB)
- * for zero-copy Transferable analysis in AnalysisWorker without detaching the AudioBuffer.
+ * Downsamples an AudioBuffer into a SINGLE compact <=24 kHz mono Float32Array
+ * (~9–19 MB vs ~80 MB full stereo) for zero-copy Transferable analysis in AnalysisWorker.
  */
 function extractAnalysisPcmCopy(buffer: AudioBuffer): {
   ch0: Float32Array;
@@ -80,12 +80,18 @@ function extractAnalysisPcmCopy(buffer: AudioBuffer): {
   sampleRate: number;
 } {
   const srcSr = Math.max(8000, buffer.sampleRate || 44100);
-  const stride = srcSr > 28000 ? 2 : 1;
+  const stride = computeAnalysisStride(srcSr);
   const outSr = srcSr / stride;
   const src0 = buffer.getChannelData(0);
-  const outLen = Math.ceil(src0.length / stride);
+  const outLen = Math.max(1, Math.ceil(src0.length / stride));
   const ch0 = new Float32Array(outLen);
-  if (stride === 1) {
+
+  if (buffer.numberOfChannels > 1) {
+    const src1 = buffer.getChannelData(1);
+    for (let i = 0, o = 0; i < src0.length; i += stride, o++) {
+      ch0[o] = (src0[i] + src1[i]) * 0.5;
+    }
+  } else if (stride === 1) {
     ch0.set(src0);
   } else {
     for (let i = 0, o = 0; i < src0.length; i += stride, o++) {
@@ -93,20 +99,7 @@ function extractAnalysisPcmCopy(buffer: AudioBuffer): {
     }
   }
 
-  let ch1: Float32Array | null = null;
-  if (buffer.numberOfChannels > 1) {
-    const src1 = buffer.getChannelData(1);
-    ch1 = new Float32Array(outLen);
-    if (stride === 1) {
-      ch1.set(src1);
-    } else {
-      for (let i = 0, o = 0; i < src1.length; i += stride, o++) {
-        ch1[o] = src1[i];
-      }
-    }
-  }
-
-  return { ch0, ch1, sampleRate: outSr };
+  return { ch0, ch1: null, sampleRate: outSr };
 }
 
 export class AnalysisWorkerClient {
@@ -219,61 +212,48 @@ export class AnalysisWorkerClient {
       audioCore.prepareMemoryForIncomingWav(targetDeckId, targetIsIdle);
     }
 
-    // Check first 12 bytes to detect RIFF WAV without reading whole file twice
-    const magicBuf = await file.slice(0, 12).arrayBuffer();
-    const isWav = hasRiffWavMagic(magicBuf);
+    // Zero-duplication streaming RIFF WAV path:
+    // Reads only 2 MB frame-aligned chunks from File.slice() directly into a SINGLE
+    // pre-allocated AudioBuffer (eliminates 2.5x–3x RAM spikes on 30–60 MB WAVs on iOS Safari).
+    const wavHeader = await parseRiffWavHeader(file);
+    if (wavHeader) {
+      const buffer = ctx.createBuffer(
+        wavHeader.outChannels,
+        wavHeader.frameCount,
+        wavHeader.sampleRate
+      );
+      const dst0 = buffer.getChannelData(0);
+      const dst1 = wavHeader.outChannels > 1 ? buffer.getChannelData(1) : null;
+      const monoAcc = cachedAnalysis
+        ? null
+        : createMonoAnalysisAccumulator(wavHeader.frameCount, wavHeader.sampleRate);
 
-    if (isWav) {
-      const rawBuffer = await file.arrayBuffer();
-      const worker = this.ensureWorker();
-      if (worker) {
-        const res = await this.postToWorker<DecodeWavResponse>(
-          {
-            type: 'decode-wav',
-            requestId: this.nextRequestId++,
-            rawBuffer,
-            needAnalysis: !cachedAnalysis,
-            returnPcm: true,
-          },
-          [rawBuffer]
-        );
+      await streamDecodeWavIntoChannels(file, wavHeader, dst0, dst1, monoAcc);
 
-        if (res.ok && res.ch0) {
-          const channels = res.ch1 ? [res.ch0, res.ch1] : [res.ch0];
-          const buffer = audioCore.createAudioBufferFromChannels(channels, res.sampleRate);
-          const analysis =
-            cachedAnalysis ??
-            res.analysis ??
-            (await this.analyzeAudioBufferOffThread(buffer));
+      const analysis =
+        cachedAnalysis ??
+        (monoAcc
+          ? await this.analyzeMonoPcmOffThread(
+              monoAcc.out,
+              monoAcc.sampleRate,
+              wavHeader.durationSec
+            )
+          : await this.analyzeAudioBufferOffThread(buffer));
 
-          if (!cachedAnalysis) {
-            await this.cache.set(signature, analysis);
-          }
-
-          return {
-            signature,
-            buffer,
-            analysis,
-            fromAnalysisCache: Boolean(cachedAnalysis),
-            fromBufferPool: false,
-          };
-        }
-        // Fallback if WAV had non-PCM codec (e.g. ADPCM): re-read and decode natively
-        const retryBuf = await file.arrayBuffer();
-        const decoded = await decodeAudioNative(ctx, retryBuf);
-        const analysis = cachedAnalysis ?? (await this.analyzeAudioBufferOffThread(decoded));
-        if (!cachedAnalysis) await this.cache.set(signature, analysis);
-        return {
-          signature,
-          buffer: decoded,
-          analysis,
-          fromAnalysisCache: Boolean(cachedAnalysis),
-          fromBufferPool: false,
-        };
+      if (!cachedAnalysis) {
+        await this.cache.set(signature, analysis);
       }
+
+      return {
+        signature,
+        buffer,
+        analysis,
+        fromAnalysisCache: Boolean(cachedAnalysis),
+        fromBufferPool: false,
+      };
     }
 
-    // Compressed audio path (MP3 / FLAC / M4A / OGG / AAC) or Worker fallback
+    // Compressed audio path (MP3 / FLAC / M4A / OGG / AAC) or non-PCM WAV codec (e.g. ADPCM)
     const rawBuffer = await file.arrayBuffer();
     let decoded: AudioBuffer;
     let backupForId3: ArrayBuffer | null = null;
@@ -322,8 +302,9 @@ export class AnalysisWorkerClient {
   /**
    * Lightweight metadata/analysis scan for background AutoSet queue curation.
    * - Hits IndexedDB first (instant, 0 decode).
-   * - For WAV files: runs entirely in AnalysisWorker with returnPcm=false (NEVER allocates AudioBuffer on main thread!).
-   * - For compressed files: decodes temporarily, extracts downsampled PCM to Worker, releases immediately.
+   * - For WAV files: streams 2 MB chunks directly into a compact <=24 kHz mono buffer (~9–19 MB)
+   *   and transfers it to AnalysisWorker (NEVER allocates an 80 MB AudioBuffer or full raw ArrayBuffer!).
+   * - For compressed files: decodes temporarily, extracts mono PCM to Worker, releases immediately.
    */
   public async analyzeMetadataOnly(
     file: File,
@@ -335,23 +316,16 @@ export class AnalysisWorkerClient {
       return { signature, analysis: cached };
     }
 
-    const magicBuf = await file.slice(0, 12).arrayBuffer();
-    if (hasRiffWavMagic(magicBuf) && this.ensureWorker()) {
-      const rawBuffer = await file.arrayBuffer();
-      const res = await this.postToWorker<DecodeWavResponse>(
-        {
-          type: 'decode-wav',
-          requestId: this.nextRequestId++,
-          rawBuffer,
-          needAnalysis: true,
-          returnPcm: false,
-        },
-        [rawBuffer]
+    const wavHeader = await parseRiffWavHeader(file);
+    if (wavHeader) {
+      const mono = await streamExtractMonoAnalysisPcm(file, wavHeader);
+      const analysis = await this.analyzeMonoPcmOffThread(
+        mono.out,
+        mono.sampleRate,
+        wavHeader.durationSec
       );
-      if (res.ok && res.analysis) {
-        await this.cache.set(signature, res.analysis);
-        return { signature, analysis: res.analysis };
-      }
+      await this.cache.set(signature, analysis);
+      return { signature, analysis };
     }
 
     const ctx = await audioCore.init();
@@ -362,23 +336,24 @@ export class AnalysisWorkerClient {
     return { signature, analysis };
   }
 
-  private async analyzeAudioBufferOffThread(buffer: AudioBuffer): Promise<UnifiedTrackAnalysis> {
-    const { ch0, ch1, sampleRate } = extractAnalysisPcmCopy(buffer);
+  private async analyzeMonoPcmOffThread(
+    ch0: Float32Array,
+    sampleRate: number,
+    durationSec: number
+  ): Promise<UnifiedTrackAnalysis> {
     const worker = this.ensureWorker();
     if (worker) {
       try {
-        const transfers: Transferable[] = [ch0.buffer];
-        if (ch1) transfers.push(ch1.buffer);
         const res = await this.postToWorker<AnalyzePcmResponse>(
           {
             type: 'analyze-pcm',
             requestId: this.nextRequestId++,
             ch0,
-            ch1,
+            ch1: null,
             sampleRate,
-            durationSec: buffer.duration,
+            durationSec,
           },
-          transfers
+          [ch0.buffer]
         );
         if (res.ok && res.analysis) {
           return res.analysis;
@@ -387,7 +362,12 @@ export class AnalysisWorkerClient {
         // Fallback below if worker errored
       }
     }
-    return runUnifiedTrackAnalysis(ch0, ch1 ?? ch0, sampleRate, buffer.duration);
+    return runUnifiedTrackAnalysis(ch0, ch0, sampleRate, durationSec);
+  }
+
+  private async analyzeAudioBufferOffThread(buffer: AudioBuffer): Promise<UnifiedTrackAnalysis> {
+    const { ch0, sampleRate } = extractAnalysisPcmCopy(buffer);
+    return this.analyzeMonoPcmOffThread(ch0, sampleRate, buffer.duration);
   }
 
   public dispose(): void {

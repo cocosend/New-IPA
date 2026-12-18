@@ -105,9 +105,13 @@ export class AudioCore {
   };
 
   constructor() {
-    // Tighter RAM ceiling on iOS Safari / mobile WebKit (155 MB) vs desktop (280 MB)
+    // On mobile WebKit / iOS Safari, cap strictly to 2 buffers (Deck A + Deck B, 0 unpinned reserve)
+    // so an extra 80 MB decoded WAV never pushes the tab into Jetsam OOM reload.
     const isConstrained = detectMobileMemoryConstrained();
-    this.wavPool = new WavBufferPool(3, (isConstrained ? 155 : 280) * 1024 * 1024);
+    this.wavPool = new WavBufferPool(
+      isConstrained ? 2 : 3,
+      (isConstrained ? 175 : 280) * 1024 * 1024
+    );
     this.scheduler = new LookaheadScheduler(() => this.ctx);
   }
 

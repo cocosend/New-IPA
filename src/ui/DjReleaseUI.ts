@@ -1969,20 +1969,29 @@ export class DjReleaseUI {
     const count = await this.engine.startAutoSetFromFiles(audioFiles);
     if (count > 0) {
       this.showToast(`LIVE SET ON AIR · ${count} tracks queued`);
-      // Save imported tracks to local Crate with accurate metadata for Deck A & B
+      // Persist imported tracks to local Crate sequentially (zero-copy Blob storage)
+      // so IndexedDB writes never stampede RAM while Deck A/B audio is active.
       const dA = this.engine.state.decks.A;
       const dB = this.engine.state.decks.B;
-      for (let i = 0; i < audioFiles.length; i++) {
-        const f = audioFiles[i];
-        const ext = f.name.split('.').pop()?.toUpperCase() || 'AUDIO';
-        const deckMeta = i === 0 && dA.hasTrack ? dA : i === 1 && dB.hasTrack ? dB : null;
-        void this.crate.saveTrack(f, {
-          format: deckMeta?.fileFormat ?? ext,
-          bpm: deckMeta?.originalBpm ?? 0,
-          key: deckMeta?.camelotKey ?? '--',
-          duration: deckMeta?.duration ?? 0,
-        });
-      }
+      const metaA = dA.hasTrack
+        ? { format: dA.fileFormat, bpm: dA.originalBpm, key: dA.camelotKey, duration: dA.duration }
+        : null;
+      const metaB = dB.hasTrack
+        ? { format: dB.fileFormat, bpm: dB.originalBpm, key: dB.camelotKey, duration: dB.duration }
+        : null;
+      void (async () => {
+        for (let i = 0; i < audioFiles.length; i++) {
+          const f = audioFiles[i];
+          const ext = f.name.split('.').pop()?.toUpperCase() || 'AUDIO';
+          const deckMeta = i === 0 ? metaA : i === 1 ? metaB : null;
+          await this.crate.saveTrack(f, {
+            format: deckMeta?.format ?? ext,
+            bpm: deckMeta?.bpm ?? 0,
+            key: deckMeta?.key ?? '--',
+            duration: deckMeta?.duration ?? 0,
+          });
+        }
+      })();
     } else {
       this.showToast('Could not start Live Set');
     }

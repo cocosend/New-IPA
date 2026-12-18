@@ -38,6 +38,7 @@ function isStoredBinaryPayload(val: unknown): val is StoredBinaryPayload {
 export class LocalCrateService {
   private dbPromise: Promise<IDBDatabase> | null = null;
   private hydratePromise: Promise<void> | null = null;
+  private writeQueue: Promise<unknown> = Promise.resolve();
   private listeners = new Set<LocalCrateListener>();
 
   public state: LocalCrateState = {
@@ -49,6 +50,15 @@ export class LocalCrateService {
 
   constructor() {
     void this.hydrate();
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.writeQueue.then(task, task);
+    this.writeQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
   }
 
   public subscribe(listener: LocalCrateListener): () => void {
@@ -131,29 +141,66 @@ export class LocalCrateService {
     return this.hydratePromise;
   }
 
-  public async saveTrack(
+  public saveTrack(
     file: File,
     meta: { format: string; bpm: number; key: string; duration: number }
   ): Promise<LocalCrateItemMeta | null> {
-    const existing = this.state.items.find(
-      (it) =>
-        it.kind === 'track' &&
-        it.name.toLowerCase() === file.name.toLowerCase() &&
-        it.size === file.size
-    );
-    const record: LocalCrateItemMeta = {
-      id: existing?.id ?? makeId(),
-      kind: 'track',
-      name: file.name,
-      mimeType: file.type || 'audio/wav',
-      format: meta.format || 'AUDIO',
-      size: file.size,
-      bpm: Number(meta.bpm.toFixed(1)),
-      key: meta.key,
-      duration: meta.duration,
-      createdAt: new Date().toISOString(),
-    };
-    return this.putRecord(record, file);
+    return this.enqueueWrite(async () => {
+      if (this.hydratePromise) {
+        await this.hydratePromise;
+      }
+
+      const existing = this.state.items.find(
+        (it) =>
+          it.kind === 'track' &&
+          it.name.toLowerCase() === file.name.toLowerCase() &&
+          it.size === file.size
+      );
+
+      // Zero-I/O deduplication: if the exact file already exists in Crate, update metadata ONLY
+      // instead of rewriting a 40–60 MB WAV blob into IndexedDB again.
+      if (existing) {
+        const updated: LocalCrateItemMeta = {
+          ...existing,
+          format: meta.format || existing.format,
+          bpm: meta.bpm > 0 ? Number(meta.bpm.toFixed(1)) : existing.bpm,
+          key: meta.key && meta.key !== '--' ? meta.key : existing.key,
+          duration: meta.duration > 0 ? meta.duration : existing.duration,
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          const db = await this.openDb();
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_META, 'readwrite');
+            tx.objectStore(STORE_META).put(updated);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+          const next = this.state.items.filter((it) => it.id !== updated.id);
+          next.unshift(updated);
+          this.state.items = next;
+          this.state.errorMessage = null;
+          this.notify();
+        } catch {
+          // ignore metadata refresh failure
+        }
+        return updated;
+      }
+
+      const record: LocalCrateItemMeta = {
+        id: makeId(),
+        kind: 'track',
+        name: file.name,
+        mimeType: file.type || 'audio/wav',
+        format: meta.format || 'AUDIO',
+        size: file.size,
+        bpm: Number(meta.bpm.toFixed(1)),
+        key: meta.key,
+        duration: meta.duration,
+        createdAt: new Date().toISOString(),
+      };
+      return this.putRecord(record, file);
+    });
   }
 
   public async updateTrackMetaByFile(
@@ -205,24 +252,26 @@ export class LocalCrateService {
     }
   }
 
-  public async saveMix(
+  public saveMix(
     name: string,
     blob: Blob,
     bpm: number,
     duration: number
   ): Promise<LocalCrateItemMeta | null> {
-    const record: LocalCrateItemMeta = {
-      id: makeId(),
-      kind: 'mix',
-      name,
-      mimeType: blob.type || 'audio/wav',
-      format: 'WAV',
-      size: blob.size,
-      bpm: Number(bpm.toFixed(1)),
-      duration,
-      createdAt: new Date().toISOString(),
-    };
-    return this.putRecord(record, blob);
+    return this.enqueueWrite(async () => {
+      const record: LocalCrateItemMeta = {
+        id: makeId(),
+        kind: 'mix',
+        name,
+        mimeType: blob.type || 'audio/wav',
+        format: 'WAV',
+        size: blob.size,
+        bpm: Number(bpm.toFixed(1)),
+        duration,
+        createdAt: new Date().toISOString(),
+      };
+      return this.putRecord(record, blob);
+    });
   }
 
   private async putRecord(
@@ -230,19 +279,37 @@ export class LocalCrateService {
     blob: Blob
   ): Promise<LocalCrateItemMeta | null> {
     try {
-      const buffer = await blob.arrayBuffer();
-      const payload: StoredBinaryPayload = {
-        buffer,
-        blobType: blob.type || record.mimeType || 'audio/wav',
-      };
       const db = await this.openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([STORE_META, STORE_BLOBS], 'readwrite');
-        tx.objectStore(STORE_META).put(record);
-        tx.objectStore(STORE_BLOBS).put(payload, record.id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
+      // Zero-copy Blob storage: modern Safari/WebKit, Chrome, and Firefox store Blob/File
+      // directly on disk without copying 40–60 MB into JS heap ArrayBuffers.
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction([STORE_META, STORE_BLOBS], 'readwrite');
+          tx.objectStore(STORE_META).put(record);
+          tx.objectStore(STORE_BLOBS).put(blob, record.id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (blobErr) {
+        // Fallback to ArrayBuffer ONLY for smaller files (<=24 MB) on legacy WebKit builds
+        // so heavy WAV files can never trigger an OOM crash while writing to IndexedDB.
+        if (blob.size > 24 * 1024 * 1024) {
+          throw blobErr;
+        }
+        const buffer = await blob.arrayBuffer();
+        const payload: StoredBinaryPayload = {
+          buffer,
+          blobType: blob.type || record.mimeType || 'audio/wav',
+        };
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction([STORE_META, STORE_BLOBS], 'readwrite');
+          tx.objectStore(STORE_META).put(record);
+          tx.objectStore(STORE_BLOBS).put(payload, record.id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
       const next = this.state.items.filter((it) => it.id !== record.id);
       next.unshift(record);
       this.state.items = next;

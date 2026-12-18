@@ -264,7 +264,20 @@ export class DeckRgbWaveformRenderer {
 
   public syncSize(): boolean {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width < 12 || rect.height < 8) return false;
+    if (rect.width < 12 || rect.height < 8) {
+      if (this.cssW !== 0 || this.cssH !== 0 || this.canvas.width > 1 || this.canvas.height > 1) {
+        this.cssW = 0;
+        this.cssH = 0;
+        this.canvas.width = 1;
+        this.canvas.height = 1;
+        this.cacheSurface = null;
+        this.cacheCtx = null;
+        this.cachedSpecRef = null;
+        this.cachedWidthPx = 0;
+        this.cachedHeightPx = 0;
+      }
+      return false;
+    }
     const nextDpr = Math.min(window.devicePixelRatio || 1, performanceGuard.maxDpr);
     const nextW = Math.round(rect.width);
     const nextH = Math.round(rect.height);

@@ -1506,8 +1506,12 @@ export class DjReleaseEngine {
   }
 
   private async curateQueueOffThread(seq: number): Promise<void> {
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      (navigator.maxTouchPoints > 0 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent));
+    const maxLookahead = isMobile ? 6 : 18;
     const targetIds = this.liveQueueFiles
-      .slice(this.liveQueueCursor, Math.min(this.liveQueueFiles.length, this.liveQueueCursor + 18))
+      .slice(this.liveQueueCursor, Math.min(this.liveQueueFiles.length, this.liveQueueCursor + maxLookahead))
       .map((e) => e.id);
 
     for (const id of targetIds) {
@@ -1516,7 +1520,7 @@ export class DjReleaseEngine {
       if (!entry || (entry.bpm !== undefined && entry.camelotKey !== undefined)) continue;
 
       try {
-        // Runs in AnalysisWorker with returnPcm=false for WAV + IndexedDB cache hit!
+        // Streams 2 MB WAV slices into compact <=24 kHz mono PCM (~9–19 MB) + IndexedDB cache hit!
         const { analysis } = await this.analysisClient.analyzeMetadataOnly(entry.file, this.core);
         if (seq !== this.autoSetCurateSeq || !this._state.autoSet.active) return;
 
@@ -1539,6 +1543,9 @@ export class DjReleaseEngine {
       } catch {
         // Ignore unreadable metadata silently
       }
+
+      // Brief yield between tracks lets JS/Worker GC reclaim each compact buffer before the next scan
+      await new Promise<void>((resolve) => setTimeout(resolve, isMobile ? 80 : 25));
     }
   }
 

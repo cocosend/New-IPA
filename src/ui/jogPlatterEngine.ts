@@ -975,7 +975,19 @@ export class JogRingRenderer {
 
   public syncSize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    const size = Math.max(80, Math.round(Math.min(rect.width || 240, rect.height || 240)));
+    if (rect.width < 8 || rect.height < 8) {
+      if (this.cssSize !== 0 || this.canvas.width > 1 || this.canvas.height > 1) {
+        this.cssSize = 0;
+        this.canvas.width = 1;
+        this.canvas.height = 1;
+        this.dnaSurface = null;
+        this.dnaCtx = null;
+        this.dnaBakedSpec = null;
+        this.dnaBakedSize = 0;
+      }
+      return;
+    }
+    const size = Math.max(80, Math.round(Math.min(rect.width, rect.height)));
     const dpr = Math.min(window.devicePixelRatio || 1, performanceGuard.maxDpr);
     if (size === this.cssSize && Math.abs(dpr - this.dpr) < 0.01) return;
     this.cssSize = size;
