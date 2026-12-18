@@ -82,6 +82,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
   private bakedSkinId = '';
   private bakedStyle = '';
   private bakedBars = -1;
+  private bakedSwapBar = -1;
   private bakedSourceDeck = '';
   private bakedW = 0;
   private bakedH = 0;
@@ -113,6 +114,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
       this.bakedSkinId === skin.id &&
       this.bakedStyle === ma.style &&
       this.bakedBars === ma.transitionBars &&
+      this.bakedSwapBar === ma.bassSwapBar &&
       this.bakedSourceDeck === ma.sourceDeck &&
       this.bakedW === this.w &&
       this.bakedH === this.h &&
@@ -127,6 +129,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     this.bakedSkinId = skin.id;
     this.bakedStyle = ma.style;
     this.bakedBars = ma.transitionBars;
+    this.bakedSwapBar = ma.bassSwapBar;
     this.bakedSourceDeck = ma.sourceDeck;
     this.bakedW = this.w;
     this.bakedH = this.h;
@@ -174,7 +177,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     // Phrase-bar vertical gridlines + bar labels
     ctx.strokeStyle = skin.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.065)';
     ctx.lineWidth = 1;
-    const ticks = ma.transitionBars === 4 ? 4 : 8;
+    const ticks = 8;
     const barStep = Math.max(1, Math.round(ma.transitionBars / ticks));
     ctx.font = '600 7.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
@@ -253,11 +256,11 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     // Sculpted crossfade bezier curves shaped to the active MixAuto profile
     const curveTop = 18;
     const curveBot = h - 26;
-    const cStart = ma.style === 'CUT' ? blendStart + blendW * 0.44 : blendStart;
-    const cEnd = ma.style === 'CUT' ? blendStart + blendW * 0.56 : blendEnd;
+    const cStart = ma.style === 'TENSION_EXIT' ? blendStart + blendW * 0.34 : blendStart;
+    const cEnd = ma.style === 'TENSION_EXIT' ? blendStart + blendW * 0.82 : blendEnd;
     const cSpan = cEnd - cStart;
-    const cp1Frac = ma.style === 'ENERGY' ? 0.58 : 0.44;
-    const cp2Frac = ma.style === 'ENERGY' ? 0.72 : 0.56;
+    const cp1Frac = ma.style === 'TENSION_EXIT' ? 0.56 : 0.44;
+    const cp2Frac = ma.style === 'TENSION_EXIT' ? 0.72 : 0.56;
 
     const drawCurve = (isOutgoing: boolean, color: string): void => {
       const yStart = isOutgoing ? curveTop : curveBot;
@@ -309,11 +312,13 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     drawCurve(true, srcColor);
     drawCurve(false, tgtColor);
 
-    // Bass-swap dashed contour
-    if (ma.style === 'BASS_SWAP' || ma.style === 'SMOOTH' || ma.style === 'STEM') {
-      const swapHalf = blendW * (ma.style === 'BASS_SWAP' ? 0.12 : 0.18);
-      const swapLeft = w * 0.5 - swapHalf;
-      const swapRight = w * 0.5 + swapHalf;
+    // Bass-swap dashed contour (aligned to computed Bar-9 / Bar-17 / Bar-25 swap point)
+    if (ma.style === 'CLUB_SWAP' || ma.style === 'HARMONIC_FLOW') {
+      const swapFrac = Math.max(0.25, Math.min(0.8, ma.bassSwapBar / Math.max(8, ma.transitionBars)));
+      const swapCenter = blendStart + blendW * swapFrac;
+      const swapHalf = blendW * (ma.style === 'CLUB_SWAP' ? 0.11 : 0.15);
+      const swapLeft = Math.max(blendStart, swapCenter - swapHalf);
+      const swapRight = Math.min(blendEnd, swapCenter + swapHalf);
       ctx.setLineDash([3, 3]);
       ctx.lineWidth = 1.25;
       ctx.globalAlpha = 0.55;
@@ -448,8 +453,9 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
       ctx.fillRect(pipBx - 1.5, gaugeY - 3, 3, 6);
     }
 
-    // 4. Center Bass-Swap diamond marker
-    const midX = w * 0.5;
+    // 4. Bass-Swap / Release diamond marker at computed swap bar
+    const swapFrac = Math.max(0.25, Math.min(0.8, ma.bassSwapBar / Math.max(8, ma.transitionBars)));
+    const midX = blendStart + blendW * swapFrac;
     const midY = (curveTop + curveBot) * 0.5;
     ctx.fillStyle = skin.mixAutoColor;
     ctx.globalAlpha = ma.active ? 0.92 : 0.45;
@@ -491,7 +497,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     ctx.fillText(
       ma.active
         ? `LIVE BLEND · ${Math.round(ma.progress * 100)}%`
-        : `${ma.style.replace('_', ' ')} · ${ma.transitionBars} BARS`,
+        : `${ma.activeProfileName} · ${ma.transitionBars} BARS`,
       w * 0.5,
       h - 6
     );

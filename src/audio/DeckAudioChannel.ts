@@ -21,10 +21,31 @@
 import type { DeckId, StemName, DeckStemsState } from '../types';
 import { AUDIO_HEADROOM } from './audioQualityDsp';
 import { normalizedToLogHz } from './beatwaveSynth';
+import {
+  cancelAndHoldParam,
+  cancelAndRampTo,
+  declickStopAndDisconnectVoice,
+  DEFAULT_ABORT_RAMP_SEC,
+  disconnectNodesSafe,
+  initParamSafe,
+  rampParamTarget,
+  scheduleLinearSegment,
+} from './dsp/audioParamRamp';
 
 const CROSSOVER_LOW_MID_HZ = 250;
 const CROSSOVER_MID_HIGH_HZ = 2500;
 const STEM_NAMES: readonly StemName[] = ['drums', 'bass', 'vocals', 'music'];
+
+export type DeckAutomatableParam = 'low' | 'mid' | 'high' | 'filter' | 'volume' | 'rate';
+
+const DECK_PARAM_BIT: Readonly<Record<DeckAutomatableParam, number>> = {
+  low: 1 << 0,
+  mid: 1 << 1,
+  high: 1 << 2,
+  filter: 1 << 3,
+  volume: 1 << 4,
+  rate: 1 << 5,
+};
 
 export interface DeckMeterSnapshot {
   vu: number;
@@ -49,6 +70,7 @@ export class DeckAudioChannel {
   public readonly analyser: AnalyserNode;
 
   private readonly ctx: AudioContext;
+  private readonly ownedNodes: AudioNode[] = [];
 
   // Phase-coherent LR24 3-Band Isolator EQ nodes
   private readonly isoLowGain: GainNode;
@@ -61,7 +83,6 @@ export class DeckAudioChannel {
   private readonly stemSumGain: GainNode;
   private readonly stemPostMerge: GainNode;
   private readonly stemBandGains: Record<StemName, GainNode>;
-  private readonly stemFilterNodes: BiquadFilterNode[] = [];
   private stemMatrixConnected = false;
 
   // Dual-filter bipolar color filter (zero type-switching clicks)
@@ -103,10 +124,21 @@ export class DeckAudioChannel {
   private revWindowStartSec = 0;
   private revWindowLenSec = 0;
 
-  // Zero-allocation FFT buffer + cached send state
+  // Zero-allocation FFT buffer + cached parameter & Soft Takeover ownership state
   private readonly freqData: Uint8Array<ArrayBuffer>;
   private lastDelaySend = 0;
   private lastReverbSend = 0;
+  private readonly lastIsoLinear: Record<'low' | 'mid' | 'high', number> = {
+    low: 1,
+    mid: 1,
+    high: 1,
+  };
+  private lastLpfHz = 20000;
+  private lastLpfQ = Math.SQRT1_2;
+  private lastHpfHz = 20;
+  private lastHpfQ = Math.SQRT1_2;
+  private automationEpoch = 0;
+  private userTakeoverMask = 0;
   private readonly meterOut: DeckMeterSnapshot = {
     vu: 0,
     low: 0,
@@ -128,49 +160,57 @@ export class DeckAudioChannel {
   ) {
     this.ctx = ctx;
     this.id = id;
+    const now = ctx.currentTime;
 
-    this.input = ctx.createGain();
-    this.input.gain.value = 1.0;
+    const trackNode = <T extends AudioNode>(node: T): T => {
+      this.ownedNodes.push(node);
+      return node;
+    };
 
-    // 1. AutoGain Trim (LUFS normalization)
-    this.trimGain = ctx.createGain();
-    this.trimGain.gain.value = 1.0;
-    this.input.connect(this.trimGain);
+    const makeGain = (initialGain: number): GainNode => {
+      const g = trackNode(ctx.createGain());
+      initParamSafe(g.gain, initialGain, now);
+      return g;
+    };
 
-    // 2. Phase-Coherent 4th-Order Linkwitz-Riley (LR24) 3-Band Isolator EQ
-    //    Low (< 250 Hz): LP2(250) -> LP2(250) -> AP2(2500, Q=√½) -> isoLowGain
-    //    MidHigh (> 250 Hz): HP2(250) -> HP2(250)
-    //      -> Mid (250–2500 Hz): LP2(2500) -> LP2(2500) -> isoMidGain
-    //      -> High (> 2500 Hz):  HP2(2500) -> HP2(2500) -> isoHighGain
-    const makeBiquad = (type: BiquadFilterType, freq: number, q = Math.SQRT1_2): BiquadFilterNode => {
-      const f = ctx.createBiquadFilter();
+    const makeBiquad = (
+      type: BiquadFilterType,
+      freq: number,
+      q = Math.SQRT1_2,
+      gainDb = 0
+    ): BiquadFilterNode => {
+      const f = trackNode(ctx.createBiquadFilter());
       f.type = type;
-      f.frequency.value = freq;
-      f.Q.value = q;
+      initParamSafe(f.frequency, freq, now);
+      initParamSafe(f.Q, q, now);
+      if (gainDb !== 0) initParamSafe(f.gain, gainDb, now);
       return f;
     };
 
+    this.input = makeGain(1.0);
+
+    // 1. AutoGain Trim (LUFS normalization)
+    this.trimGain = makeGain(1.0);
+    this.input.connect(this.trimGain);
+
+    // 2. Phase-Coherent 4th-Order Linkwitz-Riley (LR24) 3-Band Isolator EQ
     const lowLp1 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ);
     const lowLp2 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ);
     const lowPhaseAlign = makeBiquad('allpass', CROSSOVER_MID_HIGH_HZ);
-    this.isoLowGain = ctx.createGain();
-    this.isoLowGain.gain.value = 1.0;
+    this.isoLowGain = makeGain(1.0);
 
     const midHighHp1 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ);
     const midHighHp2 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ);
 
     const midLp1 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ);
     const midLp2 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ);
-    this.isoMidGain = ctx.createGain();
-    this.isoMidGain.gain.value = 1.0;
+    this.isoMidGain = makeGain(1.0);
 
     const highHp1 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ);
     const highHp2 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ);
-    this.isoHighGain = ctx.createGain();
-    this.isoHighGain.gain.value = 1.0;
+    this.isoHighGain = makeGain(1.0);
 
-    this.isoSum = ctx.createGain();
-    this.isoSum.gain.value = 1.0;
+    this.isoSum = makeGain(1.0);
 
     this.trimGain
       .connect(lowLp1)
@@ -184,20 +224,16 @@ export class DeckAudioChannel {
     midHighHp2.connect(highHp1).connect(highHp2).connect(this.isoHighGain).connect(this.isoSum);
 
     // 3. Lazy 4-Stem Matrix (default transparent bypass with ZERO filter load until used)
-    this.stemBypassGain = ctx.createGain();
-    this.stemBypassGain.gain.value = 1.0;
-    this.stemSumGain = ctx.createGain();
-    this.stemSumGain.gain.value = 0.0;
-    this.stemPostMerge = ctx.createGain();
-    this.stemPostMerge.gain.value = 1.0;
+    this.stemBypassGain = makeGain(1.0);
+    this.stemSumGain = makeGain(0.0);
+    this.stemPostMerge = makeGain(1.0);
 
     this.stemBandGains = {
-      drums: ctx.createGain(),
-      bass: ctx.createGain(),
-      vocals: ctx.createGain(),
-      music: ctx.createGain(),
+      drums: makeGain(1.0),
+      bass: makeGain(1.0),
+      vocals: makeGain(1.0),
+      music: makeGain(1.0),
     };
-    for (const s of STEM_NAMES) this.stemBandGains[s].gain.value = 1.0;
 
     this.isoSum.connect(this.stemBypassGain).connect(this.stemPostMerge);
 
@@ -206,19 +242,14 @@ export class DeckAudioChannel {
     this.colorHpf = makeBiquad('highpass', 20, Math.SQRT1_2);
 
     // 5. Send FX (Pre-fader Dub Delay & Reverb Wash)
-    this.delaySend = ctx.createGain();
-    this.delaySend.gain.value = 0;
-    this.reverbSend = ctx.createGain();
-    this.reverbSend.gain.value = 0;
+    this.delaySend = makeGain(0);
+    this.reverbSend = makeGain(0);
 
     // 6. Channel Fader -> Equal-Power Crossfader -> Deck Analyser -> Master Bus
-    this.channelFader = ctx.createGain();
-    this.channelFader.gain.value = 0.92;
+    this.channelFader = makeGain(0.92);
+    this.crossfadeGain = makeGain(AUDIO_HEADROOM.crossfaderHeadroom);
 
-    this.crossfadeGain = ctx.createGain();
-    this.crossfadeGain.gain.value = AUDIO_HEADROOM.crossfaderHeadroom;
-
-    this.analyser = ctx.createAnalyser();
+    this.analyser = trackNode(ctx.createAnalyser());
     this.analyser.fftSize = 128;
     this.analyser.smoothingTimeConstant = 0.72;
     this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
@@ -233,8 +264,7 @@ export class DeckAudioChannel {
 
     // Dedicated Scratch / Cue Audition bridge (strictly 0.0 during normal playback;
     // opens ONLY while scratching a deck whose channel fader or crossfader is attenuated)
-    this.scratchAuditionGain = ctx.createGain();
-    this.scratchAuditionGain.gain.value = 0.0;
+    this.scratchAuditionGain = makeGain(0.0);
     this.colorHpf.connect(this.scratchAuditionGain).connect(this.analyser);
 
     // Pre-fader / post-color-filter sends into FxSendRack
@@ -245,15 +275,23 @@ export class DeckAudioChannel {
   private ensureStemMatrixConnected(): void {
     if (this.stemMatrixConnected) return;
     const ctx = this.ctx;
+    const now = ctx.currentTime;
 
     const addF = (type: BiquadFilterType, freq: number, q: number, gainDb = 0): BiquadFilterNode => {
       const f = ctx.createBiquadFilter();
       f.type = type;
-      f.frequency.value = freq;
-      f.Q.value = q;
-      if (gainDb !== 0) f.gain.value = gainDb;
-      this.stemFilterNodes.push(f);
+      initParamSafe(f.frequency, freq, now);
+      initParamSafe(f.Q, q, now);
+      if (gainDb !== 0) initParamSafe(f.gain, gainDb, now);
+      this.ownedNodes.push(f);
       return f;
+    };
+
+    const addG = (gain: number): GainNode => {
+      const g = ctx.createGain();
+      initParamSafe(g.gain, gain, now);
+      this.ownedNodes.push(g);
+      return g;
     };
 
     // Bass stem (LR24 <= 195 Hz)
@@ -263,11 +301,9 @@ export class DeckAudioChannel {
 
     // Drums stem (kick punch + snare snap + hi-hat air)
     const drumsLowBp = addF('bandpass', 95, 1.15);
-    const drumsKickTrim = ctx.createGain();
-    drumsKickTrim.gain.value = 0.92;
+    const drumsKickTrim = addG(0.92);
     const drumsSnapBp = addF('bandpass', 2350, 1.35);
-    const drumsSnapTrim = ctx.createGain();
-    drumsSnapTrim.gain.value = 0.45;
+    const drumsSnapTrim = addG(0.45);
     const drumsHiHp = addF('highpass', 6200, Math.SQRT1_2);
     this.isoSum.connect(drumsLowBp).connect(drumsKickTrim).connect(this.stemBandGains.drums);
     this.isoSum.connect(drumsSnapBp).connect(drumsSnapTrim).connect(this.stemBandGains.drums);
@@ -305,6 +341,17 @@ export class DeckAudioChannel {
     this.loopEnabled = false;
     this.loopStartSec = 0;
     this.loopEndSec = buffer ? buffer.duration : 0;
+  }
+
+  /**
+   * Centralized clean buffer unload: de-click stops playback & scratch, releases reverse window,
+   * and smoothly zeroes FX sends.
+   */
+  public unloadBuffer(): void {
+    this.setBuffer(null);
+    const now = this.ctx.currentTime;
+    this.setDelaySend(0, now);
+    this.setReverbSend(0, now);
   }
 
   public getBuffer(): AudioBuffer | null {
@@ -390,13 +437,108 @@ export class DeckAudioChannel {
     this.currentPlaybackRate = clamped;
 
     if (this.activeSource) {
-      this.activeSource.playbackRate.cancelScheduledValues(t);
-      if (rampSec <= 0.002) {
-        this.activeSource.playbackRate.setValueAtTime(clamped, t);
-      } else {
-        this.activeSource.playbackRate.setTargetAtTime(clamped, t, rampSec);
-      }
+      rampParamTarget(this.activeSource.playbackRate, clamped, now, t, rampSec);
     }
+  }
+
+  /**
+   * Starts a channel-level automation epoch for AutoMixDirector.
+   * Resets any previous Soft Takeover mask so fresh transitions own all parameters cleanly.
+   */
+  public beginAutomationEpoch(epoch: number): void {
+    this.automationEpoch = epoch;
+    this.userTakeoverMask = 0;
+  }
+
+  /**
+   * Clears channel-level automation epoch & Soft Takeover ownership (on transition complete/abort).
+   */
+  public clearAutomationTakeover(): void {
+    this.automationEpoch = 0;
+    this.userTakeoverMask = 0;
+  }
+
+  /**
+   * Cross-browser safe cancellation of all future scheduled automation segments on this channel
+   * (uses `cancelAndHoldParam` with tracked finite values so Safari/WebKit never steps or throws).
+   */
+  public cancelScheduledAutomation(atTime?: number): void {
+    const now = this.ctx.currentTime;
+    const t = Number.isFinite(atTime) ? Math.max(now, atTime as number) : now;
+    cancelAndHoldParam(this.isoLowGain.gain, now, t, this.lastIsoLinear.low);
+    cancelAndHoldParam(this.isoMidGain.gain, now, t, this.lastIsoLinear.mid);
+    cancelAndHoldParam(this.isoHighGain.gain, now, t, this.lastIsoLinear.high);
+    cancelAndHoldParam(this.colorLpf.frequency, now, t, this.lastLpfHz);
+    cancelAndHoldParam(this.colorLpf.Q, now, t, this.lastLpfQ);
+    cancelAndHoldParam(this.colorHpf.frequency, now, t, this.lastHpfHz);
+    cancelAndHoldParam(this.colorHpf.Q, now, t, this.lastHpfQ);
+    cancelAndHoldParam(this.channelFader.gain, now, t, this.currentChannelFader);
+    cancelAndHoldParam(this.crossfadeGain.gain, now, t, this.currentCrossfaderGain);
+    cancelAndHoldParam(this.delaySend.gain, now, t, this.lastDelaySend);
+    cancelAndHoldParam(this.reverbSend.gain, now, t, this.lastReverbSend);
+    if (this.activeSource) {
+      const heldRate = this.getInstantPlaybackRate(t);
+      if (this.isPlaying) {
+        this.anchorTrackSec = this.getPlayheadTime(t);
+        this.anchorCtxTime = t;
+      }
+      this.rampStartCtxTime = 0;
+      this.rampEndCtxTime = 0;
+      this.currentPlaybackRate = heldRate;
+      cancelAndHoldParam(this.activeSource.playbackRate, now, t, heldRate);
+    }
+  }
+
+  /**
+   * Smooth 15ms anti-click reset of EQ, bipolar filter, and FX sends back to neutral unity.
+   */
+  public resetTransitionControlsWithAntiClick(
+    atTime?: number,
+    rampSec = DEFAULT_ABORT_RAMP_SEC
+  ): void {
+    const now = this.ctx.currentTime;
+    const t = Number.isFinite(atTime) ? Math.max(now, atTime as number) : now;
+    const dur = Math.max(0.01, Math.min(0.025, rampSec));
+    cancelAndRampTo(this.isoLowGain.gain, 1.0, now, dur, t, this.lastIsoLinear.low);
+    cancelAndRampTo(this.isoMidGain.gain, 1.0, now, dur, t, this.lastIsoLinear.mid);
+    cancelAndRampTo(this.isoHighGain.gain, 1.0, now, dur, t, this.lastIsoLinear.high);
+    this.lastIsoLinear.low = 1.0;
+    this.lastIsoLinear.mid = 1.0;
+    this.lastIsoLinear.high = 1.0;
+
+    cancelAndRampTo(this.colorLpf.frequency, 20000, now, dur, t, this.lastLpfHz);
+    cancelAndRampTo(this.colorLpf.Q, Math.SQRT1_2, now, dur, t, this.lastLpfQ);
+    cancelAndRampTo(this.colorHpf.frequency, 20, now, dur, t, this.lastHpfHz);
+    cancelAndRampTo(this.colorHpf.Q, Math.SQRT1_2, now, dur, t, this.lastHpfQ);
+    this.lastLpfHz = 20000;
+    this.lastLpfQ = Math.SQRT1_2;
+    this.lastHpfHz = 20;
+    this.lastHpfQ = Math.SQRT1_2;
+
+    cancelAndRampTo(this.delaySend.gain, 0, now, dur, t, this.lastDelaySend);
+    cancelAndRampTo(this.reverbSend.gain, 0, now, dur, t, this.lastReverbSend);
+    this.lastDelaySend = 0;
+    this.lastReverbSend = 0;
+  }
+
+  /**
+   * Claims immediate Soft Takeover ownership for a single parameter without interrupting
+   * `automationEpoch` or any other active transition curves on this channel.
+   */
+  public claimUserTakeover(param: DeckAutomatableParam): boolean {
+    if (this.automationEpoch <= 0) return false;
+    const bit = DECK_PARAM_BIT[param];
+    if ((this.userTakeoverMask & bit) !== 0) return true;
+    this.userTakeoverMask |= bit;
+    return true;
+  }
+
+  public hasUserTakeover(param: DeckAutomatableParam): boolean {
+    return (this.userTakeoverMask & DECK_PARAM_BIT[param]) !== 0;
+  }
+
+  public getAutomationEpoch(): number {
+    return this.automationEpoch;
   }
 
   /**
@@ -426,11 +568,24 @@ export class DeckAudioChannel {
     this.currentPlaybackRate = clampedTarget;
 
     if (this.activeSource) {
-      const p = this.activeSource.playbackRate;
-      p.cancelScheduledValues(t0);
-      p.setValueAtTime(startRate, t0);
-      p.linearRampToValueAtTime(clampedTarget, t1);
+      scheduleLinearSegment(this.activeSource.playbackRate, startRate, clampedTarget, now, t0, t1);
     }
+  }
+
+  /**
+   * Epoch- and Soft-Takeover-guarded Tempo Glide ramp for AutoMixDirector.
+   */
+  public schedulePlaybackRateRampAutomated(
+    targetRate: number,
+    startAudioTime: number,
+    endAudioTime: number,
+    epoch: number
+  ): boolean {
+    if (epoch !== this.automationEpoch || this.hasUserTakeover('rate')) {
+      return false;
+    }
+    this.schedulePlaybackRateRamp(targetRate, startAudioTime, endAudioTime);
+    return true;
   }
 
   public startPlayback(
@@ -460,11 +615,10 @@ export class DeckAudioChannel {
       src.loopStart = 0;
       src.loopEnd = dur;
     }
-    src.playbackRate.setValueAtTime(safeRate, startAt);
+    initParamSafe(src.playbackRate, safeRate, startAt);
 
     const envGain = this.ctx.createGain();
-    envGain.gain.setValueAtTime(0.0001, startAt);
-    envGain.gain.linearRampToValueAtTime(1.0, startAt + 0.007);
+    scheduleLinearSegment(envGain.gain, 0.0001, 1.0, this.ctx.currentTime, startAt, startAt + 0.007);
 
     src.connect(envGain).connect(this.input);
     src.start(startAt, safeOffset);
@@ -564,37 +718,7 @@ export class DeckAudioChannel {
     g: GainNode | null,
     atTime: number
   ): void {
-    if (!src) return;
-    const t = Math.max(this.ctx.currentTime, atTime);
-    if (g) {
-      try {
-        g.gain.cancelScheduledValues(t);
-        g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
-        g.gain.linearRampToValueAtTime(0.0001, t + 0.006);
-        src.stop(t + 0.009);
-      } catch {
-        try {
-          src.stop();
-        } catch {
-          // ignore
-        }
-      }
-      src.onended = () => {
-        try {
-          src.disconnect();
-          g.disconnect();
-        } catch {
-          // ignore
-        }
-      };
-    } else {
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // ignore
-      }
-    }
+    declickStopAndDisconnectVoice(src, g, this.ctx.currentTime, atTime, 0.006);
   }
 
   /**
@@ -613,6 +737,7 @@ export class DeckAudioChannel {
 
     const dur = buf.duration;
     const clampedTarget = Math.max(0.005, Math.min(dur - 0.01, targetSec));
+    const now = this.ctx.currentTime;
     this.anchorTrackSec = clampedTarget;
     this.anchorCtxTime = audioNow;
 
@@ -628,7 +753,7 @@ export class DeckAudioChannel {
     const absVel = Math.abs(effVel);
     if (absVel < 0.014) {
       if (this.scratchGain) {
-        this.scratchGain.gain.setTargetAtTime(0.0001, audioNow, 0.016);
+        rampParamTarget(this.scratchGain.gain, 0.0001, now, audioNow, 0.016);
       }
       return;
     }
@@ -637,9 +762,9 @@ export class DeckAudioChannel {
     // Guard reverse scratching right against 0.00s track start to prevent window thrashing
     if (dir === -1 && clampedTarget <= 0.016) {
       if (this.scratchGain) {
-        this.scratchGain.gain.setTargetAtTime(0.0001, audioNow, 0.012);
+        rampParamTarget(this.scratchGain.gain, 0.0001, now, audioNow, 0.012);
       }
-      this.scratchAuditionGain.gain.setTargetAtTime(0.0, audioNow, 0.012);
+      rampParamTarget(this.scratchAuditionGain.gain, 0.0, now, audioNow, 0.012);
       return;
     }
 
@@ -653,7 +778,7 @@ export class DeckAudioChannel {
     // or Channel Fader, bridge the scratch voice cleanly to Master so jog spinning is ALWAYS audible.
     const livePathGain = this.currentChannelFader * this.currentCrossfaderGain;
     const auditionComp = this.isPlaying ? 0 : Math.max(0, 0.65 - livePathGain);
-    this.scratchAuditionGain.gain.setTargetAtTime(auditionComp, audioNow, 0.008);
+    rampParamTarget(this.scratchAuditionGain.gain, auditionComp, now, audioNow, 0.008);
 
     // Check if existing scratch voice can smoothly track velocity without re-spawning
     if (this.scratchSource && this.scratchGain && this.scratchDir === dir) {
@@ -669,8 +794,8 @@ export class DeckAudioChannel {
         this.scratchAnchorBufOffset += elapsedBuf;
         this.scratchAnchorCtxTime = audioNow;
         this.scratchRate = speed;
-        this.scratchSource.playbackRate.setTargetAtTime(speed, audioNow, 0.011);
-        this.scratchGain.gain.setTargetAtTime(targetGain, audioNow, 0.008);
+        rampParamTarget(this.scratchSource.playbackRate, speed, now, audioNow, 0.011);
+        rampParamTarget(this.scratchGain.gain, targetGain, now, audioNow, 0.008);
         return;
       }
     }
@@ -708,11 +833,10 @@ export class DeckAudioChannel {
       src.loopStart = 0;
       src.loopEnd = dur;
     }
-    src.playbackRate.setValueAtTime(speed, audioNow);
+    initParamSafe(src.playbackRate, speed, audioNow);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, audioNow);
-    g.gain.linearRampToValueAtTime(targetGain, audioNow + 0.006);
+    scheduleLinearSegment(g.gain, 0.0001, targetGain, audioNow, audioNow, audioNow + 0.006);
 
     src.connect(g).connect(this.input);
     src.start(audioNow, startOffset);
@@ -730,12 +854,13 @@ export class DeckAudioChannel {
    */
   public tickScratchDecay(audioNow = this.ctx.currentTime): void {
     if (!this.scratchActive) return;
+    const now = this.ctx.currentTime;
     const idleSec = audioNow - this.scratchLastMotionAudioTime;
     if (idleSec > 0.24) {
       this.stopScratch(audioNow);
     } else if (idleSec > 0.11 && this.scratchGain) {
-      this.scratchGain.gain.setTargetAtTime(0.0001, audioNow, 0.018);
-      this.scratchAuditionGain.gain.setTargetAtTime(0.0, audioNow, 0.018);
+      rampParamTarget(this.scratchGain.gain, 0.0001, now, audioNow, 0.018);
+      rampParamTarget(this.scratchAuditionGain.gain, 0.0, now, audioNow, 0.018);
     }
   }
 
@@ -748,7 +873,8 @@ export class DeckAudioChannel {
     this.scratchVelSmooth = 0;
     this.scratchActive = false;
     this.scratchAudible = false;
-    this.scratchAuditionGain.gain.setTargetAtTime(0.0, Math.max(this.ctx.currentTime, atAudioTime), 0.008);
+    const now = this.ctx.currentTime;
+    rampParamTarget(this.scratchAuditionGain.gain, 0.0, now, atAudioTime, 0.008);
     this.fadeOutScratchNode(src, g, atAudioTime);
   }
 
@@ -770,52 +896,34 @@ export class DeckAudioChannel {
     const g = this.activeSourceGain;
     this.activeSource = null;
     this.activeSourceGain = null;
-    if (!src) return;
-
-    const t = Math.max(this.ctx.currentTime, atAudioTime);
-    if (g) {
-      try {
-        g.gain.cancelScheduledValues(t);
-        g.gain.setValueAtTime(g.gain.value, t);
-        g.gain.linearRampToValueAtTime(0.0001, t + 0.008);
-        src.stop(t + 0.011);
-      } catch {
-        try {
-          src.stop();
-        } catch {
-          // ignore
-        }
-      }
-      src.onended = () => {
-        try {
-          src.disconnect();
-          g.disconnect();
-        } catch {
-          // ignore
-        }
-      };
-    } else {
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // ignore
-      }
-    }
+    declickStopAndDisconnectVoice(src, g, this.ctx.currentTime, atAudioTime, 0.008);
   }
 
   /**
-   * AutoGain Trim in dB (LUFS normalization).
+   * AutoGain Trim in dB (LUFS normalization, clamped to [-12, +6] dB for zero-clipping dual-track headroom).
    */
   public setAutoGainDb(gainDb: number, atTime?: number): void {
-    const clamped = Math.max(-12, Math.min(12, gainDb));
+    const safeDb = Number.isFinite(gainDb) ? gainDb : 0;
+    const clamped = Math.max(-12, Math.min(6, safeDb));
     const lin = Math.pow(10, clamped / 20);
-    const t = atTime ?? this.ctx.currentTime;
-    this.trimGain.gain.setTargetAtTime(lin, t, 0.02);
+    const now = this.ctx.currentTime;
+    rampParamTarget(this.trimGain.gain, lin, now, atTime, 0.02);
+  }
+
+  private computeIsolatorLinearGain(valueDb: number, killed: boolean): number {
+    if (killed || valueDb <= -23.5) {
+      return 0.0; // True -∞ dB isolator kill
+    }
+    if (valueDb < 0) {
+      const norm = Math.max(0, 1 + valueDb / 24);
+      return norm * norm;
+    }
+    const cappedBoostDb = Math.min(6, valueDb * 0.5);
+    return Math.pow(10, cappedBoostDb / 20);
   }
 
   /**
-   * 3-Band Isolator EQ:
+   * 3-Band Isolator EQ (manual/direct path):
    * - valueDb <= -24 or killed === true -> exact linear 0.0 (-∞ dB true isolator kill!)
    * - valueDb === 0 -> exact linear 1.0 (0.000 dB unity flat sum)
    * - valueDb > 0 -> smooth +6 dB boost ceiling (capped at +6 dB to preserve club headroom)
@@ -825,112 +933,235 @@ export class DeckAudioChannel {
     valueDb: number,
     killed: boolean,
     atTime?: number,
-    tau = 0.016
+    tau = 0.016,
+    fromUser = false
   ): void {
+    if (fromUser) {
+      this.claimUserTakeover(band);
+    }
     const node =
       band === 'low' ? this.isoLowGain : band === 'mid' ? this.isoMidGain : this.isoHighGain;
-    let linearGain = 1.0;
-    if (killed || valueDb <= -23.5) {
-      linearGain = 0.0; // True -∞ dB isolator kill
-    } else if (valueDb < 0) {
-      // Smooth DJ isolator taper from 0 dB down to full kill at -24 dB
-      const norm = Math.max(0, 1 + valueDb / 24);
-      linearGain = norm * norm;
-    } else {
-      const cappedBoostDb = Math.min(6, valueDb * 0.5);
-      linearGain = Math.pow(10, cappedBoostDb / 20);
-    }
-    const t = atTime ?? this.ctx.currentTime;
-    node.gain.setTargetAtTime(linearGain, t, tau);
+    const linearGain = this.computeIsolatorLinearGain(valueDb, killed);
+    this.lastIsoLinear[band] = linearGain;
+    rampParamTarget(node.gain, linearGain, this.ctx.currentTime, atTime, tau);
   }
 
   /**
-   * Smooth Dual-Filter Bipolar Color Filter:
-   * - 0.5 ± 0.025: transparent (LPF @ 20kHz Q=0.707, HPF @ 20Hz Q=0.707)
-   * - < 0.5: LPF sweeps 19kHz -> 38Hz with controlled resonant Q (0.71..2.35)
-   * - > 0.5: HPF sweeps 24Hz -> 13.5kHz with controlled resonant Q (0.71..2.35)
+   * Epoch- and Soft-Takeover-guarded linear-segment Isolator EQ ramp (`scheduleLinearSegment`)
+   * for phase-coherent Bar-1 Bass Swaps and smooth Mid/High sculpting during AutoMix.
    */
-  public setBipolarFilter(sliderPos01: number, atTime?: number, tau = 0.018): void {
-    const pos = Math.max(0, Math.min(1, sliderPos01));
-    const t = atTime ?? this.ctx.currentTime;
-    const deadband = 0.025;
-
-    if (Math.abs(pos - 0.5) <= deadband) {
-      this.colorLpf.frequency.setTargetAtTime(20000, t, tau);
-      this.colorLpf.Q.setTargetAtTime(Math.SQRT1_2, t, tau);
-      this.colorHpf.frequency.setTargetAtTime(20, t, tau);
-      this.colorHpf.Q.setTargetAtTime(Math.SQRT1_2, t, tau);
-      return;
+  public scheduleIsolatorBandRamp(
+    band: 'low' | 'mid' | 'high',
+    valueDb: number,
+    killed: boolean,
+    startTime: number,
+    endTime: number,
+    epoch: number
+  ): boolean {
+    if (epoch !== this.automationEpoch || this.hasUserTakeover(band)) {
+      return false;
     }
+    const node =
+      band === 'low' ? this.isoLowGain : band === 'mid' ? this.isoMidGain : this.isoHighGain;
+    const targetLinear = this.computeIsolatorLinearGain(valueDb, killed);
+    const prevLinear = this.lastIsoLinear[band];
+    if (Math.abs(targetLinear - prevLinear) < 1e-4) {
+      return true;
+    }
+    const now = this.ctx.currentTime;
+    scheduleLinearSegment(node.gain, prevLinear, targetLinear, now, startTime, endTime);
+    this.lastIsoLinear[band] = targetLinear;
+    return true;
+  }
 
+  private computeBipolarFilterTargets(sliderPos01: number): {
+    lpHz: number;
+    lpQ: number;
+    hpHz: number;
+    hpQ: number;
+  } {
+    const pos = Math.max(0, Math.min(1, sliderPos01));
+    const deadband = 0.025;
+    if (Math.abs(pos - 0.5) <= deadband) {
+      return { lpHz: 20000, lpQ: Math.SQRT1_2, hpHz: 20, hpQ: Math.SQRT1_2 };
+    }
     if (pos < 0.5) {
       const norm = Math.max(0, Math.min(1, pos / (0.5 - deadband)));
       const qCurve = Math.pow(Math.sin(norm * Math.PI), 0.85);
       const q = 0.78 + 1.55 * qCurve;
       const lpHz = normalizedToLogHz(norm, 38, 19000);
-      this.colorLpf.frequency.setTargetAtTime(lpHz, t, tau);
-      this.colorLpf.Q.setTargetAtTime(q, t, tau);
-      this.colorHpf.frequency.setTargetAtTime(20, t, tau);
-      this.colorHpf.Q.setTargetAtTime(Math.SQRT1_2, t, tau);
-    } else {
-      const norm = Math.max(0, Math.min(1, (pos - (0.5 + deadband)) / (0.5 - deadband)));
-      const qCurve = Math.pow(Math.sin(norm * Math.PI), 0.85);
-      const q = 0.78 + 1.55 * qCurve;
-      const hpHz = normalizedToLogHz(norm, 24, 13500);
-      this.colorHpf.frequency.setTargetAtTime(hpHz, t, tau);
-      this.colorHpf.Q.setTargetAtTime(q, t, tau);
-      this.colorLpf.frequency.setTargetAtTime(20000, t, tau);
-      this.colorLpf.Q.setTargetAtTime(Math.SQRT1_2, t, tau);
+      return { lpHz, lpQ: q, hpHz: 20, hpQ: Math.SQRT1_2 };
     }
+    const norm = Math.max(0, Math.min(1, (pos - (0.5 + deadband)) / (0.5 - deadband)));
+    const qCurve = Math.pow(Math.sin(norm * Math.PI), 0.85);
+    const q = 0.78 + 1.55 * qCurve;
+    const hpHz = normalizedToLogHz(norm, 24, 13500);
+    return { lpHz: 20000, lpQ: Math.SQRT1_2, hpHz, hpQ: q };
+  }
+
+  /**
+   * Smooth Dual-Filter Bipolar Color Filter (manual/direct path):
+   * - 0.5 ± 0.025: transparent (LPF @ 20kHz Q=0.707, HPF @ 20Hz Q=0.707)
+   * - < 0.5: LPF sweeps 19kHz -> 38Hz with controlled resonant Q (0.78..2.33)
+   * - > 0.5: HPF sweeps 24Hz -> 13.5kHz with controlled resonant Q (0.78..2.33)
+   */
+  public setBipolarFilter(
+    sliderPos01: number,
+    atTime?: number,
+    tau = 0.018,
+    fromUser = false
+  ): void {
+    if (fromUser) {
+      this.claimUserTakeover('filter');
+    }
+    const now = this.ctx.currentTime;
+    const { lpHz, lpQ, hpHz, hpQ } = this.computeBipolarFilterTargets(sliderPos01);
+    this.lastLpfHz = lpHz;
+    this.lastLpfQ = lpQ;
+    this.lastHpfHz = hpHz;
+    this.lastHpfQ = hpQ;
+    rampParamTarget(this.colorLpf.frequency, lpHz, now, atTime, tau);
+    rampParamTarget(this.colorLpf.Q, lpQ, now, atTime, tau);
+    rampParamTarget(this.colorHpf.frequency, hpHz, now, atTime, tau);
+    rampParamTarget(this.colorHpf.Q, hpQ, now, atTime, tau);
+  }
+
+  /**
+   * Epoch- and Soft-Takeover-guarded linear-segment Bipolar Filter sweep (`scheduleLinearSegment`).
+   */
+  public scheduleBipolarFilterRamp(
+    sliderPos01: number,
+    startTime: number,
+    endTime: number,
+    epoch: number
+  ): boolean {
+    if (epoch !== this.automationEpoch || this.hasUserTakeover('filter')) {
+      return false;
+    }
+    const { lpHz, lpQ, hpHz, hpQ } = this.computeBipolarFilterTargets(sliderPos01);
+    const now = this.ctx.currentTime;
+    if (Math.abs(lpHz - this.lastLpfHz) > 0.5) {
+      scheduleLinearSegment(this.colorLpf.frequency, this.lastLpfHz, lpHz, now, startTime, endTime);
+      this.lastLpfHz = lpHz;
+    }
+    if (Math.abs(lpQ - this.lastLpfQ) > 0.005) {
+      scheduleLinearSegment(this.colorLpf.Q, this.lastLpfQ, lpQ, now, startTime, endTime);
+      this.lastLpfQ = lpQ;
+    }
+    if (Math.abs(hpHz - this.lastHpfHz) > 0.5) {
+      scheduleLinearSegment(this.colorHpf.frequency, this.lastHpfHz, hpHz, now, startTime, endTime);
+      this.lastHpfHz = hpHz;
+    }
+    if (Math.abs(hpQ - this.lastHpfQ) > 0.005) {
+      scheduleLinearSegment(this.colorHpf.Q, this.lastHpfQ, hpQ, now, startTime, endTime);
+      this.lastHpfQ = hpQ;
+    }
+    return true;
   }
 
   public setStems(stems: DeckStemsState, atTime?: number): void {
-    const t = atTime ?? this.ctx.currentTime;
+    const now = this.ctx.currentTime;
     const anySolo = STEM_NAMES.some((s) => stems[s].solo);
     const isFlat =
       !anySolo &&
       STEM_NAMES.every((s) => !stems[s].muted && Math.abs(stems[s].gain - 1.0) < 0.02);
 
     if (isFlat) {
-      this.stemBypassGain.gain.setTargetAtTime(1.0, t, 0.016);
-      this.stemSumGain.gain.setTargetAtTime(0.0, t, 0.016);
+      rampParamTarget(this.stemBypassGain.gain, 1.0, now, atTime, 0.016);
+      rampParamTarget(this.stemSumGain.gain, 0.0, now, atTime, 0.016);
       return;
     }
 
     this.ensureStemMatrixConnected();
-    this.stemBypassGain.gain.setTargetAtTime(0.0, t, 0.016);
-    this.stemSumGain.gain.setTargetAtTime(0.98, t, 0.016);
+    rampParamTarget(this.stemBypassGain.gain, 0.0, now, atTime, 0.016);
+    rampParamTarget(this.stemSumGain.gain, 0.98, now, atTime, 0.016);
     for (const s of STEM_NAMES) {
       const st = stems[s];
       const audible = anySolo ? st.solo : !st.muted;
-      this.stemBandGains[s].gain.setTargetAtTime(audible ? st.gain : 0, t, 0.016);
+      rampParamTarget(this.stemBandGains[s].gain, audible ? st.gain : 0, now, atTime, 0.016);
     }
   }
 
-  public setChannelFader(volume01: number, atTime?: number): void {
+  public setChannelFader(volume01: number, atTime?: number, fromUser = false): void {
+    if (fromUser) {
+      this.claimUserTakeover('volume');
+    }
     const clamped = Math.max(0, Math.min(1, volume01));
     this.currentChannelFader = clamped;
-    this.channelFader.gain.setTargetAtTime(clamped, atTime ?? this.ctx.currentTime, 0.012);
+    rampParamTarget(this.channelFader.gain, clamped, this.ctx.currentTime, atTime, 0.012);
+  }
+
+  /**
+   * Epoch- and Soft-Takeover-guarded linear-segment Channel Fader ramp (`scheduleLinearSegment`).
+   */
+  public scheduleChannelFaderRamp(
+    volume01: number,
+    startTime: number,
+    endTime: number,
+    epoch: number
+  ): boolean {
+    if (epoch !== this.automationEpoch || this.hasUserTakeover('volume')) {
+      return false;
+    }
+    const clamped = Math.max(0, Math.min(1, volume01));
+    if (Math.abs(clamped - this.currentChannelFader) < 1e-4) {
+      return true;
+    }
+    const now = this.ctx.currentTime;
+    scheduleLinearSegment(
+      this.channelFader.gain,
+      this.currentChannelFader,
+      clamped,
+      now,
+      startTime,
+      endTime
+    );
+    this.currentChannelFader = clamped;
+    return true;
   }
 
   public setCrossfaderGain(gainLinear: number, atTime?: number): void {
     const clamped = Math.max(0, Math.min(1, gainLinear));
     this.currentCrossfaderGain = clamped;
-    this.crossfadeGain.gain.setTargetAtTime(clamped, atTime ?? this.ctx.currentTime, 0.01);
+    rampParamTarget(this.crossfadeGain.gain, clamped, this.ctx.currentTime, atTime, 0.01);
+  }
+
+  /**
+   * Anti-click linear-segment Crossfader gain ramp (`scheduleLinearSegment`) for automated blends.
+   */
+  public scheduleCrossfaderGainRamp(
+    gainLinear: number,
+    startTime: number,
+    endTime: number
+  ): void {
+    const clamped = Math.max(0, Math.min(1, gainLinear));
+    if (Math.abs(clamped - this.currentCrossfaderGain) < 1e-4) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    scheduleLinearSegment(
+      this.crossfadeGain.gain,
+      this.currentCrossfaderGain,
+      clamped,
+      now,
+      startTime,
+      endTime
+    );
+    this.currentCrossfaderGain = clamped;
   }
 
   public setDelaySend(amount01: number, atTime?: number): void {
     const clamped = Math.max(0, Math.min(0.68, amount01));
     if (Math.abs(this.lastDelaySend - clamped) < 0.001) return;
     this.lastDelaySend = clamped;
-    this.delaySend.gain.setTargetAtTime(clamped, atTime ?? this.ctx.currentTime, 0.025);
+    rampParamTarget(this.delaySend.gain, clamped, this.ctx.currentTime, atTime, 0.025);
   }
 
   public setReverbSend(amount01: number, atTime?: number): void {
     const clamped = Math.max(0, Math.min(0.68, amount01));
     if (Math.abs(this.lastReverbSend - clamped) < 0.001) return;
     this.lastReverbSend = clamped;
-    this.reverbSend.gain.setTargetAtTime(clamped, atTime ?? this.ctx.currentTime, 0.03);
+    rampParamTarget(this.reverbSend.gain, clamped, this.ctx.currentTime, atTime, 0.03);
   }
 
   /**
@@ -1000,27 +1231,7 @@ export class DeckAudioChannel {
     this.buffer = null;
     this.revScratchBuf = null;
     this.isPlaying = false;
-    try {
-      this.input.disconnect();
-      this.trimGain.disconnect();
-      this.isoLowGain.disconnect();
-      this.isoMidGain.disconnect();
-      this.isoHighGain.disconnect();
-      this.isoSum.disconnect();
-      this.stemBypassGain.disconnect();
-      this.stemSumGain.disconnect();
-      this.stemPostMerge.disconnect();
-      for (const f of this.stemFilterNodes) f.disconnect();
-      this.colorLpf.disconnect();
-      this.colorHpf.disconnect();
-      this.delaySend.disconnect();
-      this.reverbSend.disconnect();
-      this.channelFader.disconnect();
-      this.crossfadeGain.disconnect();
-      this.scratchAuditionGain.disconnect();
-      this.analyser.disconnect();
-    } catch {
-      // ignore
-    }
+    disconnectNodesSafe(this.ownedNodes);
+    this.ownedNodes.length = 0;
   }
 }

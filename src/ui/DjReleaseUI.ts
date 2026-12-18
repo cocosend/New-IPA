@@ -1,6 +1,6 @@
 import { calculateDJFilterState } from '../audio/beatwaveSynth';
 import { DjReleaseEngine } from '../audio/DjReleaseEngine';
-import { computeHarmonicMatch } from '../audio/spectralAnalyzer';
+import { evaluateHarmonicPair } from '../automix/HarmonicEngine';
 import { VisualBridge } from './VisualBridge';
 import { LocalCrateService } from '../services/localCrateService';
 import {
@@ -11,13 +11,13 @@ import {
 } from '../services/midiService';
 import {
   ActiveFxName,
+  AutoMixMode,
   CrossfaderCurve,
   DeckId,
   DjEngineState,
   LocalCrateState,
   MasterSoundProfile,
   MidiRuntimeState,
-  MixAutoStyle,
   StemName,
   TransitionMacroId,
 } from '../types';
@@ -87,30 +87,38 @@ const FX_ITEMS: { id: Exclude<ActiveFxName, null>; label: string }[] = [
   { id: 'crush', label: 'CRUSH' },
 ];
 
-const MIXAUTO_STYLES: { id: MixAutoStyle; label: string; tag: string; desc: string }[] = [
+const MIXAUTO_MODES: { id: AutoMixMode; shortLabel: string; sub: string; label: string; tag: string; desc: string }[] = [
   {
-    id: 'BASS_SWAP',
-    label: 'CLUB BASS-SWAP',
-    tag: '16–32B · ISOLATOR',
-    desc: 'Linear tempo glide + crisp Bar-1 sub-bass swap with vocal/mid ducking.',
+    id: 'AUTO',
+    shortLabel: 'AUTO',
+    sub: 'SMART',
+    label: 'AUTO PLANNER',
+    tag: 'ADAPTIVE · 8–32B',
+    desc: 'Deterministically picks Club Swap, Harmonic Flow, or Tension Exit from ΔBPM, Camelot key, vocals & phrase runway.',
   },
   {
-    id: 'SMOOTH',
-    label: 'HARMONIC BLEND',
+    id: 'CLUB_SWAP',
+    shortLabel: 'CLUB',
+    sub: '16B SWAP',
+    label: 'CLUB SWAP',
+    tag: '16B · BAR-9 SWAP',
+    desc: 'Phrase-locked blend: B enters Bar 1 with Low killed, Mid carved, surgical LR24 Bass Swap on Bar 9, HPF exit.',
+  },
+  {
+    id: 'HARMONIC_FLOW',
+    shortLabel: 'FLOW',
+    sub: '32B GLIDE',
+    label: 'HARMONIC FLOW',
     tag: '32B · S-CURVE',
-    desc: 'Extended melodic overlap for Camelot-compatible tracks with silky EQ crossover.',
+    desc: 'Extended melodic blend with C2 S-curve tempo glide, cross-sculpted Mid pocket & Bar 17/25 Bass Swap.',
   },
   {
-    id: 'ECHO_OUT',
-    label: 'ECHO DUB OUT',
-    tag: '16B · 3/16 DUB',
-    desc: 'Tempo-synced 3/16 dub delay wash on outgoing deck while incoming groove enters.',
-  },
-  {
-    id: 'FILTER_SWEEP',
-    label: 'DROP SWAP',
-    tag: '8B · HPF BUILD',
-    desc: 'High-energy HPF tension build into sharp Bar-1 drop handoff.',
+    id: 'TENSION_EXIT',
+    shortLabel: 'EXIT',
+    sub: '8B DROP',
+    label: 'TENSION EXIT',
+    tag: '8B · HPF + DUB',
+    desc: 'High-contrast exit with resonant HPF sweep & tempo-synced Dub Delay into clean full-body Bar-1 entry.',
   },
 ];
 
@@ -204,13 +212,22 @@ export class DjReleaseUI {
   private arSubSmooth = 0;
   private arMidSmooth = 0;
   private arHighSmooth = 0;
+  private arBlendSmooth = 0;
+  private arSwapPulseSmooth = 0;
   private arSubQ = -1;
   private arMidQ = -1;
   private arHighQ = -1;
+  private arBlendQ = -1;
+  private arSwapPulseQ = -1;
+  private lastPerfTier = '';
+  private lastMixPhase = '';
   private hudPhasePipA: HTMLElement | null = null;
   private hudPhasePipB: HTMLElement | null = null;
   private hudPhaseTrack: HTMLElement | null = null;
+  private autoModeBtns: HTMLElement[] = [];
   private lastPhaseQ = -9999;
+  private diagnosticsOpen = false;
+  private lastDiagUpdateMs = 0;
 
   // Fast-path GPU / DOM references
   private jogSpins: Record<DeckId, HTMLElement[]> = { A: [], B: [] };
@@ -256,8 +273,6 @@ export class DjReleaseUI {
   private xfDesk: HTMLElement | null = null;
   private xfMob: HTMLElement | null = null;
   private xfGlows: HTMLElement[] = [];
-  private autoStyleBtns: HTMLElement[] = [];
-  private autoBarBtns: HTMLElement[] = [];
   private carouselOpenBtns: HTMLElement[] = [];
   private carouselDots: HTMLElement[] = [];
   private carouselDeckBtns: HTMLElement[] = [];
@@ -288,7 +303,10 @@ export class DjReleaseUI {
   private lastBandSigs: Record<string, number> = {};
   private lastXfSig = '';
   private windowAbort = new AbortController();
+  private renderAbort = new AbortController();
+  private unsubscribers: Array<() => void> = [];
   private carouselScrollTimer: number | null = null;
+  private resizeTimer: number | null = null;
   private midiRimBendTimers: Record<DeckId, number | null> = { A: null, B: null };
   private vuPaintCache = new WeakMap<HTMLElement[], number>();
   private lastDrawerRenderKey = '';
@@ -312,13 +330,17 @@ export class DjReleaseUI {
     this.fileInput.accept = 'audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aac';
     this.fileInput.style.display = 'none';
     document.body.appendChild(this.fileInput);
-    this.fileInput.addEventListener('change', () => {
-      const file = this.fileInput.files?.[0];
-      if (file) {
-        void this.handleFileImport(this.crateTargetDeck, file);
-      }
-      this.fileInput.value = '';
-    });
+    this.fileInput.addEventListener(
+      'change',
+      () => {
+        const file = this.fileInput.files?.[0];
+        if (file) {
+          void this.handleFileImport(this.crateTargetDeck, file);
+        }
+        this.fileInput.value = '';
+      },
+      { signal: this.windowAbort.signal }
+    );
 
     this.batchFileInput = document.createElement('input');
     this.batchFileInput.type = 'file';
@@ -326,13 +348,17 @@ export class DjReleaseUI {
     this.batchFileInput.accept = 'audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aac';
     this.batchFileInput.style.display = 'none';
     document.body.appendChild(this.batchFileInput);
-    this.batchFileInput.addEventListener('change', () => {
-      const list = this.batchFileInput.files;
-      if (list && list.length > 0) {
-        void this.handleMultiTrackLiveSet(Array.from(list));
-      }
-      this.batchFileInput.value = '';
-    });
+    this.batchFileInput.addEventListener(
+      'change',
+      () => {
+        const list = this.batchFileInput.files;
+        if (list && list.length > 0) {
+          void this.handleMultiTrackLiveSet(Array.from(list));
+        }
+        this.batchFileInput.value = '';
+      },
+      { signal: this.windowAbort.signal }
+    );
 
     this.midi = new MidiService({
       onControlTarget: (target, val, rawByte) => this.handleMidiControl(target, val, rawByte),
@@ -345,16 +371,18 @@ export class DjReleaseUI {
     this.midiState = this.midi.state;
 
     this.crate = new LocalCrateService();
-    this.crate.subscribe((cState) => {
-      this.crateState = cState;
-      if (this.activeDrawer === 'crate') {
-        if ((document.activeElement as HTMLElement | null)?.id === 'scCrateSearch') {
-          this.updateCrateListHtml();
-        } else {
-          this.renderDrawerBody();
+    this.unsubscribers.push(
+      this.crate.subscribe((cState) => {
+        this.crateState = cState;
+        if (this.activeDrawer === 'crate') {
+          if ((document.activeElement as HTMLElement | null)?.id === 'scCrateSearch') {
+            this.updateCrateListHtml();
+          } else {
+            this.renderDrawerBody();
+          }
         }
-      }
-    });
+      })
+    );
     void this.crate.hydrate();
 
     this.applySkinTheme(this.skinId);
@@ -362,23 +390,27 @@ export class DjReleaseUI {
     this.renderShell();
     this.bindGlobalEvents();
 
-    this.engine.subscribeTrackAnalyzed((file, meta) => {
-      void this.crate.updateTrackMetaByFile(file, meta);
-    });
+    this.unsubscribers.push(
+      this.engine.subscribeTrackAnalyzed((file, meta) => {
+        void this.crate.updateTrackMetaByFile(file, meta);
+      })
+    );
 
-    this.engine.subscribe((st) => {
-      this.engineState = st;
-      this.uiDirty = true;
-      if (this.activeDrawer === 'queue') {
-        const sig = `${st.autoSet.active}|${st.autoSet.orderMode}|${st.autoSet.currentIndex}|${st.autoSet.nextTitle}|${st.autoSet.items
-          .map((it) => `${it.id}:${it.status}:${it.bpm ?? ''}:${it.camelotKey ?? ''}`)
-          .join(',')}`;
-        if (sig !== this.lastQueueDrawerSig) {
-          this.lastQueueDrawerSig = sig;
-          this.renderDrawerBody();
+    this.unsubscribers.push(
+      this.engine.subscribe((st) => {
+        this.engineState = st;
+        this.uiDirty = true;
+        if (this.activeDrawer === 'queue') {
+          const sig = `${st.autoSet.active}|${st.autoSet.orderMode}|${st.autoSet.currentIndex}|${st.autoSet.nextTitle}|${st.autoSet.items
+            .map((it) => `${it.id}:${it.status}:${it.bpm ?? ''}:${it.camelotKey ?? ''}`)
+            .join(',')}`;
+          if (sig !== this.lastQueueDrawerSig) {
+            this.lastQueueDrawerSig = sig;
+            this.renderDrawerBody();
+          }
         }
-      }
-    });
+      })
+    );
 
     this.startLoop();
   }
@@ -407,12 +439,13 @@ export class DjReleaseUI {
     const dB = s.decks.B;
 
     this.root.innerHTML = `
-      <div class="sc-app" data-mob-tab="${this.mobileTab}" data-center-tab="${this.desktopCenterTab}" data-mix-mode="${this.mixSubMode}" data-deck-view="${this.deckView}" data-carousel-open="${this.carouselOpen ? '1' : '0'}">
-        <!-- Stage 4 GPU-Composited Audio-Reactive Spectral Field (zero layout thrash) -->
+      <div class="sc-app" data-mob-tab="${this.mobileTab}" data-center-tab="${this.desktopCenterTab}" data-mix-mode="${this.mixSubMode}" data-deck-view="${this.deckView}" data-carousel-open="${this.carouselOpen ? '1' : '0'}" data-perf-tier="${performanceGuard.tier}" data-mix-phase="idle">
+        <!-- Stage 4 GPU-Composited Audio-Reactive Spectral Field (zero layout thrash, PerformanceGuard gated) -->
         <div class="sc-ambient-field" aria-hidden="true">
           <div class="sc-ar-layer is-sub"></div>
           <div class="sc-ar-layer is-mid"></div>
           <div class="sc-ar-layer is-high"></div>
+          <div class="sc-ar-layer is-blend"></div>
         </div>
         <!-- Whisper-Quiet Hardware Top Bar (Mathematically Centered 3-Column Grid) -->
         <header class="sc-topbar">
@@ -639,23 +672,37 @@ export class DjReleaseUI {
                 </div>
               </div>
 
-              <!-- 5. MIXAUTO (Telemetry HUD + Dual-Waveform Blend + Progressive Disclosure Tuning) -->
+              <!-- 5. MIXAUTO (Telemetry HUD + 4-Button Tactile Mode Selector + Dual-Waveform Blend) -->
               <div class="sc-surface sc-surface-auto" data-surface="AUTO">
                 <div class="sc-auto-head">
                   <div class="sc-auto-countdown" id="autoCountdown">IDLE · 16B</div>
                   <div class="sc-auto-head-actions">
-                    <button class="sc-auto-profile-chip" id="autoProfileChip" data-action="open-automix-tune" title="Tune AutoMix Profile & Bar Length">
+                    <span class="sc-soft-takeover-tag" id="hudSoftTakeover" title="Manual control active — AutoMix respects your hand">
+                      <span class="sc-soft-takeover-dot"></span>
+                      <span id="hudSoftTakeoverText">SOFT</span>
+                    </span>
+                    <button class="sc-auto-profile-chip" id="autoProfileChip" data-action="open-automix-tune" title="Transition details & Diagnostics">
                       <span id="autoProfileChipLabel">${s.mixAuto.activeProfileName} · ${s.mixAuto.transitionBars}B</span>
-                      <span>TUNE</span>
                     </button>
                   </div>
+                </div>
+
+                <!-- Stage 4: Exactly 4 Tactile AutoMix Mode Buttons (AUTO | CLUB | FLOW | EXIT) -->
+                <div class="sc-auto-mode-bar" role="group" aria-label="AutoMix transition mode">
+                  ${MIXAUTO_MODES.map(
+                    (m) => `
+                    <button class="sc-mode-btn ${m.id === s.mixAuto.selectedMode ? 'is-active' : ''}" data-action="auto-mode" data-mode="${m.id}" title="${escapeHtml(m.desc)}">
+                      <span>${m.shortLabel}</span>
+                      <span class="sc-mode-btn-sub">${m.sub}</span>
+                    </button>`
+                  ).join('')}
                 </div>
 
                 <!-- Stage 4 Automix Telemetry HUD: Swap Countdown · Live Phase Meter · Camelot Match -->
                 <div class="sc-automix-hud" id="scAutomixHud">
                   <div class="sc-hud-cell">
                     <span class="sc-hud-k" id="hudSwapLabel">BASS SWAP</span>
-                    <span class="sc-hud-val" id="hudSwapVal">READY · ${s.mixAuto.bassSwapBar}B</span>
+                    <span class="sc-hud-val" id="hudSwapVal">READY · BAR ${s.mixAuto.bassSwapBar + 1}</span>
                   </div>
                   <div class="sc-hud-cell is-phase">
                     <div class="sc-hud-phase-head">
@@ -678,13 +725,13 @@ export class DjReleaseUI {
                 <div class="sc-autoset-bar" id="autoSetBar">
                   <div class="sc-autoset-info">
                     <button class="sc-autoset-badge" id="autoSetBadge" data-action="drawer" data-drawer="queue" title="View Live Set Queue">AUTO-SET</button>
-                    <span class="sc-autoset-next" id="autoSetNext">Load 2–10+ tracks for live AutoMix</span>
+                    <span class="sc-autoset-next" id="autoSetNext">Load 2–10+ WAV tracks for live AutoMix</span>
                   </div>
                   <div class="sc-autoset-actions">
                     <button class="sc-autoset-micro-btn is-live-only" id="autoSetListBtn" data-action="drawer" data-drawer="queue" title="Open Live Set Tracklist">LIST</button>
                     <button class="sc-autoset-micro-btn is-live-only is-smart" id="autoSetOrderBtn" data-action="autoset-order-toggle" title="Toggle Smart BPM/Energy Order vs Upload Order">SMART</button>
-                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetSkipBtn" data-action="autoset-skip-next" title="Skip queued next track">SKIP</button>
-                    <button class="sc-autoset-load-btn" data-action="autoset-load">+ SET</button>
+                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetSkipBtn" data-action="autoset-skip-next" title="Hard Next — skip cleanly to next track">NEXT</button>
+                    <button class="sc-autoset-load-btn" data-action="autoset-load">+ WAV</button>
                   </div>
                 </div>
 
@@ -699,7 +746,7 @@ export class DjReleaseUI {
                   <button class="sc-auto-sec-btn" id="btnAutoTakeover" data-action="mixauto-takeover">TAKEOVER</button>
                 </div>
 
-                <div class="sc-auto-meta-line" id="autoMetaLine">${s.mixAuto.keyMatchDetail} · ${s.mixAuto.energyTransition}</div>
+                <div class="sc-auto-meta-line" id="autoMetaLine">${s.mixAuto.keyMatchDetail} · ${s.mixAuto.selectionReason}</div>
               </div>
             </div>
 
@@ -1140,6 +1187,10 @@ export class DjReleaseUI {
     this.arSubQ = -1;
     this.arMidQ = -1;
     this.arHighQ = -1;
+    this.arBlendQ = -1;
+    this.arSwapPulseQ = -1;
+    this.lastPerfTier = '';
+    this.lastMixPhase = '';
     this.lastPhaseQ = -9999;
 
     this.vuMasterLSegs = Array.from(document.querySelectorAll('#masterMeterL .sc-led-seg'));
@@ -1167,8 +1218,7 @@ export class DjReleaseUI {
     this.hudPhasePipA = document.getElementById('hudPhasePipA');
     this.hudPhasePipB = document.getElementById('hudPhasePipB');
     this.hudPhaseTrack = document.getElementById('hudPhaseTrack');
-    this.autoStyleBtns = Array.from(this.root.querySelectorAll<HTMLElement>('[data-action="auto-style"]'));
-    this.autoBarBtns = Array.from(this.root.querySelectorAll<HTMLElement>('[data-action="auto-bars"]'));
+    this.autoModeBtns = Array.from(this.root.querySelectorAll<HTMLElement>('.sc-auto-mode-bar [data-action="auto-mode"]'));
     this.carouselOpenBtns = Array.from(this.root.querySelectorAll<HTMLElement>('[data-action="carousel-open"]'));
     this.carouselDots = Array.from(this.root.querySelectorAll<HTMLElement>('[data-cdot]'));
     this.carouselDeckBtns = Array.from(this.root.querySelectorAll<HTMLElement>('[data-action="carousel-deck"]'));
@@ -1235,6 +1285,7 @@ export class DjReleaseUI {
   }
 
   private bindDeckWaveformSeek(canvas: HTMLCanvasElement, deckId: DeckId): void {
+    const rSig = this.renderAbort.signal;
     let lastMoveMs = 0;
     const seekFromEvent = (e: PointerEvent, isInitialTap: boolean): void => {
       const rect = canvas.getBoundingClientRect();
@@ -1245,23 +1296,31 @@ export class DjReleaseUI {
       lastMoveMs = now;
       this.engine.scrubWaveform(deckId, x01, dtSec, isInitialTap);
     };
-    canvas.addEventListener('pointerdown', (e) => {
-      this.engine.unlockAudioForMobileGesture();
-      void this.engine.initAudio();
-      canvas.setPointerCapture(e.pointerId);
-      lastMoveMs = performance.now();
-      seekFromEvent(e, true);
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (!canvas.hasPointerCapture(e.pointerId)) return;
-      seekFromEvent(e, false);
-    });
+    canvas.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.engine.unlockAudioForMobileGesture();
+        void this.engine.initAudio();
+        canvas.setPointerCapture(e.pointerId);
+        lastMoveMs = performance.now();
+        seekFromEvent(e, true);
+      },
+      { signal: rSig }
+    );
+    canvas.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!canvas.hasPointerCapture(e.pointerId)) return;
+        seekFromEvent(e, false);
+      },
+      { signal: rSig }
+    );
     const end = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       this.engine.endWaveformScrub(deckId);
     };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointerup', end, { signal: rSig });
+    canvas.addEventListener('pointercancel', end, { signal: rSig });
     canvas.addEventListener(
       'wheel',
       (e) => {
@@ -1280,11 +1339,13 @@ export class DjReleaseUI {
         );
         this.hideLiveHud(420);
       },
-      { passive: false }
+      { passive: false, signal: rSig }
     );
   }
 
   private disposeRenderers(): void {
+    this.renderAbort.abort();
+    this.renderAbort = new AbortController();
     this.mixAutoCanvasRenderer?.dispose();
     this.fxXyRenderer?.dispose();
     for (const r of [...this.jogRings.A, ...this.jogRings.B]) r.dispose();
@@ -1295,32 +1356,67 @@ export class DjReleaseUI {
     this.deckWaveRenderers = { A: [], B: [] };
   }
 
+  private scheduleCanvasResize(delayMs: number): void {
+    if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => {
+      this.resizeTimer = null;
+      this.resizeAllCanvases();
+    }, delayMs);
+  }
+
   private bindGlobalEvents(): void {
-    this.root.addEventListener('click', (ev) => {
-      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
-      if (!target) return;
-      void this.engine.initAudio();
-      this.handleActionClick(target, ev.shiftKey);
-    });
-
-    this.root.addEventListener('input', (ev) => {
-      const el = ev.target as HTMLElement | null;
-      if (el?.id === 'scCrateSearch') {
-        this.crateSearchQuery = (el as HTMLInputElement).value;
-        this.updateCrateListHtml();
-      }
-    });
-
-    this.root.addEventListener('change', (ev) => {
-      const el = ev.target as HTMLElement | null;
-      if (el?.id === 'midiProfileSel') {
-        const val = (el as HTMLSelectElement).value as MidiControllerProfileId;
-        this.midi.setProfile(val, true);
-        this.renderDrawerBody();
-      }
-    });
-
     const sig = this.windowAbort.signal;
+
+    this.root.addEventListener(
+      'click',
+      (ev) => {
+        const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
+        if (!target) return;
+        void this.engine.initAudio();
+        this.handleActionClick(target, ev.shiftKey);
+      },
+      { signal: sig }
+    );
+
+    this.root.addEventListener(
+      'input',
+      (ev) => {
+        const el = ev.target as HTMLElement | null;
+        if (el?.id === 'scCrateSearch') {
+          this.crateSearchQuery = (el as HTMLInputElement).value;
+          this.updateCrateListHtml();
+        }
+      },
+      { signal: sig }
+    );
+
+    this.root.addEventListener(
+      'change',
+      (ev) => {
+        const el = ev.target as HTMLElement | null;
+        if (el?.id === 'midiProfileSel') {
+          const val = (el as HTMLSelectElement).value as MidiControllerProfileId;
+          this.midi.setProfile(val, true);
+          this.renderDrawerBody();
+        }
+      },
+      { signal: sig }
+    );
+
+    this.root.addEventListener(
+      'toggle',
+      (ev) => {
+        const el = ev.target as HTMLDetailsElement | null;
+        if (el?.id === 'scDiagDetails') {
+          this.diagnosticsOpen = el.open;
+          if (el.open) {
+            this.lastDiagUpdateMs = 0;
+            this.refreshDiagnosticsCardDom();
+          }
+        }
+      },
+      { capture: true, signal: sig }
+    );
 
     window.addEventListener('dragover', (e) => e.preventDefault(), { signal: sig });
     window.addEventListener(
@@ -1433,7 +1529,7 @@ export class DjReleaseUI {
             this.carouselOpen = false;
             this.syncLayoutMode();
             this.syncPerformancePadsDom();
-            window.setTimeout(() => this.resizeAllCanvases(), 240);
+            this.scheduleCanvasResize(240);
           }
         }
       },
@@ -1504,7 +1600,7 @@ export class DjReleaseUI {
         }
         this.syncLayoutMode();
         this.syncPerformancePadsDom();
-        window.setTimeout(() => this.resizeAllCanvases(), 220);
+        this.scheduleCanvasResize(220);
         break;
       }
       case 'carousel-open': {
@@ -1520,14 +1616,14 @@ export class DjReleaseUI {
         if (this.carouselOpen) {
           this.scrollCarouselToMode(mode, true);
         }
-        window.setTimeout(() => this.resizeAllCanvases(), 240);
+        this.scheduleCanvasResize(240);
         break;
       }
       case 'carousel-close': {
         this.carouselOpen = false;
         this.syncLayoutMode();
         this.syncPerformancePadsDom();
-        window.setTimeout(() => this.resizeAllCanvases(), 240);
+        this.scheduleCanvasResize(240);
         break;
       }
       case 'carousel-deck': {
@@ -1542,7 +1638,7 @@ export class DjReleaseUI {
           const mode = el.dataset.mode as 'LOOPS' | 'CUES' | 'MACROS';
           this.deskPadOpen[deck] = this.deskPadOpen[deck] === mode ? null : mode;
           this.syncPerformancePadsDom();
-          window.setTimeout(() => this.resizeAllCanvases(), 220);
+          this.scheduleCanvasResize(220);
         }
         break;
       }
@@ -1674,16 +1770,15 @@ export class DjReleaseUI {
         break;
       }
       case 'autoset-skip-next': {
-        if (this.engineState.mixAuto.active) {
-          this.showToast('Wait for current blend to finish');
-          break;
-        }
+        // Hard Next: Stage 3 hardened skipNextInAutoSet() atomically aborts any active transition
         void this.engine.skipNextInAutoSet().then((ok) => {
           if (ok) {
             if (this.activeDrawer === 'queue') this.renderDrawerBody();
             const next = this.engine.state.autoSet.nextTitle;
-            this.showLiveHud(next ? `NEXT · ${next.slice(0, 22)}` : 'SKIPPED NEXT TRACK');
+            this.showLiveHud(next ? `NEXT · ${next.slice(0, 22)}` : 'HARD NEXT · QUEUE ADVANCED');
             this.hideLiveHud(850);
+          } else {
+            this.showToast('No next track in queue');
           }
         });
         break;
@@ -1803,17 +1898,9 @@ export class DjReleaseUI {
         this.openDrawer('setup');
         break;
       }
-      case 'auto-style': {
-        const style = el.dataset.style as MixAutoStyle;
-        this.engine.setMixAutoStyle(style);
-        if (this.activeDrawer === 'setup' && this.setupTab === 'automix') {
-          this.renderDrawerBody();
-        }
-        break;
-      }
-      case 'auto-bars': {
-        const bars = Number(el.dataset.bars) as 4 | 8 | 16 | 32;
-        this.engine.setMixAutoBars(bars);
+      case 'auto-mode': {
+        const mode = el.dataset.mode as AutoMixMode;
+        this.engine.setAutoMixMode(mode);
         if (this.activeDrawer === 'setup' && this.setupTab === 'automix') {
           this.renderDrawerBody();
         }
@@ -2058,123 +2145,132 @@ export class DjReleaseUI {
   // ---- Interactive Hardware Controls ----
 
   private bindJogPointers(): void {
+    const rSig = this.renderAbort.signal;
     this.root.querySelectorAll<HTMLElement>('[data-jog]').forEach((shell) => {
       const deckId = shell.dataset.jog as DeckId;
 
-      shell.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        this.engine.unlockAudioForMobileGesture();
-        void this.engine.initAudio();
-        if (!this.engineState.decks[deckId].hasTrack) {
-          this.promptLoadDeck(deckId);
-          return;
-        }
-        if (this.carouselDeck !== deckId) {
-          this.carouselDeck = deckId;
-          this.syncPerformancePadsDom();
-        }
-        const rect = shell.getBoundingClientRect();
-        const cx = rect.left + rect.width * 0.5;
-        const cy = rect.top + rect.height * 0.5;
-        const dx = e.clientX - cx;
-        const dy = e.clientY - cy;
-        const dist = Math.hypot(dx, dy);
-        const radius = rect.width * 0.5;
+      shell.addEventListener(
+        'pointerdown',
+        (e) => {
+          e.preventDefault();
+          this.engine.unlockAudioForMobileGesture();
+          void this.engine.initAudio();
+          if (!this.engineState.decks[deckId].hasTrack) {
+            this.promptLoadDeck(deckId);
+            return;
+          }
+          if (this.carouselDeck !== deckId) {
+            this.carouselDeck = deckId;
+            this.syncPerformancePadsDom();
+          }
+          const rect = shell.getBoundingClientRect();
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          const dx = e.clientX - cx;
+          const dy = e.clientY - cy;
+          const dist = Math.hypot(dx, dy);
+          const radius = rect.width * 0.5;
 
-        if (e.shiftKey) {
-          const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
+          if (e.shiftKey) {
+            const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
+            shell.setPointerCapture(e.pointerId);
+            this.jogPointers.set(e.pointerId, {
+              pointerId: e.pointerId,
+              deckId,
+              mode: 'needle',
+              lastAngle: Math.atan2(dy, dx),
+              lastTime: performance.now(),
+            });
+            this.jogNeedleFlags[deckId] = true;
+            this.engine.needleDrop(deckId, needleProg);
+            const d = this.engineState.decks[deckId];
+            this.showLiveHud(
+              `NEEDLE ${deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
+              deckId
+            );
+            return;
+          }
+
+          if (dist < radius * 0.36) {
+            const now = performance.now();
+            if (now - this.lastHubTapMs[deckId] < 320) {
+              this.engine.triggerVinylBrake(deckId, 0.72);
+              this.showToast(`Deck ${deckId} Vinyl Brake`);
+              this.lastHubTapMs[deckId] = 0;
+              return;
+            }
+            this.lastHubTapMs[deckId] = now;
+          }
+
+          const mode: 'platter' | 'rim' = dist > radius * 0.84 ? 'rim' : 'platter';
+          const angle = Math.atan2(dy, dx);
           shell.setPointerCapture(e.pointerId);
           this.jogPointers.set(e.pointerId, {
             pointerId: e.pointerId,
             deckId,
-            mode: 'needle',
-            lastAngle: Math.atan2(dy, dx),
+            mode,
+            lastAngle: angle,
             lastTime: performance.now(),
           });
-          this.jogNeedleFlags[deckId] = true;
-          this.engine.needleDrop(deckId, needleProg);
-          const d = this.engineState.decks[deckId];
-          this.showLiveHud(
-            `NEEDLE ${deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
-            deckId
-          );
-          return;
-        }
 
-        if (dist < radius * 0.36) {
-          const now = performance.now();
-          if (now - this.lastHubTapMs[deckId] < 320) {
-            this.engine.triggerVinylBrake(deckId, 0.72);
-            this.showToast(`Deck ${deckId} Vinyl Brake`);
-            this.lastHubTapMs[deckId] = 0;
-            return;
+          if (mode === 'platter') {
+            this.jogTouchFlags[deckId] = true;
+            this.engine.beginJogTouch(deckId);
+          } else {
+            this.jogRimFlags[deckId] = true;
           }
-          this.lastHubTapMs[deckId] = now;
-        }
+        },
+        { signal: rSig }
+      );
 
-        const mode: 'platter' | 'rim' = dist > radius * 0.84 ? 'rim' : 'platter';
-        const angle = Math.atan2(dy, dx);
-        shell.setPointerCapture(e.pointerId);
-        this.jogPointers.set(e.pointerId, {
-          pointerId: e.pointerId,
-          deckId,
-          mode,
-          lastAngle: angle,
-          lastTime: performance.now(),
-        });
+      shell.addEventListener(
+        'pointermove',
+        (e) => {
+          const ptr = this.jogPointers.get(e.pointerId);
+          if (!ptr) return;
+          const rect = shell.getBoundingClientRect();
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          const dy = e.clientY - cy;
+          const dx = e.clientX - cx;
 
-        if (mode === 'platter') {
-          this.jogTouchFlags[deckId] = true;
-          this.engine.beginJogTouch(deckId);
-        } else {
-          this.jogRimFlags[deckId] = true;
-        }
-      });
-
-      shell.addEventListener('pointermove', (e) => {
-        const ptr = this.jogPointers.get(e.pointerId);
-        if (!ptr) return;
-        const rect = shell.getBoundingClientRect();
-        const cx = rect.left + rect.width * 0.5;
-        const cy = rect.top + rect.height * 0.5;
-        const dy = e.clientY - cy;
-        const dx = e.clientX - cx;
-
-        if (ptr.mode === 'needle') {
-          const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
-          this.engine.needleDrop(ptr.deckId, needleProg);
-          const d = this.engineState.decks[ptr.deckId];
-          this.showLiveHud(
-            `NEEDLE ${ptr.deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
-            ptr.deckId
-          );
-          return;
-        }
-
-        const angle = Math.atan2(dy, dx);
-        let deltaRad = angle - ptr.lastAngle;
-        if (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
-        if (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
-
-        const now = performance.now();
-        const dt = Math.max(0.004, (now - ptr.lastTime) / 1000);
-        const deltaDeg = (deltaRad * 180) / Math.PI;
-        ptr.lastAngle = angle;
-        ptr.lastTime = now;
-
-        if (ptr.mode === 'platter') {
-          this.engine.rotateJog(ptr.deckId, deltaDeg, dt);
-          if (Math.abs(deltaDeg) > 0.35) {
+          if (ptr.mode === 'needle') {
+            const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
+            this.engine.needleDrop(ptr.deckId, needleProg);
             const d = this.engineState.decks[ptr.deckId];
             this.showLiveHud(
-              `SCRATCH ${ptr.deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
+              `NEEDLE ${ptr.deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
               ptr.deckId
             );
+            return;
           }
-        } else {
-          this.engine.nudgeJogRim(ptr.deckId, deltaDeg, dt);
-        }
-      });
+
+          const angle = Math.atan2(dy, dx);
+          let deltaRad = angle - ptr.lastAngle;
+          if (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
+          if (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
+
+          const now = performance.now();
+          const dt = Math.max(0.004, (now - ptr.lastTime) / 1000);
+          const deltaDeg = (deltaRad * 180) / Math.PI;
+          ptr.lastAngle = angle;
+          ptr.lastTime = now;
+
+          if (ptr.mode === 'platter') {
+            this.engine.rotateJog(ptr.deckId, deltaDeg, dt);
+            if (Math.abs(deltaDeg) > 0.35) {
+              const d = this.engineState.decks[ptr.deckId];
+              this.showLiveHud(
+                `SCRATCH ${ptr.deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
+                ptr.deckId
+              );
+            }
+          } else {
+            this.engine.nudgeJogRim(ptr.deckId, deltaDeg, dt);
+          }
+        },
+        { signal: rSig }
+      );
 
       const endJog = (e: PointerEvent) => {
         const ptr = this.jogPointers.get(e.pointerId);
@@ -2193,8 +2289,8 @@ export class DjReleaseUI {
         }
       };
 
-      shell.addEventListener('pointerup', endJog);
-      shell.addEventListener('pointercancel', endJog);
+      shell.addEventListener('pointerup', endJog, { signal: rSig });
+      shell.addEventListener('pointercancel', endJog, { signal: rSig });
       shell.addEventListener(
         'wheel',
         (e) => {
@@ -2213,12 +2309,13 @@ export class DjReleaseUI {
           );
           this.hideLiveHud(420);
         },
-        { passive: false }
+        { passive: false, signal: rSig }
       );
     });
   }
 
   private bindKnobPointers(): void {
+    const rSig = this.renderAbort.signal;
     this.root.querySelectorAll<HTMLElement>('[data-knob]').forEach((knob) => {
       const [deckId, param] = (knob.dataset.knob ?? '').split(':') as [
         DeckId,
@@ -2265,34 +2362,42 @@ export class DjReleaseUI {
         }
       };
 
-      knob.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        void this.engine.initAudio();
-        const now = performance.now();
-        if (now - lastTap < 300) {
-          const d = this.engineState.decks[deckId];
-          if (param === 'eqHigh' && d.killHigh) this.engine.toggleDeckEQKill(deckId, 'high');
-          if (param === 'eqMid' && d.killMid) this.engine.toggleDeckEQKill(deckId, 'mid');
-          if (param === 'eqLow' && d.killLow) this.engine.toggleDeckEQKill(deckId, 'low');
-          applyNorm(0.5);
-          this.hideLiveHud(420);
-          lastTap = 0;
-          return;
-        }
-        lastTap = now;
-        lastY = e.clientY;
-        currentVal = getNorm();
-        knob.setPointerCapture(e.pointerId);
-        knob.classList.add('is-dragging');
-      });
+      knob.addEventListener(
+        'pointerdown',
+        (e) => {
+          e.preventDefault();
+          void this.engine.initAudio();
+          const now = performance.now();
+          if (now - lastTap < 300) {
+            const d = this.engineState.decks[deckId];
+            if (param === 'eqHigh' && d.killHigh) this.engine.toggleDeckEQKill(deckId, 'high');
+            if (param === 'eqMid' && d.killMid) this.engine.toggleDeckEQKill(deckId, 'mid');
+            if (param === 'eqLow' && d.killLow) this.engine.toggleDeckEQKill(deckId, 'low');
+            applyNorm(0.5);
+            this.hideLiveHud(420);
+            lastTap = 0;
+            return;
+          }
+          lastTap = now;
+          lastY = e.clientY;
+          currentVal = getNorm();
+          knob.setPointerCapture(e.pointerId);
+          knob.classList.add('is-dragging');
+        },
+        { signal: rSig }
+      );
 
-      knob.addEventListener('pointermove', (e) => {
-        if (!knob.hasPointerCapture(e.pointerId)) return;
-        const scale = e.shiftKey ? 460 : 115;
-        const step = (lastY - e.clientY) / scale;
-        lastY = e.clientY;
-        applyNorm(currentVal + step);
-      });
+      knob.addEventListener(
+        'pointermove',
+        (e) => {
+          if (!knob.hasPointerCapture(e.pointerId)) return;
+          const scale = e.shiftKey ? 460 : 115;
+          const step = (lastY - e.clientY) / scale;
+          lastY = e.clientY;
+          applyNorm(currentVal + step);
+        },
+        { signal: rSig }
+      );
 
       knob.addEventListener(
         'wheel',
@@ -2303,7 +2408,7 @@ export class DjReleaseUI {
           applyNorm(getNorm() + step);
           this.hideLiveHud(420);
         },
-        { passive: false }
+        { passive: false, signal: rSig }
       );
 
       const stopDrag = (e: PointerEvent) => {
@@ -2311,12 +2416,13 @@ export class DjReleaseUI {
         knob.classList.remove('is-dragging');
         this.hideLiveHud(240);
       };
-      knob.addEventListener('pointerup', stopDrag);
-      knob.addEventListener('pointercancel', stopDrag);
+      knob.addEventListener('pointerup', stopDrag, { signal: rSig });
+      knob.addEventListener('pointercancel', stopDrag, { signal: rSig });
     });
   }
 
   private bindVerticalFaders(): void {
+    const rSig = this.renderAbort.signal;
     this.root.querySelectorAll<HTMLElement>('[data-vfader]').forEach((fader) => {
       const kind = fader.dataset.vfader ?? '';
       let lastTap = 0;
@@ -2355,55 +2461,63 @@ export class DjReleaseUI {
         }
       };
 
-      fader.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        void this.engine.initAudio();
-        const now = performance.now();
-        if (now - lastTap < 300) {
-          if (kind === 'pitch-A') {
-            this.engine.setPitch('A', 0);
-            this.showLiveHud('TEMPO A · 0.0%', 'A');
-          } else if (kind === 'pitch-B') {
-            this.engine.setPitch('B', 0);
-            this.showLiveHud('TEMPO B · 0.0%', 'B');
-          } else if (kind === 'vol-A') {
-            this.engine.setDeckVolume('A', 1);
-            this.showLiveHud('LEVEL A · 100%', 'A');
-          } else if (kind === 'vol-B') {
-            this.engine.setDeckVolume('B', 1);
-            this.showLiveHud('LEVEL B · 100%', 'B');
+      fader.addEventListener(
+        'pointerdown',
+        (e) => {
+          e.preventDefault();
+          void this.engine.initAudio();
+          const now = performance.now();
+          if (now - lastTap < 300) {
+            if (kind === 'pitch-A') {
+              this.engine.setPitch('A', 0);
+              this.showLiveHud('TEMPO A · 0.0%', 'A');
+            } else if (kind === 'pitch-B') {
+              this.engine.setPitch('B', 0);
+              this.showLiveHud('TEMPO B · 0.0%', 'B');
+            } else if (kind === 'vol-A') {
+              this.engine.setDeckVolume('A', 1);
+              this.showLiveHud('LEVEL A · 100%', 'A');
+            } else if (kind === 'vol-B') {
+              this.engine.setDeckVolume('B', 1);
+              this.showLiveHud('LEVEL B · 100%', 'B');
+            }
+            this.hideLiveHud(420);
+            lastTap = 0;
+            return;
           }
-          this.hideLiveHud(420);
-          lastTap = 0;
-          return;
-        }
-        lastTap = now;
-        lastY = e.clientY;
-        fader.setPointerCapture(e.pointerId);
-        fader.classList.add('is-dragging');
-        if (!e.shiftKey) updateFromClientY(e.clientY);
-      });
+          lastTap = now;
+          lastY = e.clientY;
+          fader.setPointerCapture(e.pointerId);
+          fader.classList.add('is-dragging');
+          if (!e.shiftKey) updateFromClientY(e.clientY);
+        },
+        { signal: rSig }
+      );
 
-      fader.addEventListener('pointermove', (e) => {
-        if (!fader.hasPointerCapture(e.pointerId)) return;
-        if (e.shiftKey) {
-          const rect = fader.getBoundingClientRect();
-          const usable = Math.max(20, rect.height - 24);
-          const dy = e.clientY - lastY;
-          lastY = e.clientY;
-          const fineNorm = (dy / usable) * 0.25;
-          if (kind === 'vol-A' || kind === 'vol-B') {
-            const deck: DeckId = kind.endsWith('A') ? 'A' : 'B';
-            applyVolume(deck, this.engineState.decks[deck].volume - fineNorm);
-          } else if (kind === 'pitch-A' || kind === 'pitch-B') {
-            const deck: DeckId = kind.endsWith('A') ? 'A' : 'B';
-            applyPitchPct(deck, this.engineState.decks[deck].pitchOffsetPercent + fineNorm * 24, false);
+      fader.addEventListener(
+        'pointermove',
+        (e) => {
+          if (!fader.hasPointerCapture(e.pointerId)) return;
+          if (e.shiftKey) {
+            const rect = fader.getBoundingClientRect();
+            const usable = Math.max(20, rect.height - 24);
+            const dy = e.clientY - lastY;
+            lastY = e.clientY;
+            const fineNorm = (dy / usable) * 0.25;
+            if (kind === 'vol-A' || kind === 'vol-B') {
+              const deck: DeckId = kind.endsWith('A') ? 'A' : 'B';
+              applyVolume(deck, this.engineState.decks[deck].volume - fineNorm);
+            } else if (kind === 'pitch-A' || kind === 'pitch-B') {
+              const deck: DeckId = kind.endsWith('A') ? 'A' : 'B';
+              applyPitchPct(deck, this.engineState.decks[deck].pitchOffsetPercent + fineNorm * 24, false);
+            }
+          } else {
+            lastY = e.clientY;
+            updateFromClientY(e.clientY);
           }
-        } else {
-          lastY = e.clientY;
-          updateFromClientY(e.clientY);
-        }
-      });
+        },
+        { signal: rSig }
+      );
 
       fader.addEventListener(
         'wheel',
@@ -2424,7 +2538,7 @@ export class DjReleaseUI {
           }
           this.hideLiveHud(420);
         },
-        { passive: false }
+        { passive: false, signal: rSig }
       );
 
       const end = (e: PointerEvent) => {
@@ -2432,12 +2546,13 @@ export class DjReleaseUI {
         fader.classList.remove('is-dragging');
         this.hideLiveHud(240);
       };
-      fader.addEventListener('pointerup', end);
-      fader.addEventListener('pointercancel', end);
+      fader.addEventListener('pointerup', end, { signal: rSig });
+      fader.addEventListener('pointercancel', end, { signal: rSig });
     });
   }
 
   private bindCrossfaders(): void {
+    const rSig = this.renderAbort.signal;
     this.root.querySelectorAll<HTMLElement>('[data-xfader]').forEach((xf) => {
       let lastTap = 0;
       let lastX = 0;
@@ -2459,37 +2574,45 @@ export class DjReleaseUI {
         applyXfNorm((clientX - rect.left - pad) / usable, true);
       };
 
-      xf.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        void this.engine.initAudio();
-        const now = performance.now();
-        if (now - lastTap < 300) {
-          this.engine.setCrossfader(0.5, true);
-          this.showLiveHud('CROSSFADER · CENTER');
-          this.hideLiveHud(420);
-          lastTap = 0;
-          return;
-        }
-        lastTap = now;
-        lastX = e.clientX;
-        xf.setPointerCapture(e.pointerId);
-        xf.classList.add('is-dragging');
-        if (!e.shiftKey) updateX(e.clientX);
-      });
+      xf.addEventListener(
+        'pointerdown',
+        (e) => {
+          e.preventDefault();
+          void this.engine.initAudio();
+          const now = performance.now();
+          if (now - lastTap < 300) {
+            this.engine.setCrossfader(0.5, true);
+            this.showLiveHud('CROSSFADER · CENTER');
+            this.hideLiveHud(420);
+            lastTap = 0;
+            return;
+          }
+          lastTap = now;
+          lastX = e.clientX;
+          xf.setPointerCapture(e.pointerId);
+          xf.classList.add('is-dragging');
+          if (!e.shiftKey) updateX(e.clientX);
+        },
+        { signal: rSig }
+      );
 
-      xf.addEventListener('pointermove', (e) => {
-        if (!xf.hasPointerCapture(e.pointerId)) return;
-        if (e.shiftKey) {
-          const rect = xf.getBoundingClientRect();
-          const usable = Math.max(20, rect.width - 32);
-          const dx = e.clientX - lastX;
-          lastX = e.clientX;
-          applyXfNorm(this.engineState.crossfader + (dx / usable) * 0.25, false);
-        } else {
-          lastX = e.clientX;
-          updateX(e.clientX);
-        }
-      });
+      xf.addEventListener(
+        'pointermove',
+        (e) => {
+          if (!xf.hasPointerCapture(e.pointerId)) return;
+          if (e.shiftKey) {
+            const rect = xf.getBoundingClientRect();
+            const usable = Math.max(20, rect.width - 32);
+            const dx = e.clientX - lastX;
+            lastX = e.clientX;
+            applyXfNorm(this.engineState.crossfader + (dx / usable) * 0.25, false);
+          } else {
+            lastX = e.clientX;
+            updateX(e.clientX);
+          }
+        },
+        { signal: rSig }
+      );
 
       xf.addEventListener(
         'wheel',
@@ -2501,7 +2624,7 @@ export class DjReleaseUI {
           applyXfNorm(this.engineState.crossfader + step, false);
           this.hideLiveHud(420);
         },
-        { passive: false }
+        { passive: false, signal: rSig }
       );
 
       const end = (e: PointerEvent) => {
@@ -2509,12 +2632,13 @@ export class DjReleaseUI {
         xf.classList.remove('is-dragging');
         this.hideLiveHud(240);
       };
-      xf.addEventListener('pointerup', end);
-      xf.addEventListener('pointercancel', end);
+      xf.addEventListener('pointerup', end, { signal: rSig });
+      xf.addEventListener('pointercancel', end, { signal: rSig });
     });
   }
 
   private bindStemFaders(): void {
+    const rSig = this.renderAbort.signal;
     this.root.querySelectorAll<HTMLElement>('[data-stem-fader]').forEach((el) => {
       const stem = el.dataset.stemFader as StemName;
       let lastTap = 0;
@@ -2532,35 +2656,43 @@ export class DjReleaseUI {
         applyStemGain(norm * 1.4);
       };
 
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        void this.engine.initAudio();
-        const now = performance.now();
-        if (now - lastTap < 300) {
-          applyStemGain(1.0);
-          this.hideLiveHud(420);
-          lastTap = 0;
-          return;
-        }
-        lastTap = now;
-        lastX = e.clientX;
-        el.setPointerCapture(e.pointerId);
-        if (!e.shiftKey) update(e.clientX);
-      });
+      el.addEventListener(
+        'pointerdown',
+        (e) => {
+          e.preventDefault();
+          void this.engine.initAudio();
+          const now = performance.now();
+          if (now - lastTap < 300) {
+            applyStemGain(1.0);
+            this.hideLiveHud(420);
+            lastTap = 0;
+            return;
+          }
+          lastTap = now;
+          lastX = e.clientX;
+          el.setPointerCapture(e.pointerId);
+          if (!e.shiftKey) update(e.clientX);
+        },
+        { signal: rSig }
+      );
 
-      el.addEventListener('pointermove', (e) => {
-        if (!el.hasPointerCapture(e.pointerId)) return;
-        if (e.shiftKey) {
-          const rect = el.getBoundingClientRect();
-          const dx = e.clientX - lastX;
-          lastX = e.clientX;
-          const curGain = this.engineState.decks[this.stemDeck].stems[stem].gain;
-          applyStemGain(curGain + (dx / Math.max(10, rect.width)) * 1.4 * 0.25);
-        } else {
-          lastX = e.clientX;
-          update(e.clientX);
-        }
-      });
+      el.addEventListener(
+        'pointermove',
+        (e) => {
+          if (!el.hasPointerCapture(e.pointerId)) return;
+          if (e.shiftKey) {
+            const rect = el.getBoundingClientRect();
+            const dx = e.clientX - lastX;
+            lastX = e.clientX;
+            const curGain = this.engineState.decks[this.stemDeck].stems[stem].gain;
+            applyStemGain(curGain + (dx / Math.max(10, rect.width)) * 1.4 * 0.25);
+          } else {
+            lastX = e.clientX;
+            update(e.clientX);
+          }
+        },
+        { signal: rSig }
+      );
 
       el.addEventListener(
         'wheel',
@@ -2573,19 +2705,20 @@ export class DjReleaseUI {
           applyStemGain(curGain + step);
           this.hideLiveHud(420);
         },
-        { passive: false }
+        { passive: false, signal: rSig }
       );
 
       const end = (e: PointerEvent) => {
         if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
         this.hideLiveHud(240);
       };
-      el.addEventListener('pointerup', end);
-      el.addEventListener('pointercancel', end);
+      el.addEventListener('pointerup', end, { signal: rSig });
+      el.addEventListener('pointercancel', end, { signal: rSig });
     });
   }
 
   private bindFxXyPad(canvas: HTMLCanvasElement): void {
+    const rSig = this.renderAbort.signal;
     let lastTap = 0;
 
     const updateXY = (e: PointerEvent) => {
@@ -2597,34 +2730,42 @@ export class DjReleaseUI {
       this.syncFxDom();
     };
 
-    canvas.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      void this.engine.initAudio();
-      const now = performance.now();
-      if (now - lastTap < 280 && this.engineState.fx.active) {
-        this.engine.setFxMomentary(null);
-        this.syncFxDom();
-        this.showLiveHud('FX · BYPASS');
-        this.hideLiveHud(420);
-        lastTap = 0;
-        return;
-      }
-      lastTap = now;
-      canvas.setPointerCapture(e.pointerId);
-      updateXY(e);
-    });
+    canvas.addEventListener(
+      'pointerdown',
+      (e) => {
+        e.preventDefault();
+        void this.engine.initAudio();
+        const now = performance.now();
+        if (now - lastTap < 280 && this.engineState.fx.active) {
+          this.engine.setFxMomentary(null);
+          this.syncFxDom();
+          this.showLiveHud('FX · BYPASS');
+          this.hideLiveHud(420);
+          lastTap = 0;
+          return;
+        }
+        lastTap = now;
+        canvas.setPointerCapture(e.pointerId);
+        updateXY(e);
+      },
+      { signal: rSig }
+    );
 
-    canvas.addEventListener('pointermove', (e) => {
-      if (!canvas.hasPointerCapture(e.pointerId)) return;
-      updateXY(e);
-    });
+    canvas.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!canvas.hasPointerCapture(e.pointerId)) return;
+        updateXY(e);
+      },
+      { signal: rSig }
+    );
 
     const end = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       this.engine.releaseFxXy();
     };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointerup', end, { signal: rSig });
+    canvas.addEventListener('pointercancel', end, { signal: rSig });
   }
 
   // ---- MIDI Dispatch ----
@@ -2910,6 +3051,7 @@ export class DjReleaseUI {
               ).join('')}
             </div>
           </div>
+          ${this.renderDiagnosticsDetailsHtml()}
         `;
       } else if (this.setupTab === 'automix') {
         const ma = this.engineState.mixAuto;
@@ -2917,35 +3059,20 @@ export class DjReleaseUI {
         bodyEl.innerHTML = `
           ${tabsHtml}
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">TRANSITION PROFILE · ${ma.profileAutoSelected ? 'AUTO-SELECTED' : 'MANUAL'}</div>
+            <div class="sc-drawer-sec-title">AUTOMIX MODE · ${ma.profileAutoSelected ? `AUTO → ${ma.activeProfileName}` : ma.activeProfileName} (${ma.transitionBars}B)</div>
             <div class="sc-tune-profile-list">
-              ${MIXAUTO_STYLES.map(
-                (st) => `
-                <button class="sc-tune-profile-card ${st.id === ma.style ? 'is-active' : ''}" data-action="auto-style" data-style="${st.id}">
+              ${MIXAUTO_MODES.map(
+                (m) => `
+                <button class="sc-tune-profile-card ${m.id === ma.selectedMode ? 'is-active' : ''}" data-action="auto-mode" data-mode="${m.id}">
                   <div class="sc-tune-profile-top">
-                    <span class="sc-tune-profile-name">${st.label}</span>
-                    <span class="sc-tune-profile-tag">${st.tag}</span>
+                    <span class="sc-tune-profile-name">${m.label}</span>
+                    <span class="sc-tune-profile-tag">${m.tag}</span>
                   </div>
-                  <span class="sc-tune-profile-desc">${st.desc}</span>
+                  <span class="sc-tune-profile-desc">${m.desc}</span>
                 </button>`
               ).join('')}
             </div>
-          </div>
-          <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">PHRASE TRANSITION LENGTH</div>
-            <div class="sc-sound-grid">
-              ${([
-                { bars: 8 as const, label: '8 BARS', sub: 'Fast Drop' },
-                { bars: 16 as const, label: '16 BARS', sub: 'Club Std' },
-                { bars: 32 as const, label: '32 BARS', sub: 'Deep Blend' },
-              ]).map(
-                (b) => `
-                <button class="sc-sound-card ${ma.transitionBars === b.bars ? 'is-active' : ''}" data-action="auto-bars" data-bars="${b.bars}">
-                  <span class="sc-sound-label">${b.label}</span>
-                  <span class="sc-sound-sub">${b.sub}</span>
-                </button>`
-              ).join('')}
-            </div>
+            <div class="sc-auto-meta-line">${escapeHtml(ma.selectionReason)} · SWAP BAR ${ma.bassSwapBar + 1}</div>
           </div>
           <div class="sc-drawer-section">
             <div class="sc-drawer-sec-title">QUEUE ORDERING</div>
@@ -2956,6 +3083,7 @@ export class DjReleaseUI {
               <button class="sc-bounce-btn is-a" data-action="drawer" data-drawer="queue">OPEN QUEUE</button>
             </div>
           </div>
+          ${this.renderDiagnosticsDetailsHtml()}
         `;
       } else {
         const ms = this.midi.state;
@@ -3062,6 +3190,78 @@ export class DjReleaseUI {
     bodyEl.scrollTop = prevScroll;
   }
 
+  private renderDiagnosticsDetailsHtml(): string {
+    const diag = this.engine.getDiagnostics();
+    const ac = diag.audioCore;
+    const khz = ac.sampleRate > 0 ? `${(ac.sampleRate / 1000).toFixed(1)} kHz` : '--';
+    const maxMb = Math.round(ac.wavPool.maxBytes / (1024 * 1024));
+    return `
+      <div class="sc-drawer-section">
+        <details class="sc-diag-details" id="scDiagDetails" ${this.diagnosticsOpen ? 'open' : ''}>
+          <summary class="sc-diag-summary">
+            <span>ENGINE DIAGNOSTICS</span>
+            <span class="sc-diag-tier-tag" id="diagTierTag">${diag.performanceTier.toUpperCase()} · ${diag.estimatedFps} FPS</span>
+          </summary>
+          <div class="sc-diag-grid">
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">AUDIO CTX</span>
+              <span class="sc-diag-v" id="diagAudioCtx">${escapeHtml(ac.audioContextState)} · ${khz}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">SCHEDULER</span>
+              <span class="sc-diag-v" id="diagSched">${ac.scheduler.ewmaJitterMs.toFixed(1)}ms · Q:${ac.scheduler.pendingEvents}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">WAV POOL</span>
+              <span class="sc-diag-v" id="diagWavPool">${ac.wavPool.count}/${ac.wavPool.maxBuffers} · ${ac.wavPool.totalMegabytes.toFixed(1)}/${maxMb}MB</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">AUTOMIX</span>
+              <span class="sc-diag-v" id="diagAutoMix">${diag.autoMixFsmState} · #${diag.transitionEpoch}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">FRAME EMA</span>
+              <span class="sc-diag-v" id="diagFrameEma">${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.avgRenderWorkMs.toFixed(1)}ms</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">WAVE CACHE</span>
+              <span class="sc-diag-v" id="diagWaveCache">${diag.waveformCacheSurfaces} surfaces · C:${ac.scheduler.catchUpGuardsTriggered}</span>
+            </div>
+          </div>
+        </details>
+      </div>
+    `;
+  }
+
+  private refreshDiagnosticsCardDom(): void {
+    const details = document.getElementById('scDiagDetails') as HTMLDetailsElement | null;
+    if (!details || !details.open) return;
+    const diag = this.engine.getDiagnostics();
+    const ac = diag.audioCore;
+    const khz = ac.sampleRate > 0 ? `${(ac.sampleRate / 1000).toFixed(1)} kHz` : '--';
+    const maxMb = Math.round(ac.wavPool.maxBytes / (1024 * 1024));
+    const setDiag = (id: string, val: string) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== val) el.textContent = val;
+    };
+    setDiag('diagTierTag', `${diag.performanceTier.toUpperCase()} · ${diag.estimatedFps} FPS`);
+    setDiag('diagAudioCtx', `${ac.audioContextState} · ${khz}`);
+    setDiag('diagSched', `${ac.scheduler.ewmaJitterMs.toFixed(1)}ms · Q:${ac.scheduler.pendingEvents}`);
+    setDiag(
+      'diagWavPool',
+      `${ac.wavPool.count}/${ac.wavPool.maxBuffers} · ${ac.wavPool.totalMegabytes.toFixed(1)}/${maxMb}MB`
+    );
+    setDiag('diagAutoMix', `${diag.autoMixFsmState} · #${diag.transitionEpoch}`);
+    setDiag(
+      'diagFrameEma',
+      `${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.avgRenderWorkMs.toFixed(1)}ms`
+    );
+    setDiag(
+      'diagWaveCache',
+      `${diag.waveformCacheSurfaces} surfaces · C:${ac.scheduler.catchUpGuardsTriggered}`
+    );
+  }
+
   private updateCrateListHtml(): void {
     const listEl = document.getElementById('scCrateList');
     if (!listEl) return;
@@ -3114,9 +3314,11 @@ export class DjReleaseUI {
 
         let matchBadge = '';
         if (it.kind === 'track' && refKey && it.key && it.key !== '--') {
-          const match = computeHarmonicMatch(refKey, it.key);
-          if (match.score >= 90) {
-            matchBadge = `<span class="sc-crate-match ${match.tag === 'BOOST' ? 'is-boost' : ''}" title="${match.detail} (${match.score}%)">${match.tag}</span>`;
+          const match = evaluateHarmonicPair(refKey, it.key);
+          if (match.compatible && match.score >= 0.78) {
+            const pct = Math.round(match.score * 100);
+            const tagLabel = match.relation === 'ENERGY_BOOST' ? 'BOOST' : match.tag;
+            matchBadge = `<span class="sc-crate-match ${match.relation === 'ENERGY_BOOST' ? 'is-boost' : ''}" title="${match.label} (${pct}%)">${tagLabel}</span>`;
           }
         }
 
@@ -3233,32 +3435,70 @@ export class DjReleaseUI {
       }
     }
 
-    // 1.5. Zero-Alloc GPU Audio-Reactive Spectral Palette (responds live to playback & vinyl scratching)
+    // 1.5. Zero-Alloc GPU Audio-Reactive Spectral Palette (strictly obeys PerformanceGuard tier)
     const arApp = this.arAppEl;
     if (arApp) {
-      const sc = s.spectralCompare;
-      const anyActive = dA.isPlaying || dB.isPlaying || dA.vuLevel > 0.015 || dB.vuLevel > 0.015;
-      const rawSub = anyActive ? Math.min(1, sc.lowA * (1 - s.crossfader * 0.4) + sc.lowB * (0.6 + s.crossfader * 0.4)) : 0;
-      const rawMid = anyActive ? Math.min(1, (sc.midA + sc.midB) * 0.78) : 0;
-      const rawHigh = anyActive ? Math.min(1, (sc.highA + sc.highB) * 0.85) : 0;
-      this.arSubSmooth += (rawSub - this.arSubSmooth) * 0.16;
-      this.arMidSmooth += (rawMid - this.arMidSmooth) * 0.18;
-      this.arHighSmooth += (rawHigh - this.arHighSmooth) * 0.24;
+      const perfTier = performanceGuard.tier;
+      if (perfTier !== this.lastPerfTier) {
+        this.lastPerfTier = perfTier;
+        arApp.dataset.perfTier = perfTier;
+      }
 
-      const subQ = Math.round(this.arSubSmooth * 32);
-      const midQ = Math.round(this.arMidSmooth * 32);
-      const highQ = Math.round(this.arHighSmooth * 32);
-      if (subQ !== this.arSubQ) {
-        this.arSubQ = subQ;
-        arApp.style.setProperty('--ar-sub', (subQ / 32).toFixed(3));
+      const mixPhase = !s.mixAuto.active
+        ? 'idle'
+        : s.mixAuto.fsmState === 'BASS_SWAP'
+          ? 'swap'
+          : 'blending';
+      if (mixPhase !== this.lastMixPhase) {
+        this.lastMixPhase = mixPhase;
+        arApp.dataset.mixPhase = mixPhase;
       }
-      if (midQ !== this.arMidQ) {
-        this.arMidQ = midQ;
-        arApp.style.setProperty('--ar-mid', (midQ / 32).toFixed(3));
-      }
-      if (highQ !== this.arHighQ) {
-        this.arHighQ = highQ;
-        arApp.style.setProperty('--ar-high', (highQ / 32).toFixed(3));
+
+      // Eco tier disables decorative glows completely — 0 CSS variable writes per frame
+      if (perfTier !== 'eco') {
+        const sc = s.spectralCompare;
+        const anyActive = dA.isPlaying || dB.isPlaying || dA.vuLevel > 0.015 || dB.vuLevel > 0.015;
+        const tierGain = perfTier === 'balanced' ? 0.65 : 1.0;
+        const rawSub = anyActive
+          ? Math.min(1, (sc.lowA * (1 - s.crossfader * 0.4) + sc.lowB * (0.6 + s.crossfader * 0.4)) * tierGain)
+          : 0;
+        const rawMid = anyActive ? Math.min(1, (sc.midA + sc.midB) * 0.78 * tierGain) : 0;
+        const rawHigh = anyActive ? Math.min(1, (sc.highA + sc.highB) * 0.85 * tierGain) : 0;
+        const rawBlend = s.mixAuto.active ? Math.sin(s.mixAuto.progress * Math.PI) * tierGain : 0;
+        const rawSwapPulse = mixPhase === 'swap' ? tierGain : 0;
+
+        this.arSubSmooth += (rawSub - this.arSubSmooth) * 0.16;
+        this.arMidSmooth += (rawMid - this.arMidSmooth) * 0.18;
+        this.arHighSmooth += (rawHigh - this.arHighSmooth) * 0.24;
+        this.arBlendSmooth += (rawBlend - this.arBlendSmooth) * 0.14;
+        this.arSwapPulseSmooth += (rawSwapPulse - this.arSwapPulseSmooth) * (rawSwapPulse > this.arSwapPulseSmooth ? 0.35 : 0.08);
+
+        const subQ = Math.round(this.arSubSmooth * 32);
+        const midQ = Math.round(this.arMidSmooth * 32);
+        const highQ = Math.round(this.arHighSmooth * 32);
+        const blendQ = Math.round(this.arBlendSmooth * 32);
+        const swapQ = Math.round(this.arSwapPulseSmooth * 32);
+
+        if (subQ !== this.arSubQ) {
+          this.arSubQ = subQ;
+          arApp.style.setProperty('--ar-sub', (subQ / 32).toFixed(3));
+        }
+        if (midQ !== this.arMidQ) {
+          this.arMidQ = midQ;
+          arApp.style.setProperty('--ar-mid', (midQ / 32).toFixed(3));
+        }
+        if (highQ !== this.arHighQ) {
+          this.arHighQ = highQ;
+          arApp.style.setProperty('--ar-high', (highQ / 32).toFixed(3));
+        }
+        if (blendQ !== this.arBlendQ) {
+          this.arBlendQ = blendQ;
+          arApp.style.setProperty('--ar-mix-blend', (blendQ / 32).toFixed(3));
+        }
+        if (swapQ !== this.arSwapPulseQ) {
+          this.arSwapPulseQ = swapQ;
+          arApp.style.setProperty('--ar-swap-pulse', (swapQ / 32).toFixed(3));
+        }
       }
     }
 
@@ -3437,7 +3677,7 @@ export class DjReleaseUI {
           }
         }, 55);
       },
-      { passive: true }
+      { passive: true, signal: this.renderAbort.signal }
     );
   }
 
@@ -3700,17 +3940,57 @@ export class DjReleaseUI {
     ]
       .filter(Boolean)
       .join(' · ');
+    const cachedCount = this.crateState.items.filter((i) => i.kind === 'track').length;
     this.setText(
       'autoSetNext',
       as.active
         ? as.nextTitle
           ? `NEXT: ${as.nextTitle}${nextMeta ? ` · ${nextMeta}` : ''}`
           : 'Playing live set'
-        : 'Load 2–10+ tracks for endless AutoMix'
+        : cachedCount > 0
+          ? `${cachedCount} local track${cachedCount === 1 ? '' : 's'} cached · drop WAV or tap + WAV`
+          : 'Drop 2+ WAV files or tap + WAV for AutoMix'
     );
 
+    // Stage 4: Sync 4-button tactile AutoMix mode selector + AUTO-picked profile highlight
+    for (let i = 0; i < this.autoModeBtns.length; i++) {
+      const btn = this.autoModeBtns[i];
+      const mode = btn.dataset.mode as AutoMixMode | undefined;
+      if (!mode) continue;
+      const isSelected = mode === ma.selectedMode;
+      const isAutoPicked = ma.selectedMode === 'AUTO' && mode !== 'AUTO' && mode === ma.style;
+      btn.classList.toggle('is-active', isSelected);
+      btn.classList.toggle('is-auto-picked', isAutoPicked);
+    }
+
+    // Stage 4: Soft Takeover active indicator
+    const softCount = ma.softTakeoverLanes.length;
+    const softEl = this.byId('hudSoftTakeover');
+    if (softEl) {
+      softEl.classList.toggle('is-active', softCount > 0);
+      if (softCount > 0) {
+        const firstLane = ma.softTakeoverLanes[0];
+        const shortLane =
+          firstLane === 'crossfader'
+            ? 'XF'
+            : firstLane.includes('Low')
+              ? 'LOW'
+              : firstLane.includes('Mid')
+                ? 'MID'
+                : firstLane.includes('High')
+                  ? 'HIGH'
+                  : firstLane.includes('Filter')
+                    ? 'FLT'
+                    : 'MAN';
+        this.setText(
+          'hudSoftTakeoverText',
+          softCount === 1 ? `SOFT · ${shortLane}` : `SOFT · ${softCount}`
+        );
+      }
+    }
+
     const softTag =
-      ma.softTakeoverLanes.length > 0 ? ` · SOFT(${ma.softTakeoverLanes.length})` : '';
+      softCount > 0 ? ` · SOFT(${softCount})` : '';
     const refBpm = s.decks[ma.sourceDeck].bpm > 50 ? s.decks[ma.sourceDeck].bpm : 126;
     const barSec = (60 / refBpm) * 4;
     const mixInBarsLeft = as.countdownSec > 0 ? Math.max(1, Math.ceil(as.countdownSec / barSec)) : 0;
@@ -3729,8 +4009,17 @@ export class DjReleaseUI {
     );
     this.setText(
       'autoMetaLine',
-      `${ma.keyMatchDetail} · ${s.spectralCompare.autoModeHint} · ${ma.energyTransition}`
+      `${ma.keyMatchDetail} · ${ma.selectionReason}`
     );
+
+    // Stage 4: Refresh hidden Diagnostics card ONLY when Setup drawer + details are open
+    if (this.activeDrawer === 'setup' && this.diagnosticsOpen) {
+      const now = performance.now();
+      if (now - this.lastDiagUpdateMs >= 400) {
+        this.lastDiagUpdateMs = now;
+        this.refreshDiagnosticsCardDom();
+      }
+    }
 
     // Stage 4 Automix Telemetry HUD Updates
     const hudEl = this.byId('scAutomixHud');
@@ -3741,18 +4030,19 @@ export class DjReleaseUI {
 
     const elapsedBars = ma.progress * ma.transitionBars;
     const barsToSwap = Math.max(0, Math.ceil(ma.bassSwapBar - elapsedBars));
+    const swapBarDisplay = ma.bassSwapBar + 1;
     const swapValEl = this.byId('hudSwapVal');
-    let swapLabel = 'BASS SWAP';
-    let swapText = `READY · BAR ${ma.bassSwapBar}`;
+    let swapLabel = ma.style === 'TENSION_EXIT' ? 'BAR-1 DROP' : 'BASS SWAP';
+    let swapText = `READY · BAR ${swapBarDisplay}`;
     let swapCls: '' | 'is-swap' | 'is-active' | 'is-lock' = '';
     if (ma.active) {
       if (ma.fsmState === 'BASS_SWAP') {
-        swapLabel = 'BASS SWAP';
+        swapLabel = ma.style === 'TENSION_EXIT' ? 'BAR-1 DROP' : 'BASS SWAP';
         swapText = `SWAPPING → ${ma.targetDeck}`;
         swapCls = 'is-swap';
       } else if (barsToSwap > 0) {
-        swapLabel = 'TO BASS SWAP';
-        swapText = `IN ${barsToSwap}B · BAR ${ma.bassSwapBar}`;
+        swapLabel = ma.style === 'TENSION_EXIT' ? 'TO DROP IN' : 'TO BASS SWAP';
+        swapText = `IN ${barsToSwap}B · BAR ${swapBarDisplay}`;
         swapCls = 'is-active';
       } else {
         swapLabel = 'SUB BASS';
@@ -3761,7 +4051,7 @@ export class DjReleaseUI {
       }
     } else if (as.active && mixInBarsLeft > 0) {
       swapLabel = 'TO MIX-IN';
-      swapText = `${mixInBarsLeft}B · SWAP +${ma.bassSwapBar}B`;
+      swapText = `${mixInBarsLeft}B · BAR ${swapBarDisplay}`;
       swapCls = 'is-active';
     }
     this.setText('hudSwapLabel', swapLabel);
@@ -3824,15 +4114,6 @@ export class DjReleaseUI {
         this.setText('scGlobalAutoMain', gMain);
         this.setText('scGlobalAutoSub', gSub);
       }
-    }
-
-    for (let i = 0; i < this.autoStyleBtns.length; i++) {
-      const b = this.autoStyleBtns[i];
-      b.classList.toggle('is-active', b.dataset.style === ma.style);
-    }
-    for (let i = 0; i < this.autoBarBtns.length; i++) {
-      const b = this.autoBarBtns[i];
-      b.classList.toggle('is-active', Number(b.dataset.bars) === ma.transitionBars);
     }
 
     this.syncStemsDom();
@@ -4067,6 +4348,7 @@ export class DjReleaseUI {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     if (this.hudTimer !== null) window.clearTimeout(this.hudTimer);
     if (this.carouselScrollTimer !== null) window.clearTimeout(this.carouselScrollTimer);
+    if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
     for (const id of ['A', 'B'] as DeckId[]) {
       const t = this.midiRimBendTimers[id];
       if (t !== null) window.clearTimeout(t);
@@ -4075,6 +4357,12 @@ export class DjReleaseUI {
     this.toastTimer = null;
     this.hudTimer = null;
     this.carouselScrollTimer = null;
+    this.resizeTimer = null;
+    for (let i = 0; i < this.unsubscribers.length; i++) {
+      this.unsubscribers[i]();
+    }
+    this.unsubscribers.length = 0;
+    this.renderAbort.abort();
     this.windowAbort.abort();
     this.midi.dispose();
     this.fileInput.remove();

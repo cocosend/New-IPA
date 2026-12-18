@@ -12,6 +12,11 @@
  */
 
 import type { MasterSoundProfile } from '../types';
+import {
+  disconnectNodesSafe,
+  initParamSafe,
+  rampParamTarget,
+} from './dsp/audioParamRamp';
 import masterWorkletUrl from './worklets/masterDsp.worklet.ts?worker&url';
 
 export interface MasterMeteringTelemetry {
@@ -43,6 +48,7 @@ interface WorkletPcmMsg {
 type WorkletInboundMsg = WorkletMeterMsg | WorkletPcmMsg;
 
 export const MASTER_CEILING_LINEAR = 0.9440608762859234; // Strictly -0.5 dBFS
+const MASTER_NOMINAL_INPUT_GAIN = 0.86;
 
 const registeredContexts = new WeakSet<AudioContext>();
 
@@ -52,6 +58,7 @@ export class MasterBusChain {
   public readonly analyserR: AnalyserNode;
 
   private readonly ctx: AudioContext;
+  private readonly ownedNodes: AudioNode[] = [];
   private readonly dcHighpass: BiquadFilterNode;
   private readonly toneLowShelf: BiquadFilterNode;
   private readonly toneHighShelf: BiquadFilterNode;
@@ -78,47 +85,52 @@ export class MasterBusChain {
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
+    const now = ctx.currentTime;
+    const track = <T extends AudioNode>(n: T): T => {
+      this.ownedNodes.push(n);
+      return n;
+    };
 
-    this.input = ctx.createGain();
-    this.input.gain.value = 0.86;
+    this.input = track(ctx.createGain());
+    initParamSafe(this.input.gain, MASTER_NOMINAL_INPUT_GAIN, now);
 
     // 1. HPF DC & Sub-Sonic Rumble Filter (28 Hz, Butterworth Q = 0.7071)
-    this.dcHighpass = ctx.createBiquadFilter();
+    this.dcHighpass = track(ctx.createBiquadFilter());
     this.dcHighpass.type = 'highpass';
-    this.dcHighpass.frequency.value = 28;
-    this.dcHighpass.Q.value = Math.SQRT1_2;
+    initParamSafe(this.dcHighpass.frequency, 28, now);
+    initParamSafe(this.dcHighpass.Q, Math.SQRT1_2, now);
 
     // Subtle master bus character shelves
-    this.toneLowShelf = ctx.createBiquadFilter();
+    this.toneLowShelf = track(ctx.createBiquadFilter());
     this.toneLowShelf.type = 'lowshelf';
-    this.toneLowShelf.frequency.value = 72;
-    this.toneLowShelf.gain.value = 0.7;
+    initParamSafe(this.toneLowShelf.frequency, 72, now);
+    initParamSafe(this.toneLowShelf.gain, 0.7, now);
 
-    this.toneHighShelf = ctx.createBiquadFilter();
+    this.toneHighShelf = track(ctx.createBiquadFilter());
     this.toneHighShelf.type = 'highshelf';
-    this.toneHighShelf.frequency.value = 11500;
-    this.toneHighShelf.gain.value = 0.4;
+    initParamSafe(this.toneHighShelf.frequency, 11500, now);
+    initParamSafe(this.toneHighShelf.gain, 0.4, now);
 
-    // Native fallback bus compressor + brickwall limiter (bypassed when AudioWorklet attaches)
-    this.fallbackBusComp = ctx.createDynamicsCompressor();
-    this.fallbackBusComp.threshold.value = -12;
-    this.fallbackBusComp.knee.value = 8;
-    this.fallbackBusComp.ratio.value = 2.6;
-    this.fallbackBusComp.attack.value = 0.012;
-    this.fallbackBusComp.release.value = 0.14;
+    // Native fallback bus compressor + brickwall limiter (disconnected cleanly when AudioWorklet attaches)
+    this.fallbackBusComp = track(ctx.createDynamicsCompressor());
+    initParamSafe(this.fallbackBusComp.threshold, -12, now);
+    initParamSafe(this.fallbackBusComp.knee, 8, now);
+    initParamSafe(this.fallbackBusComp.ratio, 2.6, now);
+    initParamSafe(this.fallbackBusComp.attack, 0.012, now);
+    initParamSafe(this.fallbackBusComp.release, 0.14, now);
 
-    this.fallbackLimiter = ctx.createDynamicsCompressor();
-    this.fallbackLimiter.threshold.value = -1.0;
-    this.fallbackLimiter.knee.value = 0;
-    this.fallbackLimiter.ratio.value = 20;
-    this.fallbackLimiter.attack.value = 0.001;
-    this.fallbackLimiter.release.value = 0.06;
+    this.fallbackLimiter = track(ctx.createDynamicsCompressor());
+    initParamSafe(this.fallbackLimiter.threshold, -1.0, now);
+    initParamSafe(this.fallbackLimiter.knee, 0, now);
+    initParamSafe(this.fallbackLimiter.ratio, 20, now);
+    initParamSafe(this.fallbackLimiter.attack, 0.001, now);
+    initParamSafe(this.fallbackLimiter.release, 0.06, now);
 
     // Stereo Master Analysers (L/R)
-    this.splitter = ctx.createChannelSplitter(2);
-    this.analyserL = ctx.createAnalyser();
+    this.splitter = track(ctx.createChannelSplitter(2));
+    this.analyserL = track(ctx.createAnalyser());
     this.analyserL.fftSize = 256;
-    this.analyserR = ctx.createAnalyser();
+    this.analyserR = track(ctx.createAnalyser());
     this.analyserR.fftSize = 256;
     this.timeL = new Float32Array(new ArrayBuffer(this.analyserL.fftSize * 4));
     this.timeR = new Float32Array(new ArrayBuffer(this.analyserR.fftSize * 4));
@@ -187,13 +199,17 @@ export class MasterBusChain {
         }
       };
 
-      // Swap cleanly from fallback compressor/limiter to ESM AudioWorklet bus processor
+      // Anti-click hot-swap: briefly dip master input before swapping graph topology
+      const now = this.ctx.currentTime;
+      rampParamTarget(this.input.gain, 0.0001, now, now, 0.006);
       this.toneHighShelf.disconnect();
+      this.fallbackBusComp.disconnect();
       this.fallbackLimiter.disconnect();
       this.toneHighShelf.connect(node);
       node.connect(this.splitter);
       node.connect(this.ctx.destination);
       this.workletNode = node;
+      rampParamTarget(this.input.gain, MASTER_NOMINAL_INPUT_GAIN, now, now + 0.008, 0.01);
       return true;
     } catch {
       return false;
@@ -205,7 +221,7 @@ export class MasterBusChain {
   }
 
   public setProfile(profile: MasterSoundProfile): void {
-    const t = this.ctx.currentTime;
+    const now = this.ctx.currentTime;
     const cfg =
       profile === 'warm'
         ? { lowDb: 1.4, highDb: -0.3, thresh: -12.0, ratio: 2.8, makeup: 0.9 }
@@ -213,18 +229,22 @@ export class MasterBusChain {
           ? { lowDb: 0.0, highDb: 0.0, thresh: -10.0, ratio: 1.9, makeup: 0.3 }
           : { lowDb: 0.9, highDb: 0.5, thresh: -11.5, ratio: 2.6, makeup: 0.8 };
 
-    this.toneLowShelf.gain.setTargetAtTime(cfg.lowDb, t, 0.03);
-    this.toneHighShelf.gain.setTargetAtTime(cfg.highDb, t, 0.03);
+    rampParamTarget(this.toneLowShelf.gain, cfg.lowDb, now, now, 0.025);
+    rampParamTarget(this.toneHighShelf.gain, cfg.highDb, now, now, 0.025);
 
     if (this.workletNode) {
       const p = this.workletNode.parameters;
-      p.get('compThresholdDb')?.setTargetAtTime(cfg.thresh, t, 0.03);
-      p.get('compRatio')?.setTargetAtTime(cfg.ratio, t, 0.03);
-      p.get('compMakeupDb')?.setTargetAtTime(cfg.makeup, t, 0.03);
-      p.get('ceiling')?.setTargetAtTime(MASTER_CEILING_LINEAR, t, 0.015);
+      const pThresh = p.get('compThresholdDb');
+      const pRatio = p.get('compRatio');
+      const pMakeup = p.get('compMakeupDb');
+      const pCeil = p.get('ceiling');
+      if (pThresh) rampParamTarget(pThresh, cfg.thresh, now, now, 0.025);
+      if (pRatio) rampParamTarget(pRatio, cfg.ratio, now, now, 0.025);
+      if (pMakeup) rampParamTarget(pMakeup, cfg.makeup, now, now, 0.025);
+      if (pCeil) rampParamTarget(pCeil, MASTER_CEILING_LINEAR, now, now, 0.015);
     } else {
-      this.fallbackBusComp.threshold.setTargetAtTime(cfg.thresh, t, 0.03);
-      this.fallbackBusComp.ratio.setTargetAtTime(cfg.ratio, t, 0.03);
+      rampParamTarget(this.fallbackBusComp.threshold, cfg.thresh, now, now, 0.025);
+      rampParamTarget(this.fallbackBusComp.ratio, cfg.ratio, now, now, 0.025);
     }
   }
 
@@ -298,19 +318,8 @@ export class MasterBusChain {
     this.recChunks = [];
     this.recTotalFrames = 0;
     this.recStopResolve = null;
-    try {
-      this.input.disconnect();
-      this.dcHighpass.disconnect();
-      this.toneLowShelf.disconnect();
-      this.toneHighShelf.disconnect();
-      this.fallbackBusComp.disconnect();
-      this.fallbackLimiter.disconnect();
-      this.splitter.disconnect();
-      this.analyserL.disconnect();
-      this.analyserR.disconnect();
-    } catch {
-      // ignore
-    }
+    disconnectNodesSafe(this.ownedNodes);
+    this.ownedNodes.length = 0;
   }
 }
 

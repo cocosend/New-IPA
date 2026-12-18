@@ -11,6 +11,7 @@
 
 import type { ActiveFxName } from '../types';
 import { calculateDelaySeconds, createSyntheticReverbImpulse } from './beatwaveSynth';
+import { disconnectNodesSafe, initParamSafe, rampParamTarget } from './dsp/audioParamRamp';
 
 export class FxSendRack {
   public readonly masterInput: GainNode;
@@ -20,6 +21,7 @@ export class FxSendRack {
 
   private readonly ctx: AudioContext;
   private readonly masterBusTarget: AudioNode;
+  private readonly ownedNodes: AudioNode[] = [];
 
   // Tempo-Synced Dub Delay
   private readonly echoDelay: DelayNode;
@@ -65,37 +67,40 @@ export class FxSendRack {
   constructor(ctx: AudioContext, masterBusTarget: AudioNode) {
     this.ctx = ctx;
     this.masterBusTarget = masterBusTarget;
+    const now = ctx.currentTime;
+
+    const track = <T extends AudioNode>(n: T): T => {
+      this.ownedNodes.push(n);
+      return n;
+    };
+
+    const makeGain = (initialGain: number): GainNode => {
+      const g = track(ctx.createGain());
+      initParamSafe(g.gain, initialGain, now);
+      return g;
+    };
 
     // Master dry path through lookahead-scheduled gate node
-    this.masterInput = ctx.createGain();
-    this.masterInput.gain.value = 1.0;
-
-    this.gateOutput = ctx.createGain();
-    this.gateOutput.gain.value = 1.0;
-
+    this.masterInput = makeGain(1.0);
+    this.gateOutput = makeGain(1.0);
     this.masterInput.connect(this.gateOutput);
     this.gateOutput.connect(masterBusTarget);
 
     // 1. Tempo-Synced Dub Delay Send/Return Bus
-    this.dubDelayInput = ctx.createGain();
-    this.dubDelayInput.gain.value = 1.0;
+    this.dubDelayInput = makeGain(1.0);
+    this.echoMasterSend = makeGain(0);
 
-    this.echoMasterSend = ctx.createGain();
-    this.echoMasterSend.gain.value = 0;
+    this.echoDelay = track(ctx.createDelay(2.0));
+    initParamSafe(this.echoDelay.delayTime, calculateDelaySeconds(124, '3/16'), now);
 
-    this.echoDelay = ctx.createDelay(2.0);
-    this.echoDelay.delayTime.value = calculateDelaySeconds(124, '3/16');
+    this.echoFeedback = makeGain(0.44);
 
-    this.echoFeedback = ctx.createGain();
-    this.echoFeedback.gain.value = 0.44;
-
-    this.echoFilter = ctx.createBiquadFilter();
+    this.echoFilter = track(ctx.createBiquadFilter());
     this.echoFilter.type = 'bandpass';
-    this.echoFilter.frequency.value = 1650;
-    this.echoFilter.Q.value = 0.65;
+    initParamSafe(this.echoFilter.frequency, 1650, now);
+    initParamSafe(this.echoFilter.Q, 0.65, now);
 
-    this.echoReturn = ctx.createGain();
-    this.echoReturn.gain.value = 0.92;
+    this.echoReturn = makeGain(0.92);
 
     this.gateOutput.connect(this.echoMasterSend).connect(this.dubDelayInput);
     this.dubDelayInput.connect(this.echoDelay);
@@ -103,70 +108,60 @@ export class FxSendRack {
     this.echoFilter.connect(this.echoReturn).connect(masterBusTarget);
 
     // 2. Warm Air-Damped Reverb Wash Send/Return Bus (convolver connected lazily)
-    this.reverbWashInput = ctx.createGain();
-    this.reverbWashInput.gain.value = 1.0;
+    this.reverbWashInput = makeGain(1.0);
+    this.reverbMasterSend = makeGain(0);
 
-    this.reverbMasterSend = ctx.createGain();
-    this.reverbMasterSend.gain.value = 0;
-
-    this.reverbConvolver = ctx.createConvolver();
+    this.reverbConvolver = track(ctx.createConvolver());
     this.reverbConvolver.buffer = createSyntheticReverbImpulse(ctx, 1.85, 2.55);
 
-    this.reverbDamp = ctx.createBiquadFilter();
+    this.reverbDamp = track(ctx.createBiquadFilter());
     this.reverbDamp.type = 'lowpass';
-    this.reverbDamp.frequency.value = 7600;
-    this.reverbDamp.Q.value = 0.65;
+    initParamSafe(this.reverbDamp.frequency, 7600, now);
+    initParamSafe(this.reverbDamp.Q, 0.65, now);
 
-    this.reverbReturn = ctx.createGain();
-    this.reverbReturn.gain.value = 0.85;
+    this.reverbReturn = makeGain(0.85);
 
     this.gateOutput.connect(this.reverbMasterSend).connect(this.reverbWashInput);
 
     // 3. Flanger (lazy connected & started on first demand)
-    this.flangerDelay = ctx.createDelay(0.05);
-    this.flangerDelay.delayTime.value = 0.005;
-    this.flangerFeedback = ctx.createGain();
-    this.flangerFeedback.gain.value = 0.56;
-    this.flangerLfo = ctx.createOscillator();
-    this.flangerLfo.frequency.value = 0.52;
-    this.flangerDepth = ctx.createGain();
-    this.flangerDepth.gain.value = 0.003;
+    this.flangerDelay = track(ctx.createDelay(0.05));
+    initParamSafe(this.flangerDelay.delayTime, 0.005, now);
+    this.flangerFeedback = makeGain(0.56);
+    this.flangerLfo = track(ctx.createOscillator());
+    initParamSafe(this.flangerLfo.frequency, 0.52, now);
+    this.flangerDepth = makeGain(0.003);
     this.flangerLfo.connect(this.flangerDepth).connect(this.flangerDelay.delayTime);
-    this.flangerWet = ctx.createGain();
-    this.flangerWet.gain.value = 0;
+    this.flangerWet = makeGain(0);
 
     // 4. 4-Stage Allpass Phaser (lazy connected & started on first demand)
     for (let i = 0; i < 4; i++) {
-      const ap = ctx.createBiquadFilter();
+      const ap = track(ctx.createBiquadFilter());
       ap.type = 'allpass';
-      ap.frequency.value = 540 + i * 420;
-      ap.Q.value = 1.6;
+      initParamSafe(ap.frequency, 540 + i * 420, now);
+      initParamSafe(ap.Q, 1.6, now);
       this.phaserFilters.push(ap);
     }
-    this.phaserLfo = ctx.createOscillator();
-    this.phaserLfo.frequency.value = 0.65;
-    this.phaserDepth = ctx.createGain();
-    this.phaserDepth.gain.value = 520;
+    this.phaserLfo = track(ctx.createOscillator());
+    initParamSafe(this.phaserLfo.frequency, 0.65, now);
+    this.phaserDepth = makeGain(520);
     for (let i = 0; i < this.phaserFilters.length; i++) {
       this.phaserLfo.connect(this.phaserDepth).connect(this.phaserFilters[i].frequency);
     }
-    this.phaserWet = ctx.createGain();
-    this.phaserWet.gain.value = 0;
+    this.phaserWet = makeGain(0);
 
     // 5. Bitcrusher (lazy connected)
-    this.crushShaper = ctx.createWaveShaper();
+    this.crushShaper = track(ctx.createWaveShaper());
     const curve = new Float32Array(256);
     for (let i = 0; i < 256; i++) {
       const x = (i * 2) / 256 - 1;
       curve[i] = Math.round(x * 7) / 7;
     }
     this.crushShaper.curve = curve;
-    this.crushTone = ctx.createBiquadFilter();
+    this.crushTone = track(ctx.createBiquadFilter());
     this.crushTone.type = 'lowpass';
-    this.crushTone.frequency.value = 6400;
-    this.crushTone.Q.value = 1.1;
-    this.crushWet = ctx.createGain();
-    this.crushWet.gain.value = 0;
+    initParamSafe(this.crushTone.frequency, 6400, now);
+    initParamSafe(this.crushTone.Q, 1.1, now);
+    this.crushWet = makeGain(0);
   }
 
   public ensureReverbConnected(): void {
@@ -218,9 +213,9 @@ export class FxSendRack {
   }
 
   public setTempoSyncedDelay(bpm: number, division: string, atTime?: number): void {
-    const t = atTime ?? this.ctx.currentTime;
+    const now = this.ctx.currentTime;
     const delaySec = calculateDelaySeconds(bpm, division);
-    this.echoDelay.delayTime.setTargetAtTime(delaySec, t, 0.025);
+    rampParamTarget(this.echoDelay.delayTime, delaySec, now, atTime, 0.02);
   }
 
   /**
@@ -233,15 +228,24 @@ export class FxSendRack {
     filterHz: number,
     atTime?: number
   ): void {
-    const t = Math.max(this.ctx.currentTime, atTime ?? this.ctx.currentTime);
+    const now = this.ctx.currentTime;
     const beatSec = 60 / Math.max(60, Math.min(200, bpm));
     const delaySec = Math.max(0.08, Math.min(1.8, beatSec * beatFraction));
     const safeFb = Math.max(0.15, Math.min(0.76, feedback));
     const safeHz = Math.max(450, Math.min(5200, filterHz));
 
-    this.echoDelay.delayTime.setTargetAtTime(delaySec, t, 0.02);
-    this.echoFeedback.gain.setTargetAtTime(safeFb, t, 0.025);
-    this.echoFilter.frequency.setTargetAtTime(safeHz, t, 0.03);
+    rampParamTarget(this.echoDelay.delayTime, delaySec, now, atTime, 0.02);
+    rampParamTarget(this.echoFeedback.gain, safeFb, now, atTime, 0.025);
+    rampParamTarget(this.echoFilter.frequency, safeHz, now, atTime, 0.03);
+  }
+
+  /**
+   * Smoothly settles dub delay feedback/tone back to nominal defaults after a transition abort.
+   */
+  public resetTransitionSends(atTime?: number): void {
+    const now = this.ctx.currentTime;
+    rampParamTarget(this.echoFeedback.gain, 0.44, now, atTime, 0.03);
+    rampParamTarget(this.echoFilter.frequency, 1650, now, atTime, 0.03);
   }
 
   public applyPerformanceFx(
@@ -250,52 +254,52 @@ export class FxSendRack {
     modY: number,
     masterBpm: number
   ): void {
-    const t = this.ctx.currentTime;
+    const now = this.ctx.currentTime;
     const wet = Math.max(0, Math.min(1, intensity));
     const y = Math.max(0, Math.min(1, modY));
 
-    // Zero all inactive sends cleanly
-    this.echoMasterSend.gain.setTargetAtTime(active === 'echo' ? wet * 0.72 : 0, t, 0.025);
-    this.reverbMasterSend.gain.setTargetAtTime(active === 'riser' ? wet * 0.72 : 0, t, 0.03);
-    this.flangerWet.gain.setTargetAtTime(active === 'flanger' ? wet * 0.68 : 0, t, 0.025);
-    this.phaserWet.gain.setTargetAtTime(active === 'phaser' ? wet * 0.72 : 0, t, 0.025);
-    this.crushWet.gain.setTargetAtTime(active === 'crush' ? wet * 0.56 : 0, t, 0.025);
+    // Zero all inactive sends cleanly with anti-click micro-ramps
+    rampParamTarget(this.echoMasterSend.gain, active === 'echo' ? wet * 0.72 : 0, now, now, 0.02);
+    rampParamTarget(this.reverbMasterSend.gain, active === 'riser' ? wet * 0.72 : 0, now, now, 0.025);
+    rampParamTarget(this.flangerWet.gain, active === 'flanger' ? wet * 0.68 : 0, now, now, 0.02);
+    rampParamTarget(this.phaserWet.gain, active === 'phaser' ? wet * 0.72 : 0, now, now, 0.02);
+    rampParamTarget(this.crushWet.gain, active === 'crush' ? wet * 0.56 : 0, now, now, 0.02);
 
     if (active === 'echo') {
       const div = y > 0.66 ? '1/8' : y > 0.33 ? '3/16' : '1/4';
-      this.echoDelay.delayTime.setTargetAtTime(calculateDelaySeconds(masterBpm, div), t, 0.025);
-      this.echoFeedback.gain.setTargetAtTime(0.32 + wet * 0.44, t, 0.025);
+      rampParamTarget(this.echoDelay.delayTime, calculateDelaySeconds(masterBpm, div), now, now, 0.02);
+      rampParamTarget(this.echoFeedback.gain, 0.32 + wet * 0.44, now, now, 0.02);
     } else {
-      this.echoFeedback.gain.setTargetAtTime(0.44, t, 0.04);
+      rampParamTarget(this.echoFeedback.gain, 0.44, now, now, 0.035);
     }
 
     if (active === 'riser') {
       this.ensureReverbConnected();
-      this.reverbDamp.frequency.setTargetAtTime(3200 + y * 9200, t, 0.03);
+      rampParamTarget(this.reverbDamp.frequency, 3200 + y * 9200, now, now, 0.025);
     } else if (active === 'flanger') {
       this.ensureFlangerConnected();
-      this.flangerLfo.frequency.setTargetAtTime(0.18 + y * 2.4, t, 0.03);
-      this.flangerDepth.gain.setTargetAtTime(0.0014 + wet * 0.0038, t, 0.03);
+      rampParamTarget(this.flangerLfo.frequency, 0.18 + y * 2.4, now, now, 0.025);
+      rampParamTarget(this.flangerDepth.gain, 0.0014 + wet * 0.0038, now, now, 0.025);
     } else if (active === 'phaser') {
       this.ensurePhaserConnected();
-      this.phaserLfo.frequency.setTargetAtTime(0.25 + y * 2.8, t, 0.03);
-      this.phaserDepth.gain.setTargetAtTime(320 + wet * 920, t, 0.03);
+      rampParamTarget(this.phaserLfo.frequency, 0.25 + y * 2.8, now, now, 0.025);
+      rampParamTarget(this.phaserDepth.gain, 320 + wet * 920, now, now, 0.025);
     } else if (active === 'crush') {
       this.ensureCrushConnected();
       const toneHz = Math.round(1600 * Math.pow(7.2, y));
-      this.crushTone.frequency.setTargetAtTime(toneHz, t, 0.025);
+      rampParamTarget(this.crushTone.frequency, toneHz, now, now, 0.02);
     }
 
     if (active !== 'gate') {
       this.nextGateEdgeTime = -1;
-      this.gateOutput.gain.cancelScheduledValues(t);
-      this.gateOutput.gain.setTargetAtTime(1.0, t, 0.018);
+      this.gateOutput.gain.cancelScheduledValues(now);
+      rampParamTarget(this.gateOutput.gain, 1.0, now, now, 0.015);
     }
   }
 
   /**
    * Lookahead-scheduled Trance Gate: schedules exact AudioParam ramps on AudioContext.currentTime
-   * inside [audioNow, horizonEnd]. Zero rAF/setInterval jitter!
+   * inside [audioNow, horizonEnd]. Zero rAF/setInterval jitter, >= 5ms anti-click edge ramps!
    */
   public scheduleGateInWindow(
     isGateActive: boolean,
@@ -310,7 +314,7 @@ export class FxSendRack {
       if (this.nextGateEdgeTime >= 0) {
         this.nextGateEdgeTime = -1;
         this.gateOutput.gain.cancelScheduledValues(audioNow);
-        this.gateOutput.gain.setTargetAtTime(1.0, audioNow, 0.015);
+        rampParamTarget(this.gateOutput.gain, 1.0, audioNow, audioNow, 0.015);
       }
       return;
     }
@@ -320,7 +324,7 @@ export class FxSendRack {
     const duty = Math.max(0.15, Math.min(0.85, 0.25 + (1 - intensity) * 0.45));
     const highDur = stepPeriodSec * duty;
     const lowDur = stepPeriodSec * (1 - duty);
-    const rampSec = 0.004;
+    const rampSec = 0.005;
 
     if (this.nextGateEdgeTime < audioNow - stepPeriodSec) {
       this.nextGateEdgeTime = audioNow;
@@ -330,7 +334,7 @@ export class FxSendRack {
     while (this.nextGateEdgeTime <= horizonEnd) {
       const t = Math.max(audioNow, this.nextGateEdgeTime);
       const targetVal = this.gateStepHigh ? 1.0 : 0.08;
-      this.gateOutput.gain.setTargetAtTime(targetVal, t, rampSec);
+      rampParamTarget(this.gateOutput.gain, targetVal, audioNow, t, rampSec);
       this.nextGateEdgeTime += this.gateStepHigh ? highDur : lowDur;
       this.gateStepHigh = !this.gateStepHigh;
     }
@@ -341,29 +345,10 @@ export class FxSendRack {
       if (this.flangerStarted) this.flangerLfo.stop();
       if (this.phaserStarted) this.phaserLfo.stop();
     } catch {
-      // ignore
+      // ignore already stopped LFOs
     }
-    try {
-      this.masterInput.disconnect();
-      this.gateOutput.disconnect();
-      this.dubDelayInput.disconnect();
-      this.reverbWashInput.disconnect();
-      this.echoDelay.disconnect();
-      this.echoFeedback.disconnect();
-      this.echoFilter.disconnect();
-      this.echoReturn.disconnect();
-      this.reverbConvolver.disconnect();
-      this.reverbDamp.disconnect();
-      this.reverbReturn.disconnect();
-      this.flangerDelay.disconnect();
-      this.flangerFeedback.disconnect();
-      this.flangerWet.disconnect();
-      this.phaserWet.disconnect();
-      this.crushShaper.disconnect();
-      this.crushTone.disconnect();
-      this.crushWet.disconnect();
-    } catch {
-      // ignore
-    }
+    this.reverbConvolver.buffer = null;
+    disconnectNodesSafe(this.ownedNodes);
+    this.ownedNodes.length = 0;
   }
 }

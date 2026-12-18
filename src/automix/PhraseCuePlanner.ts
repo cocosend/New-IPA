@@ -35,12 +35,29 @@ export interface PairPhraseCuePlan {
 const clamp = (v: number, min: number, max: number): number =>
   v < min ? min : v > max ? max : v;
 
+function safeFinite(v: number | undefined, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function safeBarSec(analysis: UnifiedTrackAnalysis): number {
+  const fromField = safeFinite(analysis.barDurationSec, 0);
+  if (fromField >= 0.8 && fromField <= 6.0) return fromField;
+  const bpm = clamp(safeFinite(analysis.bpm, 124), 50, 240);
+  return (60 / bpm) * 4;
+}
+
 function barToSec(bar: number, firstDownbeatSec: number, barSec: number, durationSec: number): number {
-  return Number(clamp(firstDownbeatSec + Math.max(0, bar) * barSec, 0, Math.max(0, durationSec - 0.5)).toFixed(3));
+  const safeDown = Math.max(0, safeFinite(firstDownbeatSec, 0));
+  const safeDur = Math.max(0, safeFinite(durationSec, 0));
+  const safeBar = Math.max(0, safeFinite(bar, 0));
+  const safeStep = Math.max(0.5, safeFinite(barSec, 2));
+  const maxEnd = safeDur > 1 ? safeDur - 0.5 : safeDur;
+  return Number(clamp(safeDown + safeBar * safeStep, 0, maxEnd).toFixed(3));
 }
 
 function snapBarToPhrase(bar: number, phraseLen: 8 | 16, minBar: number, maxBar: number): number {
-  const snapped = Math.round(bar / phraseLen) * phraseLen;
+  const safeBar = safeFinite(bar, minBar);
+  const snapped = Math.round(safeBar / phraseLen) * phraseLen;
   return clamp(snapped, minBar, Math.max(minBar, maxBar));
 }
 
@@ -53,9 +70,10 @@ function getSectionAtBar(segments: readonly StructureSegment[], bar: number): St
 }
 
 function sampleCurve(curve: Float32Array, bar: number): number {
-  if (curve.length === 0) return 0.3;
-  const idx = clamp(Math.floor(bar), 0, curve.length - 1);
-  return curve[idx];
+  if (!curve || curve.length === 0) return 0.3;
+  const idx = clamp(Math.floor(safeFinite(bar, 0)), 0, curve.length - 1);
+  const v = curve[idx];
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0.3;
 }
 
 /**
@@ -65,12 +83,11 @@ export function computeSingleTrackPhraseCues(
   analysis: UnifiedTrackAnalysis,
   defaultBlendBars: TransitionBars = 16
 ): SingleTrackCuePlan {
-  const barSec = Math.max(0.8, analysis.barDurationSec || (60 / Math.max(60, analysis.bpm)) * 4);
-  const totalBars = Math.max(
-    4,
-    Math.floor(Math.max(0, analysis.durationSec - analysis.firstDownbeatSec) / barSec)
-  );
-  const segs = analysis.structureSegments;
+  const barSec = safeBarSec(analysis);
+  const dur = Math.max(0, safeFinite(analysis.durationSec, 0));
+  const downbeat = clamp(safeFinite(analysis.firstDownbeatSec, 0), 0, Math.max(0, dur - 0.25));
+  const totalBars = Math.max(4, Math.floor(Math.max(0, dur - downbeat) / barSec));
+  const segs = analysis.structureSegments ?? [];
 
   // 1. Mix-In: Bar 1 on clean Intro / groove so incoming Drop hits after ~16 bars (or 8 for short tracks)
   const firstDrop = segs.find((s) => s.type === 'drop');
@@ -149,25 +166,24 @@ export function planPairPhraseCues(
   transitionBars: TransitionBars,
   srcCurrentSec?: number
 ): PairPhraseCuePlan {
-  const srcBarSec = Math.max(0.8, src.barDurationSec || (60 / Math.max(60, src.bpm)) * 4);
-  const tgtBarSec = Math.max(0.8, tgt.barDurationSec || (60 / Math.max(60, tgt.bpm)) * 4);
+  const srcBarSec = safeBarSec(src);
+  const tgtBarSec = safeBarSec(tgt);
 
-  const srcTotalBars = Math.max(
-    4,
-    Math.floor(Math.max(0, src.durationSec - src.firstDownbeatSec) / srcBarSec)
-  );
-  const tgtTotalBars = Math.max(
-    4,
-    Math.floor(Math.max(0, tgt.durationSec - tgt.firstDownbeatSec) / tgtBarSec)
-  );
+  const srcDur = Math.max(0, safeFinite(src.durationSec, 0));
+  const tgtDur = Math.max(0, safeFinite(tgt.durationSec, 0));
+  const srcDown = clamp(safeFinite(src.firstDownbeatSec, 0), 0, Math.max(0, srcDur - 0.25));
+  const tgtDown = clamp(safeFinite(tgt.firstDownbeatSec, 0), 0, Math.max(0, tgtDur - 0.25));
+
+  const srcTotalBars = Math.max(4, Math.floor(Math.max(0, srcDur - srcDown) / srcBarSec));
+  const tgtTotalBars = Math.max(4, Math.floor(Math.max(0, tgtDur - tgtDown) / tgtBarSec));
 
   const singleSrc = computeSingleTrackPhraseCues(src, transitionBars);
   const singleTgt = computeSingleTrackPhraseCues(tgt, transitionBars);
 
   // Build candidate 8-bar Bar-1 Mix-Out bars for Source A
   const curSrcBar =
-    srcCurrentSec !== undefined
-      ? Math.max(0, Math.ceil((srcCurrentSec - src.firstDownbeatSec) / srcBarSec))
+    srcCurrentSec !== undefined && Number.isFinite(srcCurrentSec)
+      ? Math.max(0, Math.ceil((srcCurrentSec - srcDown) / srcBarSec))
       : 0;
   const minSrcOut = Math.min(
     Math.max(0, srcTotalBars - 4),

@@ -25,6 +25,38 @@ import { performanceGuard } from '../core/PerformanceGuard';
 export type OffscreenSurface = OffscreenCanvas | HTMLCanvasElement;
 export type Offscreen2DContext = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 
+const MAX_CACHED_WAVEFORM_SURFACES = performanceGuard.isMobileDevice ? 4 : 6;
+
+interface EvictableWaveformCache {
+  evictOffscreenSurface(): void;
+}
+
+// Insertion-ordered Set acts as a zero-overhead LRU queue (oldest at head, MRU at tail)
+const activeSurfaceLru = new Set<EvictableWaveformCache>();
+
+function touchSurfaceLru(owner: EvictableWaveformCache): void {
+  if (activeSurfaceLru.has(owner)) {
+    activeSurfaceLru.delete(owner);
+  }
+  activeSurfaceLru.add(owner);
+  while (activeSurfaceLru.size > MAX_CACHED_WAVEFORM_SURFACES) {
+    const oldest = activeSurfaceLru.values().next().value as EvictableWaveformCache | undefined;
+    if (!oldest || oldest === owner) break;
+    activeSurfaceLru.delete(oldest);
+    oldest.evictOffscreenSurface();
+  }
+  performanceGuard.setActiveWaveformSurfaceCount(activeSurfaceLru.size);
+}
+
+function removeSurfaceLru(owner: EvictableWaveformCache): void {
+  activeSurfaceLru.delete(owner);
+  performanceGuard.setActiveWaveformSurfaceCount(activeSurfaceLru.size);
+}
+
+export function getActiveWaveformSurfaceCount(): number {
+  return activeSurfaceLru.size;
+}
+
 export function createOffscreenSurface(width: number, height: number): {
   surface: OffscreenSurface;
   ctx: Offscreen2DContext | null;
@@ -270,11 +302,7 @@ export class DeckRgbWaveformRenderer {
         this.cssH = 0;
         this.canvas.width = 1;
         this.canvas.height = 1;
-        this.cacheSurface = null;
-        this.cacheCtx = null;
-        this.cachedSpecRef = null;
-        this.cachedWidthPx = 0;
-        this.cachedHeightPx = 0;
+        this.evictOffscreenSurface();
       }
       return false;
     }
@@ -316,6 +344,7 @@ export class DeckRgbWaveformRenderer {
       targetH === this.cachedHeightPx &&
       this.cacheSurface
     ) {
+      touchSurfaceLru(this);
       return;
     }
 
@@ -329,6 +358,7 @@ export class DeckRgbWaveformRenderer {
       this.cacheSurface = created.surface;
       this.cacheCtx = created.ctx;
     }
+    touchSurfaceLru(this);
 
     const c = this.cacheCtx;
     if (!c) return;
@@ -519,17 +549,24 @@ export class DeckRgbWaveformRenderer {
         ctx.fillRect(outX0, h - 1.5, outW, 1.5);
         ctx.fillRect(outX0, 0, 1.5, h);
 
-        // Bass-Swap midpoint marker inside the transition corridor
+        // Bass-Swap (Bar 1 of swap phrase) unmistakable marker inside transition corridor
         const swapFrac = Math.max(0.18, Math.min(0.84, swapBar / Math.max(1, transBars)));
         const swapX = Math.max(outX0 + 2, Math.min(outX1 - 2, outX0 + outW * swapFrac));
         ctx.fillStyle =
           isSwapPhase && intense
-            ? 'rgba(255, 206, 98, 0.96)'
+            ? 'rgba(255, 206, 98, 0.98)'
             : intense
-              ? 'rgba(255, 196, 82, 0.72)'
-              : 'rgba(255, 196, 82, 0.34)';
-        ctx.fillRect(swapX - 0.5, 0, 1, h);
-        ctx.fillRect(swapX - 2, h - 3, 4, 3);
+              ? 'rgba(255, 196, 82, 0.82)'
+              : 'rgba(255, 196, 82, 0.42)';
+        ctx.fillRect(swapX - 0.75, 0, 1.5, h);
+        ctx.fillRect(swapX - 3, 0, 6, 2.5);
+        ctx.fillRect(swapX - 3, h - 3, 6, 3);
+        if ((intense || isOutgoingActive) && outW >= 46 && h >= 22) {
+          ctx.font = '700 7px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText('SWAP', swapX, 3.5);
+        }
       }
     }
 
@@ -569,7 +606,8 @@ export class DeckRgbWaveformRenderer {
     ctx.restore();
   }
 
-  public dispose(): void {
+  public evictOffscreenSurface(): void {
+    removeSurfaceLru(this);
     if (this.cacheSurface) {
       this.cacheSurface.width = 1;
       this.cacheSurface.height = 1;
@@ -577,5 +615,12 @@ export class DeckRgbWaveformRenderer {
     this.cacheSurface = null;
     this.cacheCtx = null;
     this.cachedSpecRef = null;
+    this.cachedWidthPx = 0;
+    this.cachedHeightPx = 0;
+    this.forceRedraw = true;
+  }
+
+  public dispose(): void {
+    this.evictOffscreenSurface();
   }
 }

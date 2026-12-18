@@ -22,6 +22,8 @@
   --ar-sub: 0;
   --ar-mid: 0;
   --ar-high: 0;
+  --ar-mix-blend: 0;
+  --ar-swap-pulse: 0;
 }
 
 [data-skin="pure-white"] {
@@ -210,6 +212,7 @@ body,
   width: 100%;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-canvas);
   color: var(--text-main);
   font-family: "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
@@ -232,12 +235,15 @@ select {
   width: 100%;
   height: 100dvh;
   padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
   background:
     radial-gradient(ellipse 90% 42% at 50% -6%, color-mix(in srgb, var(--deck-a) 8%, transparent), transparent 62%),
     radial-gradient(ellipse 80% 38% at 50% 106%, color-mix(in srgb, var(--mix-auto) 7%, transparent), transparent 60%),
     var(--bg-canvas);
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 [data-skin="pure-white"] .sc-app,
@@ -334,8 +340,10 @@ select {
 }
 
 .sc-icon-btn {
-  height: 32px;
-  padding: 0 10px;
+  min-width: 44px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 11px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -345,6 +353,7 @@ select {
   letter-spacing: 0.1em;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
   transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease;
@@ -1904,11 +1913,6 @@ select {
   color: var(--mix-auto);
 }
 
-.sc-auto-bars-switch {
-  display: flex;
-  gap: 4px;
-}
-
 .sc-tiny-btn {
   height: 26px;
   padding: 0 9px;
@@ -1936,10 +1940,11 @@ select {
 
 .sc-auto-canvas-wrap {
   flex: 1;
-  min-height: 132px;
-  border-radius: 12px;
+  min-height: 118px;
+  border-radius: 11px;
   border: 1px solid var(--border-strong);
   overflow: hidden;
+  touch-action: none;
   background: var(--bg-well);
   box-shadow:
     inset 0 2px 14px rgba(0, 0, 0, 0.65),
@@ -2463,18 +2468,22 @@ select {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(380px, 92vw);
-  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  width: min(392px, 94vw);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-raised) 96%, #000) 0%, color-mix(in srgb, var(--bg-surface) 98%, #000) 100%);
   border-left: 1px solid var(--border-strong);
-  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 1px 0 0 var(--spec-top),
+    -18px 0 42px rgba(0, 0, 0, 0.56);
   transform: translateX(100%);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 50;
   display: flex;
   flex-direction: column;
   padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overscroll-behavior: contain;
 }
 
 .sc-drawer.is-open {
@@ -2482,7 +2491,8 @@ select {
 }
 
 .sc-drawer-head {
-  height: 48px;
+  height: 50px;
+  min-height: 50px;
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -2501,6 +2511,8 @@ select {
 .sc-drawer-body {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -2838,20 +2850,19 @@ select {
   box-shadow: 0 0 14px rgba(255, 255, 255, 0.25), 0 4px 12px rgba(0, 0, 0, 0.7);
 }
 
-/* ================= LIVE TOUCH PRECISION HUD (HIDDEN AT REST) ================= */
+/* ================= LIVE TOUCH PRECISION HUD (HIDDEN AT REST, NO BACKDROP BLUR) ================= */
 .sc-live-hud {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 46px);
   left: 50%;
   transform: translate(-50%, -6px);
-  padding: 5px 14px;
+  padding: 6px 14px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--bg-raised) 86%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-raised) 96%, #000) 0%, color-mix(in srgb, var(--bg-surface) 98%, #000) 100%);
   border: 1px solid var(--border-strong);
   color: var(--text-main);
   font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -2860,7 +2871,7 @@ select {
   transition: opacity 0.12s ease, transform 0.12s ease;
   box-shadow:
     inset 0 1px 0 var(--spec-top),
-    0 10px 28px rgba(0, 0, 0, 0.55);
+    0 10px 26px rgba(0, 0, 0, 0.58);
   z-index: 65;
   white-space: nowrap;
 }
@@ -2880,24 +2891,22 @@ select {
   color: var(--deck-b);
 }
 
-/* ================= SUBTLE TOAST ================= */
+/* ================= SUBTLE TOAST (NO BACKDROP BLUR) ================= */
 .sc-toast {
   position: fixed;
   left: 50%;
-  bottom: 96px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
   transform: translate(-50%, 10px);
-  padding: 7px 16px;
+  padding: 8px 16px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-raised) 96%, #000) 0%, color-mix(in srgb, var(--bg-surface) 98%, #000) 100%);
   border: 1px solid var(--border-strong);
   color: var(--text-main);
   font-size: 11.5px;
   font-weight: 600;
   box-shadow:
     inset 0 1px 0 var(--spec-top),
-    0 10px 26px rgba(0, 0, 0, 0.48);
+    0 10px 26px rgba(0, 0, 0, 0.54);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -3589,8 +3598,9 @@ select {
 }
 
 .sc-autoset-micro-btn {
-  height: 24px;
-  padding: 0 7px;
+  min-width: 44px;
+  height: 32px;
+  padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--bg-raised);
@@ -3625,8 +3635,9 @@ select {
 }
 
 .sc-autoset-load-btn {
-  height: 24px;
-  padding: 0 10px;
+  min-width: 44px;
+  height: 32px;
+  padding: 0 11px;
   border-radius: 6px;
   border: 1px solid rgba(179, 152, 255, 0.48);
   background: rgba(179, 152, 255, 0.12);
@@ -3645,12 +3656,11 @@ select {
   background: linear-gradient(
     90deg,
     rgba(72, 229, 250, 0) 0%,
-    rgba(72, 229, 250, 0.72) 26%,
-    rgba(179, 152, 255, 0.92) 50%,
-    rgba(255, 107, 26, 0.72) 74%,
+    rgba(72, 229, 250, 0.58) 26%,
+    rgba(179, 152, 255, 0.78) 50%,
+    rgba(255, 107, 26, 0.58) 74%,
     rgba(255, 107, 26, 0) 100%
   );
-  filter: blur(5px);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
@@ -4168,6 +4178,229 @@ select {
   color: var(--text-muted);
 }
 
+/* Crossfade blend + Bass Swap pulse atmospheric layer */
+.sc-ar-layer.is-blend {
+  inset: 0;
+  background:
+    radial-gradient(54% 44% at 32% 52%, color-mix(in srgb, var(--deck-a) 18%, transparent) 0%, transparent 70%),
+    radial-gradient(54% 44% at 68% 52%, color-mix(in srgb, var(--deck-b) 18%, transparent) 0%, transparent 70%),
+    radial-gradient(42% 30% at 50% 48%, rgba(255, 193, 69, 0.22) 0%, transparent 72%);
+  opacity: calc(var(--ar-mix-blend, 0) * 0.52 + var(--ar-swap-pulse, 0) * 0.48);
+  transform: translate3d(0, 0, 0);
+}
+
+/* Sub-bass driven delicate active-deck rim contour (Ultra & Balanced only) */
+.sc-app[data-perf-tier="ultra"] .sc-deck-column.is-a,
+.sc-app[data-perf-tier="balanced"] .sc-deck-column.is-a {
+  border-color: color-mix(in srgb, var(--deck-a) calc(12% + var(--ar-sub, 0) * 28%), var(--border-hair));
+}
+
+.sc-app[data-perf-tier="ultra"] .sc-deck-column.is-b,
+.sc-app[data-perf-tier="balanced"] .sc-deck-column.is-b {
+  border-color: color-mix(in srgb, var(--deck-b) calc(12% + var(--ar-sub, 0) * 28%), var(--border-hair));
+}
+
+.sc-app[data-mix-phase="swap"] .sc-center-column {
+  border-color: rgba(255, 193, 69, 0.44);
+}
+
+/* PerformanceGuard Automatic Visual Tier Gating */
+.sc-app[data-perf-tier="balanced"] .sc-ambient-field {
+  opacity: 0.56;
+}
+
+.sc-app[data-perf-tier="eco"] .sc-ambient-field,
+.sc-app[data-perf-tier="eco"] .sc-xfader-energy-glow {
+  display: none;
+}
+
+.sc-app[data-perf-tier="eco"] .sc-mixauto-pill.is-active::after,
+.sc-app[data-perf-tier="eco"] .sc-auto-primary-btn.is-active::after,
+.sc-app[data-perf-tier="eco"] .sc-hw-btn.is-play.is-active::after,
+.sc-app[data-perf-tier="eco"] .sc-tbtn.is-play.is-active::after,
+.sc-app[data-perf-tier="eco"] .sc-macro-pad.is-active::after {
+  animation: none;
+  display: none;
+}
+
+/* ================= STAGE 4: 4-BUTTON TACTILE AUTOMIX MODE SELECTOR ================= */
+.sc-auto-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-hair);
+  flex-shrink: 0;
+}
+
+.sc-mode-btn {
+  position: relative;
+  min-height: 36px;
+  padding: 4px 4px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease;
+}
+
+.sc-mode-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.sc-mode-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-mode-btn.is-active {
+  background: linear-gradient(180deg, rgba(158, 134, 255, 0.24) 0%, rgba(124, 92, 255, 0.12) 100%);
+  border-color: rgba(158, 134, 255, 0.64);
+  color: var(--text-main);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Delicate highlight when AUTO mode deterministically picks one of the 3 profiles */
+.sc-mode-btn.is-auto-picked {
+  border-color: rgba(20, 227, 160, 0.42);
+  background: rgba(20, 227, 160, 0.07);
+  color: var(--led-green);
+}
+
+.sc-mode-btn-sub {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  line-height: 1;
+}
+
+.sc-mode-btn.is-active .sc-mode-btn-sub {
+  color: var(--mix-auto);
+}
+
+.sc-mode-btn.is-auto-picked .sc-mode-btn-sub {
+  color: var(--led-green);
+}
+
+/* Soft Takeover status indicator (clean unboxed hairline accent — hidden at rest) */
+.sc-soft-takeover-tag {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 193, 69, 0.56);
+  background: rgba(255, 193, 69, 0.12);
+  color: var(--led-amber);
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.sc-soft-takeover-tag.is-active {
+  display: inline-flex;
+}
+
+.sc-soft-takeover-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--led-amber);
+}
+
+/* ================= STAGE 4: COLLAPSIBLE ENGINE DIAGNOSTICS CARD (HIDDEN IN SETUP DRAWER) ================= */
+.sc-diag-details {
+  border-radius: 9px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-well);
+  overflow: hidden;
+}
+
+.sc-diag-summary {
+  list-style: none;
+  min-height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.sc-diag-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sc-diag-summary:hover {
+  color: var(--text-main);
+}
+
+.sc-diag-tier-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--led-green);
+}
+
+.sc-diag-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border-hair);
+  padding-top: 10px;
+}
+
+.sc-diag-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hair);
+  min-width: 0;
+}
+
+.sc-diag-k {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.sc-diag-v {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 720px) {
   .sc-automix-hud {
     grid-template-columns: 1fr 1fr;
@@ -4176,6 +4409,17 @@ select {
     grid-column: 1 / -1;
     border-right: none;
     border-top: 1px solid var(--border-hair);
+  }
+  .sc-mode-btn {
+    min-height: 44px;
+  }
+  .sc-autoset-micro-btn,
+  .sc-autoset-load-btn,
+  .sc-autoset-badge {
+    min-height: 38px;
+  }
+  .sc-icon-btn {
+    min-height: 40px;
   }
 }
 

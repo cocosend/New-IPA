@@ -11,14 +11,27 @@ export type ActiveFxName =
 
 export type FxCategory = 'BUILD' | 'MOTION' | 'SPACE';
 
-export type MixAutoStyle =
-  | 'SMOOTH'
-  | 'ENERGY'
-  | 'CUT'
-  | 'STEM'
-  | 'BASS_SWAP'
-  | 'FILTER_SWEEP'
-  | 'ECHO_OUT';
+export type DeckLifecycleState =
+  | 'EMPTY'
+  | 'LOADING'
+  | 'READY'
+  | 'PLAYING'
+  | 'TRANSITION_IN'
+  | 'TRANSITION_OUT'
+  | 'STOPPED';
+
+export type TransitionProfileId = 'CLUB_SWAP' | 'HARMONIC_FLOW' | 'TENSION_EXIT';
+
+export type AutoMixMode = 'AUTO' | TransitionProfileId;
+
+export type MixAutoStyle = TransitionProfileId;
+
+export type AutoMixAbortReason =
+  | 'USER_TAKEOVER'
+  | 'TRACK_REPLACED'
+  | 'QUEUE_RESET'
+  | 'DECK_STOPPED'
+  | 'ERROR';
 
 export type StemName = 'drums' | 'bass' | 'vocals' | 'music';
 
@@ -99,7 +112,7 @@ export type AutoMixFsmState =
   | 'EXITING'
   | 'COMPLETED';
 
-export type TransitionBars = 4 | 8 | 16 | 32;
+export type TransitionBars = 8 | 16 | 32;
 
 export type SoftTakeoverLane =
   | 'crossfader'
@@ -140,6 +153,7 @@ export interface AutoSetState {
 
 export interface DeckRuntimeState {
   id: DeckId;
+  lifecycleState: DeckLifecycleState;
   hasTrack: boolean;
   title: string;
   artist: string;
@@ -160,9 +174,9 @@ export interface DeckRuntimeState {
   hotCues: (number | null)[];
   volume: number; // 0..1.15
   gainDb: number; // -12..+12
-  eqLow: number; // -12..+12
-  eqMid: number; // -12..+12
-  eqHigh: number; // -12..+12
+  eqLow: number; // -24..+12
+  eqMid: number; // -24..+12
+  eqHigh: number; // -24..+12
   killLow: boolean;
   killMid: boolean;
   killHigh: boolean;
@@ -197,11 +211,12 @@ export interface DeckRuntimeState {
 export interface MixAutoPlanState {
   active: boolean;
   fsmState: AutoMixFsmState;
+  selectedMode: AutoMixMode;
   style: MixAutoStyle;
   profileAutoSelected: boolean;
   activeProfileName: string;
+  selectionReason: string;
   transitionBars: TransitionBars;
-  phraseAlignBars: 16 | 32;
   barsRemaining: number;
   progress: number; // 0..1
   sourceDeck: DeckId;
@@ -210,11 +225,12 @@ export interface MixAutoPlanState {
   vocalClashAvoided: boolean;
   dropClashAvoided: boolean;
   softTakeoverLanes: SoftTakeoverLane[];
-  keyMatchLabel: string;
-  keyMatchDetail: string;
+  abortReason: AutoMixAbortReason | null;
+  statusText: string;
   energyLabel: string;
   energyTransition: string;
-  statusText: string;
+  keyMatchLabel: string;
+  keyMatchDetail: string;
 }
 
 export interface RecorderRuntimeState {
@@ -230,11 +246,10 @@ export interface FxRuntimeState {
   xyActive: boolean;
 }
 
-export interface DjEngineState {
+export interface EngineState {
   audioReady: boolean;
   crossfader: number; // 0 = A, 0.5 = center, 1 = B
   crossfaderCurve: CrossfaderCurve;
-  activeFx: ActiveFxName;
   fx: FxRuntimeState;
   vuMasterLeft: number;
   vuMasterRight: number;
@@ -250,6 +265,8 @@ export interface DjEngineState {
   autoSet: AutoSetState;
   recorder: RecorderRuntimeState;
 }
+
+export type DjEngineState = EngineState;
 
 export interface MidiMapping {
   type: 'cc' | 'note';

@@ -1,13 +1,16 @@
 /**
- * ARTSS DJ CREATOR — Unified High-Fluidity Performance Guard
+ * ARTSS DJ CREATOR — Automatic Adaptive Performance Guard (EMA + Hysteresis)
  *
- * Single calibrated rendering profile engineered between Ultra visual fidelity
- * and Balanced thermal/CPU efficiency, biased toward silky-smooth 60 FPS motion
- * and 100% glitch-free AudioCore priority (Web Audio + Worker LookaheadScheduler).
- *
- * Zero per-frame heap allocations. Automatically pauses GPU painting when tab
- * is backgrounded while AudioCore & AutoMix continue uninterrupted.
+ * Calibrated for silky-smooth 60 FPS motion with 100% glitch-free AudioCore priority.
+ * Runs fully automatically (no manual 3-mode FPS switcher UI):
+ * - Tracks EMA frame interval & JS/Canvas render work time with zero heap allocations.
+ * - Uses asymmetric hysteresis (24 sustained slow frames to step down; 90 sustained smooth
+ *   frames to step back up) so single GC/load spikes NEVER cause tier oscillation.
+ * - Adapts ONLY visual load (`maxDpr`, `enableBloom`, `uiSyncIntervalMs`, `shouldDrawJogRing()`),
+ *   never touching AudioCore or LookaheadScheduler timing.
  */
+
+export type PerformanceTier = 'ultra' | 'balanced' | 'eco';
 
 function detectIsMobileOrIos(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -22,27 +25,53 @@ function detectIsMobileOrIos(): boolean {
   return isIos || isAndroid || lowMem;
 }
 
+const DOWNGRADE_STREAK_REQUIRED = 24;
+const UPGRADE_STREAK_REQUIRED = 90;
+
 export class PerformanceGuard {
   public readonly isMobileDevice: boolean;
-  public readonly maxDpr: number;
-  public readonly enableBloom = true;
   public readonly enableSecondaryFx = false;
   public readonly waveformMaxWidth: number;
-  public readonly uiSyncIntervalMs = 72;
 
+  private currentTier: PerformanceTier = 'ultra';
   private backgrounded = false;
   private lastRafTimestampMs = 0;
   private frameStartPerfMs = 0;
   private ewmaFrameIntervalMs = 16.67;
   private ewmaWorkMs = 2.0;
   private frameCounter = 0;
+  private slowStreak = 0;
+  private smoothStreak = 0;
+  private waveformSurfaceCount = 0;
 
-  constructor() {
-    this.isMobileDevice = detectIsMobileOrIos();
-    // Tuned between Ultra & Balanced toward smoothness + audio stability:
-    // crisp Retina clarity without wasteful 2.5x–3x overdraw fillrate
-    this.maxDpr = this.isMobileDevice ? 1.75 : 2.0;
+  constructor(forceMobile?: boolean) {
+    this.isMobileDevice = forceMobile ?? detectIsMobileOrIos();
     this.waveformMaxWidth = this.isMobileDevice ? 1536 : 1800;
+  }
+
+  public get tier(): PerformanceTier {
+    return this.currentTier;
+  }
+
+  public get maxDpr(): number {
+    if (this.currentTier === 'eco') {
+      return this.isMobileDevice ? 1.15 : 1.25;
+    }
+    if (this.currentTier === 'balanced') {
+      return this.isMobileDevice ? 1.5 : 1.75;
+    }
+    // Ultra: crisp Retina clarity without wasteful 3x overdraw fillrate
+    return this.isMobileDevice ? 1.75 : 2.0;
+  }
+
+  public get enableBloom(): boolean {
+    return this.currentTier !== 'eco';
+  }
+
+  public get uiSyncIntervalMs(): number {
+    if (this.currentTier === 'eco') return 115;
+    if (this.currentTier === 'balanced') return 88;
+    return 68;
   }
 
   public isBackgrounded(): boolean {
@@ -67,7 +96,18 @@ export class PerformanceGuard {
     return this.frameCounter;
   }
 
+  public get activeWaveformSurfaces(): number {
+    return this.waveformSurfaceCount;
+  }
+
+  public setActiveWaveformSurfaceCount(count: number): void {
+    this.waveformSurfaceCount = Math.max(0, count | 0);
+  }
+
   public shouldDrawJogRing(): boolean {
+    if (this.currentTier === 'eco') {
+      return (this.frameCounter & 1) === 0;
+    }
     return true;
   }
 
@@ -75,6 +115,8 @@ export class PerformanceGuard {
     if (this.backgrounded === hidden) return;
     this.backgrounded = hidden;
     this.lastRafTimestampMs = 0;
+    this.slowStreak = 0;
+    this.smoothStreak = 0;
   }
 
   /**
@@ -104,6 +146,74 @@ export class PerformanceGuard {
     const workMs = performance.now() - this.frameStartPerfMs;
     if (workMs >= 0 && workMs < 200) {
       this.ewmaWorkMs = this.ewmaWorkMs * 0.88 + workMs * 0.12;
+    }
+    this.evaluateHysteresis();
+  }
+
+  /**
+   * Deterministic test helper to feed frame interval & work samples directly into EMA + hysteresis.
+   */
+  public recordSampleForTest(frameIntervalMs: number, workMs: number): PerformanceTier {
+    if (Number.isFinite(frameIntervalMs) && frameIntervalMs > 2 && frameIntervalMs < 250) {
+      this.ewmaFrameIntervalMs = this.ewmaFrameIntervalMs * 0.9 + frameIntervalMs * 0.1;
+    }
+    if (Number.isFinite(workMs) && workMs >= 0 && workMs < 200) {
+      this.ewmaWorkMs = this.ewmaWorkMs * 0.88 + workMs * 0.12;
+    }
+    this.frameCounter = (this.frameCounter + 1) | 0;
+    this.evaluateHysteresis();
+    return this.currentTier;
+  }
+
+  private evaluateHysteresis(): void {
+    const dt = this.ewmaFrameIntervalMs;
+    const work = this.ewmaWorkMs;
+
+    if (this.currentTier === 'ultra') {
+      if (dt > 22.0 || work > 9.5) {
+        this.slowStreak++;
+        this.smoothStreak = 0;
+        if (this.slowStreak >= DOWNGRADE_STREAK_REQUIRED) {
+          this.currentTier = 'balanced';
+          this.slowStreak = 0;
+        }
+      } else {
+        this.slowStreak = this.slowStreak > 0 ? this.slowStreak - 1 : 0;
+      }
+      return;
+    }
+
+    if (this.currentTier === 'balanced') {
+      if (dt > 28.0 || work > 13.5) {
+        this.slowStreak++;
+        this.smoothStreak = 0;
+        if (this.slowStreak >= DOWNGRADE_STREAK_REQUIRED) {
+          this.currentTier = 'eco';
+          this.slowStreak = 0;
+        }
+      } else if (dt < 18.0 && work < 5.0) {
+        this.smoothStreak++;
+        this.slowStreak = 0;
+        if (this.smoothStreak >= UPGRADE_STREAK_REQUIRED) {
+          this.currentTier = 'ultra';
+          this.smoothStreak = 0;
+        }
+      } else {
+        this.slowStreak = this.slowStreak > 0 ? this.slowStreak - 1 : 0;
+        this.smoothStreak = this.smoothStreak > 0 ? this.smoothStreak - 1 : 0;
+      }
+      return;
+    }
+
+    // Current tier: 'eco'
+    if (dt < 19.5 && work < 6.0) {
+      this.smoothStreak++;
+      if (this.smoothStreak >= UPGRADE_STREAK_REQUIRED) {
+        this.currentTier = 'balanced';
+        this.smoothStreak = 0;
+      }
+    } else {
+      this.smoothStreak = this.smoothStreak > 0 ? this.smoothStreak - 1 : 0;
     }
   }
 }

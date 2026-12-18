@@ -1,39 +1,29 @@
 /**
- * ARTSS DJ CREATOR — Adaptive Club Transition Profiles (Zero DOM / Zero Allocation)
+ * ARTSS DJ CREATOR — 3 Benchmark Club Transition Profiles (Zero DOM / Zero Allocation)
  *
- * Implements the 4 core club transition profiles + adaptive auto-selection by
- * ΔBPM, ΔEnergy, and Camelot compatibility:
+ * Replaces bloated legacy presets with 3 surgical, club-grade transition profiles:
  *
- * 1. BASS_SWAP    — Club Bass-Swap Blend (16/32 bars)
- *    Incoming B starts with Low = -∞ dB, smooth Mid/High blend, surgical Bass Swap
- *    strictly on Bar 1 at midpoint phrase, outgoing A exits via HPF + subtle FX tail.
+ * 1. CLUB_SWAP (Base 16 bars, Phrase-Lock)
+ *    - Bars 1–4:  Incoming B enters strictly on Bar 1 with Low = -∞ dB, clean High, Mid -3 dB.
+ *    - Bars 5–8:  High/Mid equalize while delicately carving competing Mid on A (zero vocal/synth mud).
+ *    - Bar 9 (Bar-1 downbeat): Surgical phase-coherent LR24 Bass Swap (Low A ⇄ Low B).
+ *    - Bars 9–16: Smooth exit of A via gentle HPF sweep + delicate space/FX tail.
  *
- * 2. SMOOTH       — Harmonic Long Blend (32 bars)
- *    For compatible Camelot keys & tight ΔBPM: cross-sculpted Mid-band pocket carving
- *    so melodic elements interlock seamlessly across 32 bars.
+ * 2. HARMONIC_FLOW (Base 32 bars, S-Curve Tempo Glide)
+ *    - Priority for compatible Camelot pairs (same key, ±1, relative major/minor) & close BPM.
+ *    - Smooth S-curve Web Audio playbackRate glide (no audible pitch step).
+ *    - Cross-sculpted Mid-band pocket carving + late Bar 17 / Bar 25 Bass Swap per energy map.
  *
- * 3. ECHO_OUT     — Echo-Out / Dub Freeze Exit (4/8 bars)
- *    For |ΔBPM| > 8% or Camelot CLASH: tempo-synced 3/4 or 1/2 beat Dub Delay +
- *    HPF sweep on outgoing A, clean Bar-1 entry of B at its natural BPM.
- *
- * 4. FILTER_SWEEP — Filter Tension Drop-Swap (8/16 bars)
- *    Synchronized resonant HPF tension sweep on A + Reverb build straight into
- *    clean full-bass Drop of incoming B on Bar 1.
+ * 3. TENSION_EXIT (Base 8 bars, Contrasting Exit)
+ *    - Priority for ΔBPM > 6%, Camelot CLASH, or sharp energy contrast.
+ *    - Synchronized resonant HPF tension sweep + tempo-synced Dub Delay / Echo-Out (3/4 or 1/2 beat)
+ *      on outgoing Deck A; incoming Deck B punches in clean and full-bodied strictly on Bar 1.
  */
 
-import type { MixAutoStyle, TransitionBars } from '../types';
-import type { BeatmatchSolution, HarmonicEvaluation } from './HarmonicEngine';
+import type { TransitionBars, TransitionProfileId } from '../types';
+import type { BeatmatchSolution } from './HarmonicEngine';
 
-export type TempoGlideMode = 'scurve' | 'linear' | 'none';
-
-export interface ProfileSelectionResult {
-  readonly style: MixAutoStyle;
-  readonly profileName: string;
-  readonly recommendedBars: TransitionBars;
-  readonly tempoGlideMode: TempoGlideMode;
-  readonly dubBeatFraction: 0.75 | 0.5;
-  readonly reason: string;
-}
+export type TempoGlideMode = 'scurve' | 'none';
 
 export interface TransitionControlFrame {
   crossfaderTowardTarget: number; // 0 = full source, 1 = full target
@@ -65,138 +55,86 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function getProfileDisplayName(style: MixAutoStyle): string {
-  switch (style) {
-    case 'BASS_SWAP':
-      return 'CLUB BASS-SWAP';
-    case 'SMOOTH':
-      return 'HARMONIC LONG';
-    case 'ECHO_OUT':
-      return 'ECHO-OUT DUB';
-    case 'FILTER_SWEEP':
-      return 'DROP-SWAP FILTER';
-    case 'STEM':
-      return 'STEM VOCAL BLEND';
-    case 'ENERGY':
-      return 'ENERGY LIFT';
-    case 'CUT':
-      return 'BAR-1 DROP CUT';
-  }
-}
-
 /**
- * Automatically chooses the optimal club transition profile from ΔBPM, ΔEnergy, and Camelot Key.
+ * Quintic S-curve (C2 continuous: zero velocity & zero acceleration at endpoints)
+ * for glass-smooth pitch glide without audible rate knees.
  */
-export function selectAdaptiveTransitionProfile(
-  beatmatch: BeatmatchSolution,
-  harmonic: HarmonicEvaluation,
-  srcEnergy: number,
-  tgtEnergy: number,
-  srcBpm: number
-): ProfileSelectionResult {
-  const deltaEnergy = tgtEnergy - srcEnergy;
-  const dubFraction: 0.75 | 0.5 = srcBpm >= 134 ? 0.5 : 0.75;
+function smootherstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
 
-  // 1. Large BPM gap (> 8%) or Camelot CLASH -> Echo-Out / Dub Freeze Exit (zero pitch strain!)
-  if (!beatmatch.canSeamlessBeatmatch || harmonic.isClash) {
-    const reason = !beatmatch.canSeamlessBeatmatch
-      ? `ΔBPM ${beatmatch.absDeltaBpmPercent.toFixed(1)}% > 8% · Clean Dub Freeze`
-      : `Camelot ${harmonic.tag} · Dub Freeze Exit`;
-    return {
-      style: 'ECHO_OUT',
-      profileName: 'ECHO-OUT DUB',
-      recommendedBars: 8,
-      tempoGlideMode: beatmatch.canSeamlessBeatmatch ? 'linear' : 'none',
-      dubBeatFraction: dubFraction,
-      reason,
-    };
+export function getProfileDisplayName(profile: TransitionProfileId): string {
+  switch (profile) {
+    case 'CLUB_SWAP':
+      return 'CLUB SWAP';
+    case 'HARMONIC_FLOW':
+      return 'HARMONIC FLOW';
+    case 'TENSION_EXIT':
+      return 'TENSION EXIT';
   }
+}
 
-  // 2. Significant Energy Surge into Peak Drop -> Filter Tension Drop-Swap
-  if (deltaEnergy >= 0.16 && tgtEnergy >= 0.58) {
-    return {
-      style: 'FILTER_SWEEP',
-      profileName: 'DROP-SWAP FILTER',
-      recommendedBars: 16,
-      tempoGlideMode: 'linear',
-      dubBeatFraction: dubFraction,
-      reason: `Energy Surge (+${Math.round(deltaEnergy * 100)}%) · Tension Drop-Swap`,
-    };
+export function getProfileBaseBars(profile: TransitionProfileId): TransitionBars {
+  switch (profile) {
+    case 'CLUB_SWAP':
+      return 16;
+    case 'HARMONIC_FLOW':
+      return 32;
+    case 'TENSION_EXIT':
+      return 8;
   }
-
-  // 3. Compatible Camelot key (PERFECT / RELATIVE / NEIGHBOR) & tight ΔBPM (<= 4.5%) -> Harmonic Long Blend (32 bars)
-  if (
-    (harmonic.relation === 'PERFECT' ||
-      harmonic.relation === 'RELATIVE' ||
-      harmonic.relation === 'NEIGHBOR') &&
-    beatmatch.absDeltaBpmPercent <= 4.5
-  ) {
-    return {
-      style: 'SMOOTH',
-      profileName: 'HARMONIC LONG',
-      recommendedBars: 32,
-      tempoGlideMode: 'scurve',
-      dubBeatFraction: dubFraction,
-      reason: `${harmonic.tag} + Tight Tempo · 32B Harmonic Blend`,
-    };
-  }
-
-  // 4. Club standard default -> Club Bass-Swap Blend (16 bars)
-  return {
-    style: 'BASS_SWAP',
-    profileName: 'CLUB BASS-SWAP',
-    recommendedBars: 16,
-    tempoGlideMode: 'scurve',
-    dubBeatFraction: dubFraction,
-    reason: 'Club Phrase Lock · Bar-1 Bass Swap',
-  };
 }
 
 /**
- * Resolves Tempo Glide mode for a manual or auto-selected profile.
+ * Resolves Tempo Glide trajectory mode for a profile + beatmatch pair.
+ * TENSION_EXIT enters Deck B at its natural 1.00 BPM when ΔBPM > 6% so tempo jumps sound clean,
+ * and low-confidence / beatless tracks disable tempo warping completely.
  */
 export function resolveTempoGlideMode(
-  style: MixAutoStyle,
-  beatmatch: BeatmatchSolution
+  profile: TransitionProfileId,
+  beatmatch: BeatmatchSolution,
+  lowBpmConfidence = false
 ): TempoGlideMode {
-  if (style === 'ECHO_OUT' && !beatmatch.canSeamlessBeatmatch) {
+  if (lowBpmConfidence) {
     return 'none';
   }
-  if (style === 'FILTER_SWEEP' || style === 'CUT') {
-    return beatmatch.canSeamlessBeatmatch ? 'linear' : 'none';
+  if (profile === 'TENSION_EXIT' && beatmatch.absDeltaBpmPercent > 6.0) {
+    return 'none';
+  }
+  if (!beatmatch.canSeamlessBeatmatch) {
+    return 'none';
   }
   return 'scurve';
 }
 
 /**
- * Evaluates Tempo Glide normalized curve u in [0, 1] for progress p in [0, 1].
+ * Evaluates C2-continuous S-curve Tempo Glide u in [0, 1] for transition progress p in [0, 1].
  */
 export function evaluateTempoGlideCurve(mode: TempoGlideMode, progress01: number): number {
-  const p = clamp(progress01, 0, 1);
+  const safeP = Number.isFinite(progress01) ? progress01 : 0;
+  const p = clamp(safeP, 0, 1);
   if (mode === 'none') return 1;
-  if (mode === 'linear') {
-    return clamp((p - 0.08) / 0.84, 0, 1);
-  }
-  // Smooth S-curve across main body of 16/32-bar blend
-  return smoothstep(0.1, 0.9, p);
+  return smootherstep(0.08, 0.92, p);
 }
 
 /**
- * Zero-allocation deterministic curve evaluator for all 4 club profiles.
- * Writes directly into the preallocated `out` frame to guarantee zero GC pressure.
+ * Zero-allocation deterministic curve evaluator for the 3 benchmark club profiles.
+ * Writes directly into the preallocated `out` struct (0 heap allocations per lookahead tick).
  */
 export function evaluateTransitionProfileFrame(
-  style: MixAutoStyle,
+  profile: TransitionProfileId,
   progress01: number,
   swapFrac: number,
   dualVocalRisk01: number,
   out: TransitionControlFrame
 ): void {
-  const p = clamp(progress01, 0, 1);
-  const swapPt = clamp(swapFrac, 0.25, 0.75);
-  const vocalDipExtra = clamp(dualVocalRisk01 * 5.5, 0, 5.5);
+  const p = clamp(Number.isFinite(progress01) ? progress01 : 0, 0, 1);
+  const swapPt = clamp(Number.isFinite(swapFrac) ? swapFrac : 0.5, 0.25, 0.8);
+  const safeVocal = Number.isFinite(dualVocalRisk01) ? dualVocalRisk01 : 0;
+  const vocalCarveExtra = clamp(safeVocal * 5.0, 0, 5.0);
 
-  // Neutral defaults
+  // Clean unity defaults
   out.srcLowDb = 0;
   out.srcLowKill = false;
   out.srcMidDb = 0;
@@ -215,156 +153,122 @@ export function evaluateTransitionProfileFrame(
   out.tgtDelaySend = 0;
   out.tgtReverbSend = 0;
 
-  out.inBassSwapPhase = p >= swapPt && p < 0.78;
+  if (profile === 'CLUB_SWAP') {
+    // ── CLUB_SWAP (Base 16 bars, Phrase-Lock) ─────────────────────────────
+    // Bars 1–4  (p: 0.00 -> 0.25): B enters on Bar 1 with Low = -∞ dB, clean High, Mid -3 dB.
+    // Bars 5–8  (p: 0.25 -> 0.50): High/Mid align; competing Mid on A gently carved.
+    // Bar 9     (p = swapPt=0.50): Surgical LR24 Bass Swap (Low A -∞ dB ⇄ Low B 0 dB).
+    // Bars 9–16 (p: 0.50 -> 1.00): A exits smoothly via gentle HPF sweep + subtle space tail.
+    const swapped = p >= swapPt;
+    out.inBassSwapPhase = swapped && p < 0.75;
+    out.inExitPhase = p >= 0.75;
+
+    // Low band: strict isolator kill before/after exact Bar-9 boundary
+    out.srcLowKill = swapped;
+    out.srcLowDb = swapped ? -24 : -1.5 * smoothstep(swapPt - 0.12, swapPt, p);
+    out.tgtLowKill = !swapped;
+    out.tgtLowDb = swapped ? 0 : -24;
+
+    // Bars 1–4: B Mid starts cleanly at -3 dB and rises to 0 dB across Bars 5–8;
+    // A Mid stays clean in Bars 1–4, then carves competing mids in Bars 5–8 & fades out in Bars 9–16.
+    const bars1to4 = smoothstep(0.0, 0.25, p);
+    const bars5to8 = smoothstep(0.25, swapPt, p);
+    const bars9to16 = smoothstep(swapPt, 0.96, p);
+
+    out.tgtHighDb = -1.5 * (1 - bars1to4);
+    out.tgtMidDb = -3.0 * (1 - bars5to8) - vocalCarveExtra * 0.35 * (1 - bars5to8);
+
+    out.srcHighDb = -1.2 * bars5to8 - 5.2 * bars9to16;
+    out.srcMidDb = -(3.2 + vocalCarveExtra * 0.75) * bars5to8 - (5.8 + vocalCarveExtra * 0.35) * bars9to16;
+
+    // Bars 9–16: Smooth HPF air lift + delicate FX tail on outgoing Deck A
+    out.srcFilter01 = 0.5 + 0.22 * bars9to16;
+    const tailBell = smoothstep(swapPt + 0.04, 0.84, p) * (1 - smoothstep(0.86, 1.0, p));
+    out.srcReverbSend = 0.21 * tailBell;
+    out.srcDelaySend = 0.14 * smoothstep(0.64, 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
+
+    // Equal-power crossfader: clean entrance on Bars 1–4, balanced center on 5–8, smooth exit on 9–16
+    out.crossfaderTowardTarget =
+      p < swapPt
+        ? 0.18 + 0.32 * smoothstep(0.0, swapPt, p)
+        : 0.5 + 0.5 * smoothstep(swapPt, 0.98, p);
+    return;
+  }
+
+  if (profile === 'HARMONIC_FLOW') {
+    // ── HARMONIC_FLOW (Base 32 bars, Seamless Melodic Blend) ──────────────
+    // Cross-sculpted Mid pocket (one deck holds vocal/lead, the other holds rhythmic texture)
+    // + late Bar-17 (swapFrac=0.50) or Bar-25 (swapFrac=0.75) Bass Swap + silky High handoff.
+    const swapped = p >= swapPt;
+    const exitStart = clamp(Math.max(swapPt + 0.12, 0.82), 0.78, 0.92);
+    out.inBassSwapPhase = swapped && p < exitStart;
+    out.inExitPhase = p >= exitStart;
+
+    out.srcLowKill = swapped;
+    out.srcLowDb = swapped ? -24 : -3.0 * smoothstep(swapPt - 0.14, swapPt, p);
+    out.tgtLowKill = !swapped;
+    out.tgtLowDb = swapped ? 0 : -24;
+
+    // Cross-sculpted Mid pocket: Deck A keeps lead early while Deck B builds rhythmic groove;
+    // through mid-blend they trade vocal/melodic pocket seamlessly with zero sum buildup.
+    const midTransfer = smootherstep(0.16, 0.84, p);
+    const overlapBell = Math.sin(p * Math.PI);
+    out.srcMidDb = -(8.5 * midTransfer + (1.6 + vocalCarveExtra) * overlapBell);
+    out.tgtMidDb = -(7.5 * (1 - midTransfer) + (1.4 + vocalCarveExtra * 0.65) * overlapBell);
+
+    // Silky High air crossover across 32 bars
+    out.srcHighDb = -5.0 * smoothstep(0.42, 0.98, p);
+    out.tgtHighDb = -4.2 * (1 - smoothstep(0.02, 0.48, p));
+
+    // Gentle HPF feathering & airy wash only on outgoing tail
+    const tailExit = smoothstep(swapPt, 0.98, p);
+    out.srcFilter01 = 0.5 + 0.16 * tailExit;
+    out.srcReverbSend = 0.17 * smoothstep(swapPt, 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
+    out.crossfaderTowardTarget = smootherstep(0.0, 1.0, p);
+    return;
+  }
+
+  // ── TENSION_EXIT (Base 8 bars, Contrasting Dub / HPF Exit) ──────────────
+  // Outgoing Deck A builds tempo-synced resonant HPF tension + Dub Delay (3/4 or 1/2 beat)
+  // across the exit bars, then drops cleanly into echo tail as incoming Deck B punches in
+  // strictly on Bar 1 with full body & bass (zero double-kick clash!).
+  const entryPt = clamp(swapPt, 0.42, 0.58); // Default 0.50 (Bar 5 of 8-bar window)
+  const buildPhase = smoothstep(0.02, entryPt, p);
+  const exitDecay = 1 - smoothstep(entryPt, 0.88, p);
+
+  out.inBassSwapPhase = p >= entryPt && p < 0.78;
   out.inExitPhase = p >= 0.78;
 
-  if (style === 'BASS_SWAP') {
-    // Profile 1: Club Bass-Swap Blend (16/32 bars)
-    // B enters with Low = -∞ dB kill, Mid/High balanced in -> surgical Bar-1 Bass Swap -> A exits via HPF + subtle tail
-    const swapped = p >= swapPt;
-    out.srcLowKill = swapped;
-    out.srcLowDb = swapped ? -24 : -2.5 * smoothstep(swapPt - 0.14, swapPt, p);
-    out.tgtLowKill = !swapped;
-    out.tgtLowDb = swapped ? 0 : -24;
+  // Deck A: resonant HPF sweep + tempo-synced Dub Delay feed -> dry fader cuts into dub freeze tail
+  out.srcFilter01 = 0.5 + 0.36 * smoothstep(0.04, entryPt + 0.18, p);
+  out.srcLowKill = p >= entryPt * 0.78;
+  out.srcLowDb = p >= entryPt * 0.78 ? -24 : -16 * smoothstep(0.0, entryPt * 0.78, p);
+  out.srcMidDb = -8.5 * smoothstep(entryPt * 0.85, 0.9, p);
+  out.srcHighDb = -6.0 * smoothstep(entryPt, 0.94, p);
+  out.srcDelaySend =
+    p < entryPt + 0.12
+      ? 0.64 * buildPhase
+      : 0.64 * (1 - smoothstep(entryPt + 0.12, 0.82, p));
+  out.srcReverbSend = 0.28 * buildPhase * (1 - smoothstep(0.76, 1.0, p));
+  out.srcVolScale = p < entryPt ? 1.0 : Math.max(0.0, exitDecay);
 
-    // Cross-balanced Mid & High with vocal clash guard
-    const midOut = smoothstep(0.42, 0.94, p);
-    const midIn = smoothstep(0.04, 0.58, p);
-    out.srcMidDb = -(7.5 + vocalDipExtra) * midOut;
-    out.tgtMidDb = -(6.5 + vocalDipExtra * 0.7) * (1 - midIn);
-    out.srcHighDb = -4.5 * smoothstep(0.55, 0.98, p);
-    out.tgtHighDb = -4.0 * (1 - smoothstep(0.0, 0.44, p));
-
-    // Subtle HPF air lift + delicate space tail on A during exit phrase
-    const exitSweep = smoothstep(swapPt + 0.06, 0.96, p);
-    out.srcFilter01 = 0.5 + 0.21 * exitSweep;
-    out.srcReverbSend = 0.22 * smoothstep(swapPt + 0.08, 0.86, p) * (1 - smoothstep(0.88, 1.0, p));
-    out.srcDelaySend = 0.14 * smoothstep(0.68, 0.9, p) * (1 - smoothstep(0.92, 1.0, p));
-
-    // Smooth equal-power crossfader trajectory (stays centered during dual groove, exits cleanly)
-    out.crossfaderTowardTarget = smoothstep(0.02, 0.98, p);
-    return;
+  // Deck B: silent before Bar-1 entry point (no clashing rhythms), then full-body punch strictly on Bar 1!
+  if (p < entryPt) {
+    out.tgtLowKill = true;
+    out.tgtLowDb = -24;
+    out.tgtMidDb = -18;
+    out.tgtHighDb = -16;
+    out.tgtFilter01 = 0.5;
+    out.tgtVolScale = 0.0;
+    out.crossfaderTowardTarget = 0.08 * buildPhase;
+  } else {
+    const cleanPunch = smoothstep(entryPt, entryPt + 0.06, p);
+    out.tgtLowKill = false;
+    out.tgtLowDb = 0;
+    out.tgtMidDb = -1.2 * (1 - cleanPunch);
+    out.tgtHighDb = -1.0 * (1 - cleanPunch);
+    out.tgtFilter01 = 0.5;
+    out.tgtVolScale = 0.92 + 0.08 * cleanPunch;
+    out.crossfaderTowardTarget = 0.64 + 0.36 * smoothstep(entryPt, 0.84, p);
   }
-
-  if (style === 'SMOOTH') {
-    // Profile 2: Harmonic Long Blend (32 bars)
-    // Cross-sculpted Mid-band pocket carving for compatible Camelot keys + Bar-1 midpoint bass handoff
-    const swapped = p >= swapPt;
-    out.srcLowKill = swapped;
-    out.srcLowDb = swapped ? -24 : -4.0 * smoothstep(swapPt - 0.16, swapPt, p);
-    out.tgtLowKill = !swapped;
-    out.tgtLowDb = swapped ? 0 : -24;
-
-    // Complementary Mid-band pocket sculpting: total mid energy remains glass-smooth
-    const midHand = smoothstep(0.18, 0.84, p);
-    const pocketBell = Math.sin(p * Math.PI);
-    out.srcMidDb = -(9.0 * midHand + (1.8 + vocalDipExtra) * pocketBell);
-    out.tgtMidDb = -(9.0 * (1 - midHand) + (1.5 + vocalDipExtra * 0.6) * pocketBell);
-
-    // Silky High air crossfade
-    out.srcHighDb = -5.5 * smoothstep(0.46, 0.98, p);
-    out.tgtHighDb = -5.5 * (1 - smoothstep(0.02, 0.52, p));
-
-    // Gentle HPF feathering on outgoing tail
-    out.srcFilter01 = 0.5 + 0.14 * smoothstep(0.66, 0.98, p);
-    out.srcReverbSend = 0.16 * smoothstep(0.64, 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
-    out.crossfaderTowardTarget = smoothstep(0.0, 1.0, p);
-    return;
-  }
-
-  if (style === 'ECHO_OUT') {
-    // Profile 3: Echo-Out / Dub Freeze Exit (4/8 bars)
-    // Tempo-synced 3/4 or 1/2 beat Dub Delay + resonant HPF sweep on A -> clean Bar-1 entry of B
-    const entryPt = 0.42;
-    const dubBuild = smoothstep(0.06, entryPt + 0.06, p);
-    const tailFade = 1 - smoothstep(entryPt + 0.02, 0.92, p);
-
-    out.inBassSwapPhase = p >= entryPt && p < 0.72;
-    out.inExitPhase = p >= 0.72;
-
-    // Feed A strongly into tempo-synced Dub Delay before dropping dry A fader into echo freeze
-    out.srcDelaySend = p < entryPt + 0.14 ? 0.62 * dubBuild : 0.62 * (1 - smoothstep(entryPt + 0.14, 0.78, p));
-    out.srcReverbSend = 0.24 * dubBuild * (1 - smoothstep(0.75, 1.0, p));
-    out.srcFilter01 = 0.5 + 0.34 * smoothstep(0.08, 0.78, p);
-    out.srcLowKill = p >= entryPt * 0.72;
-    out.srcLowDb = p >= entryPt * 0.72 ? -24 : -14 * smoothstep(0.0, entryPt * 0.72, p);
-    out.srcMidDb = -9.0 * smoothstep(entryPt * 0.8, 0.86, p);
-    out.srcVolScale = p < entryPt ? 1.0 : Math.max(0.0, tailFade);
-
-    // Incoming B stays tucked until entryPt (Bar 1), then punches in clean at full natural weight!
-    if (p < entryPt) {
-      out.tgtLowKill = true;
-      out.tgtLowDb = -24;
-      out.tgtMidDb = -18;
-      out.tgtHighDb = -14;
-      out.tgtVolScale = 0.0;
-      out.crossfaderTowardTarget = 0.12 * smoothstep(0, entryPt, p);
-    } else {
-      const bPunch = smoothstep(entryPt, entryPt + 0.14, p);
-      out.tgtLowKill = false;
-      out.tgtLowDb = 0;
-      out.tgtMidDb = -2.5 * (1 - bPunch);
-      out.tgtHighDb = -2.0 * (1 - bPunch);
-      out.tgtVolScale = 0.85 + 0.15 * bPunch;
-      out.crossfaderTowardTarget = 0.55 + 0.45 * smoothstep(entryPt, 0.86, p);
-    }
-    return;
-  }
-
-  if (style === 'FILTER_SWEEP' || style === 'ENERGY' || style === 'CUT') {
-    // Profile 4: Filter Tension Drop-Swap (8/16 bars)
-    // Resonant HPF tension sweep on A + Reverb wash build straight into full-bass Drop of B on Bar 1
-    const dropPt = style === 'CUT' ? 0.5 : swapPt;
-    const preDrop = smoothstep(0.05, dropPt, p);
-    const postDrop = p >= dropPt;
-
-    out.inBassSwapPhase = postDrop && p < 0.82;
-    out.inExitPhase = p >= 0.82;
-
-    if (!postDrop) {
-      // Build tension on A with resonant HPF sweep & airy wash while teasing B through opening LPF
-      out.srcFilter01 = 0.5 + 0.35 * preDrop;
-      out.srcLowKill = preDrop > 0.75;
-      out.srcLowDb = -18 * preDrop;
-      out.srcReverbSend = 0.36 * preDrop;
-      out.srcDelaySend = 0.18 * smoothstep(0.35, dropPt, p);
-
-      out.tgtLowKill = true;
-      out.tgtLowDb = -24;
-      out.tgtFilter01 = 0.24 + 0.24 * preDrop; // LPF opens gracefully up to flat
-      out.tgtMidDb = -6.0 * (1 - preDrop);
-      out.tgtHighDb = -4.0 * (1 - preDrop);
-      out.crossfaderTowardTarget = 0.46 * preDrop;
-    } else {
-      // Surgical Bar-1 Drop-Swap! B hits full bass & flat filter; A dissolves cleanly into reverb tail
-      const exitP = smoothstep(dropPt, 0.94, p);
-      out.srcLowKill = true;
-      out.srcLowDb = -24;
-      out.srcMidDb = -14 * exitP;
-      out.srcHighDb = -10 * exitP;
-      out.srcFilter01 = 0.85;
-      out.srcVolScale = Math.max(0, 1 - smoothstep(dropPt, dropPt + 0.22, p));
-      out.srcReverbSend = 0.32 * (1 - exitP);
-      out.srcDelaySend = 0.2 * (1 - exitP);
-
-      out.tgtLowKill = false;
-      out.tgtLowDb = 0;
-      out.tgtMidDb = 0;
-      out.tgtHighDb = 0;
-      out.tgtFilter01 = 0.5;
-      out.tgtVolScale = 1.0;
-      out.crossfaderTowardTarget = 0.62 + 0.38 * smoothstep(dropPt, dropPt + 0.24, p);
-    }
-    return;
-  }
-
-  // Fallback (STEM mode): clean Bass Swap + vocal pocket curve
-  const swapped = p >= swapPt;
-  out.srcLowKill = swapped;
-  out.srcLowDb = swapped ? -24 : 0;
-  out.tgtLowKill = !swapped;
-  out.tgtLowDb = swapped ? 0 : -24;
-  out.srcMidDb = -(5 + vocalDipExtra) * smoothstep(0.35, 0.9, p);
-  out.tgtMidDb = -(5 + vocalDipExtra) * (1 - smoothstep(0.1, 0.65, p));
-  out.crossfaderTowardTarget = smoothstep(0, 1, p);
 }

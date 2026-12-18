@@ -11,21 +11,24 @@
 
 import {
   ActiveFxName,
+  AutoMixAbortReason,
+  AutoMixMode,
   CrossfaderCurve,
   DeckId,
-  DeckRuntimeState,
-  DeckStemsState,
-  DjEngineState,
+  EngineState,
   FxCategory,
   MasterSoundProfile,
-  MixAutoStyle,
   SpectralWaveformData,
   StemName,
-  TransitionBars,
   TransitionMacroId,
 } from '../types';
+import {
+  EngineStateStore,
+  type EngineStateListener,
+} from '../core/EngineStateStore';
+import { performanceGuard, type PerformanceTier } from '../core/PerformanceGuard';
 import { TelemetrySlot, type ReadonlyTelemetryView } from '../core/telemetry';
-import { AudioCore } from './AudioCore';
+import { AudioCore, type AudioCoreDiagnostics } from './AudioCore';
 import type { LookaheadWindow } from './LookaheadScheduler';
 import {
   normalizeLufsGainDb,
@@ -43,77 +46,21 @@ import {
 import { computeSingleTrackPhraseCues } from '../automix/PhraseCuePlanner';
 import { sortQueueSmartOrder } from '../automix/SmartQueueSorter';
 
+export interface EngineDiagnostics {
+  readonly audioCore: AudioCoreDiagnostics;
+  readonly transitionEpoch: number;
+  readonly autoMixFsmState: string;
+  readonly performanceTier: PerformanceTier;
+  readonly avgFrameIntervalMs: number;
+  readonly avgRenderWorkMs: number;
+  readonly estimatedFps: number;
+  readonly waveformCacheSurfaces: number;
+}
+
 const STEM_NAMES: readonly StemName[] = ['drums', 'bass', 'vocals', 'music'];
 
 const clamp = (v: number, min: number, max: number): number =>
   v < min ? min : v > max ? max : v;
-
-function createInitialStems(): DeckStemsState {
-  return {
-    drums: { gain: 1, muted: false, solo: false, level: 0 },
-    bass: { gain: 1, muted: false, solo: false, level: 0 },
-    vocals: { gain: 1, muted: false, solo: false, level: 0 },
-    music: { gain: 1, muted: false, solo: false, level: 0 },
-  };
-}
-
-function createInitialDeck(id: DeckId): DeckRuntimeState {
-  return {
-    id,
-    title: id === 'A' ? 'Load Track A' : 'Load Track B',
-    artist: 'Select Local Audio',
-    fileFormat: '',
-    hasTrack: false,
-    isLoading: false,
-    isPlaying: false,
-    isBraking: false,
-    currentTime: 0,
-    duration: 0,
-    bpm: 124,
-    originalBpm: 124,
-    rate: 1,
-    pitchOffsetPercent: 0,
-    key: '--',
-    camelotKey: '--',
-    volume: 0.92,
-    gainDb: 0,
-    eqLow: 0,
-    eqMid: 0,
-    eqHigh: 0,
-    killLow: false,
-    killMid: false,
-    killHigh: false,
-    filter: 0.5,
-    cueTime: 0,
-    beatGridOffsetSec: 0,
-    mixInSec: 0,
-    mixOutSec: 0,
-    loopBeats: 0,
-    loopStartSec: 0,
-    loopEndSec: 0,
-    slipMode: false,
-    slipAnchorTime: 0,
-    hotCues: [null, null, null, null],
-    transitionMacro: null,
-    isSync: false,
-    vuLevel: 0,
-    jogAngle: 0,
-    jogVelocityDegSec: 0,
-    jogSlipFriction: 0,
-    motorSpeed: 0,
-    beatPhase: 0,
-    energyTag: 'MID',
-    bandProfile: { low: 0.4, mid: 0.4, high: 0.35, full: 0.45 },
-    liveBands: { low: 0, mid: 0, high: 0, full: 0 },
-    phraseMarkers: [],
-    structureSegments: [],
-    integratedLufs: -14,
-    truePeakDbtp: -1,
-    vocalPresence: 0.35,
-    subEnergy: 0.45,
-    stems: createInitialStems(),
-  };
-}
 
 interface QueueEntry {
   id: string;
@@ -131,7 +78,6 @@ interface MacroSavedSnapshot {
   filter: number;
 }
 
-type EngineListener = (state: Readonly<DjEngineState>) => void;
 type TrackAnalyzedListener = (
   file: File,
   meta: { format: string; bpm: number; key: string; duration: number }
@@ -140,12 +86,11 @@ type TrackAnalyzedListener = (
 const DECK_IDS: readonly DeckId[] = ['A', 'B'];
 
 export class DjReleaseEngine {
-  public readonly core: AudioCore;
-  public readonly analysisClient: AnalysisWorkerClient;
-  public readonly director: AutoMixDirector;
+  private readonly core: AudioCore;
+  private readonly analysisClient: AnalysisWorkerClient;
+  private readonly director: AutoMixDirector;
+  private readonly store: EngineStateStore;
 
-  private readonly _state: DjEngineState;
-  private readonly listeners = new Set<EngineListener>();
   private readonly trackAnalyzedListeners = new Set<TrackAnalyzedListener>();
 
   private readonly spectralCache: Record<DeckId, SpectralWaveformData | null> = {
@@ -170,92 +115,22 @@ export class DjReleaseEngine {
   };
 
   private activeBassDeck: DeckId = 'A';
+  private isTransitionStarting = false;
 
   private liveQueueFiles: QueueEntry[] = [];
   private liveQueueDeckIndex: Record<DeckId, number> = { A: -1, B: -1 };
   private liveQueueCursor = 0;
+  private autoSetSessionSeq = 0;
   private autoSetPreloadSeq = 0;
   private autoSetCurateSeq = 0;
 
   private unsubLookahead: (() => void) | null = null;
+  private unsubContextRecovery: (() => void) | null = null;
 
   constructor() {
     this.core = new AudioCore();
     this.analysisClient = new AnalysisWorkerClient();
-
-    this._state = {
-      audioReady: false,
-      decks: {
-        A: createInitialDeck('A'),
-        B: createInitialDeck('B'),
-      },
-      crossfader: 0.5,
-      crossfaderCurve: 'blend',
-      masterSoundProfile: 'punch',
-      syncPhaseDelta: 0,
-      vuMasterLeft: 0,
-      vuMasterRight: 0,
-      masterPeakHoldL: 0,
-      masterPeakHoldR: 0,
-      masterCompGrDb: 0,
-      masterClip: false,
-      activeFx: null,
-      fx: {
-        active: null,
-        category: 'SPACE',
-        intensity: 0.5,
-        modY: 0.5,
-        xyActive: false,
-      },
-      mixAuto: {
-        active: false,
-        fsmState: 'IDLE',
-        style: 'BASS_SWAP',
-        profileAutoSelected: true,
-        activeProfileName: 'CLUB BASS-SWAP',
-        transitionBars: 16,
-        phraseAlignBars: 16,
-        progress: 0,
-        barsRemaining: 16,
-        sourceDeck: 'A',
-        targetDeck: 'B',
-        bassSwapBar: 8,
-        vocalClashAvoided: false,
-        dropClashAvoided: false,
-        softTakeoverLanes: [],
-        statusText: 'IDLE · Load 2 tracks',
-        energyLabel: 'STEADY',
-        energyTransition: 'SMOOTH FLOW',
-        keyMatchLabel: 'WAITING',
-        keyMatchDetail: 'Load two tracks for Camelot analysis',
-      },
-      spectralCompare: {
-        lowA: 0,
-        midA: 0,
-        highA: 0,
-        fullA: 0,
-        lowB: 0,
-        midB: 0,
-        highB: 0,
-        fullB: 0,
-        harmonyScore: 50,
-        autoModeHint: 'LOAD 2 TRACKS',
-      },
-      autoSet: {
-        active: false,
-        orderMode: 'SMART',
-        totalCount: 0,
-        currentIndex: 0,
-        nextTitle: '',
-        countdownSec: 0,
-        isPreloading: false,
-        items: [],
-      },
-      recorder: {
-        isRecording: false,
-        durationSec: 0,
-      },
-    };
+    this.store = new EngineStateStore();
 
     const directorBridge: AutoMixHostBridge = {
       getDeckState: (id) => this._state.decks[id],
@@ -266,13 +141,28 @@ export class DjReleaseEngine {
       setCountdownSec: (sec) => {
         this._state.autoSet.countdownSec = sec;
       },
-      setCrossfaderAutomated: (value01, atTime) => {
-        this._state.crossfader = clamp(value01, 0, 1);
-        this.applyCrossfaderToCore(atTime);
+      setDeckLifecycle: (deckId, nextState) => {
+        this.store.transitionDeck(deckId, nextState);
       },
-      setDeckEQAutomated: (deckId, band, valueDb, killed, atTime, tau) => {
-        const d = this._state.decks[deckId];
+      transitionAutoMixState: (next) => this.store.transitionAutoMix(next),
+      forceAbortAutoMixState: (reason, statusText, targetIdle) => {
+        this.store.forceAbortAutoMix(reason, statusText, targetIdle);
+      },
+      setCrossfaderAutomated: (value01, startTime, endTime, epoch) => {
+        const clamped = clamp(value01, 0, 1);
+        const applied = this.core.scheduleCrossfaderAutomated(clamped, startTime, endTime, epoch);
+        if (applied) {
+          this._state.crossfader = clamped;
+        }
+        return applied;
+      },
+      setDeckEQAutomated: (deckId, band, valueDb, killed, startTime, endTime, epoch) => {
+        const ch = this.core.getDeckChannel(deckId);
+        if (!ch) return false;
         const c = clamp(valueDb, -24, 12);
+        const applied = ch.scheduleIsolatorBandRamp(band, c, killed, startTime, endTime, epoch);
+        if (!applied) return false;
+        const d = this._state.decks[deckId];
         if (band === 'low') {
           d.eqLow = c;
           d.killLow = killed;
@@ -283,41 +173,54 @@ export class DjReleaseEngine {
           d.eqHigh = c;
           d.killHigh = killed;
         }
-        this.core.getDeckChannel(deckId)?.setIsolatorBand(band, c, killed, atTime, tau ?? 0.018);
+        return true;
       },
-      setDeckFilterAutomated: (deckId, pos01, atTime) => {
+      setDeckFilterAutomated: (deckId, pos01, startTime, endTime, epoch) => {
+        const ch = this.core.getDeckChannel(deckId);
+        if (!ch) return false;
         const c = clamp(pos01, 0, 1);
-        this._state.decks[deckId].filter = c;
-        this.core.getDeckChannel(deckId)?.setBipolarFilter(c, atTime);
+        const applied = ch.scheduleBipolarFilterRamp(c, startTime, endTime, epoch);
+        if (applied) {
+          this._state.decks[deckId].filter = c;
+        }
+        return applied;
       },
-      setDeckVolumeAutomated: (deckId, vol01, atTime) => {
+      setDeckVolumeAutomated: (deckId, vol01, startTime, endTime, epoch) => {
+        const ch = this.core.getDeckChannel(deckId);
+        if (!ch) return false;
         const v = clamp(vol01, 0, 1);
-        this._state.decks[deckId].volume = v;
-        this.core.getDeckChannel(deckId)?.setChannelFader(v, atTime);
+        const applied = ch.scheduleChannelFaderRamp(v, startTime, endTime, epoch);
+        if (applied) {
+          this._state.decks[deckId].volume = v;
+        }
+        return applied;
       },
-      setDeckRateAutomated: (deckId, rate, startAt, endAt) => {
-        this.core.getDeckChannel(deckId)?.schedulePlaybackRateRamp(rate, startAt, endAt);
+      setDeckRateAutomated: (deckId, rate, startAt, endAt, epoch) => {
+        const ch = this.core.getDeckChannel(deckId);
+        if (!ch) return false;
+        return ch.schedulePlaybackRateRampAutomated(rate, startAt, endAt, epoch);
       },
       startDeckAtExactTime: (deckId, trackOffsetSec, rate, exactAudioTime) => {
         const deck = this._state.decks[deckId];
         const ch = this.core.getDeckChannel(deckId);
-        if (!ch || !ch.getBuffer()) return false;
+        if (!ch || !ch.getBuffer() || deck.isLoading) return false;
         deck.currentTime = trackOffsetSec;
         deck.isBraking = false;
         this.brakeTimer[deckId] = 0;
         const { loopStart, loopEnd } = this.getLoopBoundsSec(deckId);
         const loopOn = deck.loopBeats > 0;
         const ok = ch.startPlayback(trackOffsetSec, rate, loopOn, loopStart, loopEnd, exactAudioTime);
-        if (ok) deck.isPlaying = true;
+        if (ok) {
+          this.store.transitionDeck(deckId, 'PLAYING');
+        }
         return ok;
       },
       pauseDeckAutomated: (deckId) => {
         const deck = this._state.decks[deckId];
         const ch = this.core.getDeckChannel(deckId);
         if (ch) deck.currentTime = ch.pausePlayback();
-        deck.isPlaying = false;
-        deck.isBraking = false;
         this.brakeTimer[deckId] = 0;
+        this.store.transitionDeck(deckId, deck.hasTrack ? 'STOPPED' : 'EMPTY');
       },
       engageAutoOutroLoop: (deckId, beats) => {
         const deck = this._state.decks[deckId];
@@ -332,10 +235,6 @@ export class DjReleaseEngine {
       },
       resetDeckTransitionDsp: (deckId) => {
         this.resetDeckTransitionDsp(deckId);
-      },
-      setDeckStemVocalBlend: (srcId, tgtId, blend01) => {
-        this.setDeckStemGain(srcId, 'vocals', 1 - blend01, true);
-        this.setDeckStemGain(tgtId, 'vocals', blend01, true);
       },
       onTransitionCompleted: (srcId, tgtId) => {
         this.activeBassDeck = tgtId;
@@ -353,27 +252,61 @@ export class DjReleaseEngine {
 
     // Bind LookaheadScheduler clock (strictly AudioContext.currentTime driven, zero rAF!)
     this.unsubLookahead = this.core.onLookahead((win) => this.onLookaheadWindow(win));
+
+    // Realign clocks & resync UI smoothly when iOS Safari recovers from 'interrupted' / 'suspended'
+    this.unsubContextRecovery = this.core.onContextRecovery(() => {
+      const now = this.core.getCurrentAudioTime();
+      for (const id of DECK_IDS) {
+        const d = this._state.decks[id];
+        const ch = this.core.getDeckChannel(id);
+        if (d.hasTrack && ch) {
+          d.currentTime = ch.getPlayheadTime(now);
+          this.updateDeckBeatPhase(id);
+        }
+      }
+      this.notify();
+    });
+  }
+
+  private get _state(): EngineState {
+    return this.store.mutable;
   }
 
   /**
    * Read-only state snapshot getter for Layer 3 VisualLayer.
    */
-  public get state(): Readonly<DjEngineState> {
-    return this._state;
+  public get state(): Readonly<EngineState> {
+    return this.store.getSnapshot();
   }
 
-  public getReadOnlySnapshot(): Readonly<DjEngineState> {
-    return this._state;
+  public getReadOnlySnapshot(): Readonly<EngineState> {
+    return this.store.getSnapshot();
   }
 
   public getTelemetryView(): ReadonlyTelemetryView {
     return this.core.getTelemetryView();
   }
 
-  public subscribe(listener: EngineListener): () => void {
-    this.listeners.add(listener);
-    listener(this._state);
-    return () => this.listeners.delete(listener);
+  /**
+   * Lightweight hidden read-only diagnostics getter (zero UI clutter):
+   * exposes scheduler jitter, active WAV RAM buffers, transitionEpoch, AudioContext state,
+   * EMA frame time, and automatic PerformanceGuard tier.
+   */
+  public getDiagnostics(): Readonly<EngineDiagnostics> {
+    return {
+      audioCore: this.core.getDiagnostics(),
+      transitionEpoch: this.director.getTransitionEpoch(),
+      autoMixFsmState: this.director.getFsmState(),
+      performanceTier: performanceGuard.tier,
+      avgFrameIntervalMs: Number(performanceGuard.avgFrameIntervalMs.toFixed(2)),
+      avgRenderWorkMs: Number(performanceGuard.avgRenderWorkMs.toFixed(2)),
+      estimatedFps: performanceGuard.estimatedFps,
+      waveformCacheSurfaces: performanceGuard.activeWaveformSurfaces,
+    };
+  }
+
+  public subscribe(listener: EngineStateListener): () => void {
+    return this.store.subscribe(listener);
   }
 
   public subscribeTrackAnalyzed(listener: TrackAnalyzedListener): () => void {
@@ -382,9 +315,7 @@ export class DjReleaseEngine {
   }
 
   private notify(): void {
-    for (const cb of this.listeners) {
-      cb(this._state);
-    }
+    this.store.notify();
   }
 
   private emitTrackAnalyzed(
@@ -439,15 +370,18 @@ export class DjReleaseEngine {
     ch.setStems(d.stems);
   }
 
-  private applyCrossfaderToCore(atTime?: number): void {
-    this.core.setCrossfader(this._state.crossfader, atTime);
+  private applyCrossfaderToCore(atTime?: number, fromUser = false): void {
+    this.core.setCrossfader(this._state.crossfader, atTime, fromUser);
   }
 
   // ---- Transport & Sample-Anchored Playback ----
 
   public async playDeck(deckId: DeckId, exactAudioTime?: number): Promise<void> {
+    const preDeck = this._state.decks[deckId];
+    if (preDeck.lifecycleState === 'EMPTY' || preDeck.lifecycleState === 'LOADING') return;
     await this.initAudio();
     const deck = this._state.decks[deckId];
+    if (deck.lifecycleState === 'EMPTY' || deck.lifecycleState === 'LOADING') return;
     const ch = this.core.getDeckChannel(deckId);
     if (!ch || !ch.getBuffer()) return;
 
@@ -471,25 +405,31 @@ export class DjReleaseEngine {
       exactAudioTime
     );
     if (ok) {
-      deck.isPlaying = true;
+      this.store.transitionDeck(deckId, 'PLAYING');
       this.notify();
     }
   }
 
   public pauseDeck(deckId: DeckId): void {
     const deck = this._state.decks[deckId];
+    if (deck.lifecycleState === 'EMPTY' || deck.lifecycleState === 'LOADING') return;
     const ch = this.core.getDeckChannel(deckId);
     if (ch) {
       deck.currentTime = ch.pausePlayback();
     }
-    deck.isPlaying = false;
-    deck.isBraking = false;
     this.brakeTimer[deckId] = 0;
+    this.store.transitionDeck(deckId, deck.hasTrack ? 'STOPPED' : 'EMPTY');
+    if (this.director.involvesDeck(deckId)) {
+      this.abortTransition('DECK_STOPPED');
+      return;
+    }
     this.notify();
   }
 
   public async togglePlay(deckId: DeckId): Promise<void> {
-    if (this._state.decks[deckId].isPlaying) {
+    const deck = this._state.decks[deckId];
+    if (deck.lifecycleState === 'EMPTY' || deck.lifecycleState === 'LOADING') return;
+    if (deck.isPlaying) {
       this.pauseDeck(deckId);
     } else {
       await this.playDeck(deckId);
@@ -498,13 +438,16 @@ export class DjReleaseEngine {
 
   public cueDeck(deckId: DeckId): void {
     const deck = this._state.decks[deckId];
-    if (!deck.hasTrack) return;
+    if (!deck.hasTrack || deck.isLoading) return;
     const ch = this.core.getDeckChannel(deckId);
+    let stoppedPlaying = false;
     if (deck.isPlaying) {
       if (ch) ch.pausePlayback();
-      deck.isPlaying = false;
+      this.brakeTimer[deckId] = 0;
+      this.store.transitionDeck(deckId, 'STOPPED');
       deck.currentTime = deck.cueTime;
       ch?.seekPaused(deck.cueTime);
+      stoppedPlaying = true;
     } else if (Math.abs(deck.currentTime - deck.cueTime) > 0.08) {
       deck.cueTime = deck.currentTime;
     } else {
@@ -512,6 +455,10 @@ export class DjReleaseEngine {
       ch?.seekPaused(deck.cueTime);
     }
     this.updateDeckBeatPhase(deckId);
+    if (stoppedPlaying && this.director.involvesDeck(deckId)) {
+      this.abortTransition('DECK_STOPPED');
+      return;
+    }
     this.notify();
   }
 
@@ -566,6 +513,7 @@ export class DjReleaseEngine {
   public setPitch(deckId: DeckId, offsetPercent: number, silent = false): void {
     if (!silent) {
       this.director.notifyUserControlTouch(deckId, 'pitch', this._state.mixAuto);
+      this.core.getDeckChannel(deckId)?.claimUserTakeover('rate');
     }
     const deck = this._state.decks[deckId];
     const clamped = clamp(offsetPercent, -12, 12);
@@ -675,7 +623,7 @@ export class DjReleaseEngine {
     const ch = this.core.getDeckChannel(deckId);
     if (deck.isPlaying) {
       if (ch) deck.currentTime = ch.pausePlayback();
-      deck.isPlaying = false;
+      this.store.transitionDeck(deckId, 'STOPPED');
     } else {
       ch?.stopScratch();
     }
@@ -711,6 +659,7 @@ export class DjReleaseEngine {
     if (deck.slipMode && wasPlaying) {
       deck.currentTime = clamp(deck.slipAnchorTime, 0, Math.max(0, deck.duration - 0.05));
     }
+    this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
     if (wasPlaying) {
       void this.playDeck(deckId);
     } else {
@@ -763,6 +712,7 @@ export class DjReleaseEngine {
         deck.loopEndSec
       );
       this.updateDeckBeatPhase(deckId);
+      this.director.handleManualSeek(deckId, targetSec, this._state.mixAuto);
     } else {
       this.rotateJog(deckId, deltaDeg, 0.045);
     }
@@ -780,6 +730,7 @@ export class DjReleaseEngine {
     } else {
       this.core.getDeckChannel(deckId)?.seekPaused(targetSec);
     }
+    this.director.handleManualSeek(deckId, targetSec, this._state.mixAuto);
     this.notify();
   }
 
@@ -819,8 +770,12 @@ export class DjReleaseEngine {
   }
 
   public endWaveformScrub(deckId: DeckId): void {
-    if (!this._state.decks[deckId].isPlaying) {
+    const deck = this._state.decks[deckId];
+    if (!deck.isPlaying) {
       this.core.getDeckChannel(deckId)?.stopScratch();
+    }
+    if (deck.hasTrack) {
+      this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
       this.notify();
     }
   }
@@ -836,6 +791,7 @@ export class DjReleaseEngine {
     } else {
       this.core.getDeckChannel(deckId)?.seekPaused(deck.currentTime);
     }
+    this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
     this.notify();
     return true;
   }
@@ -856,6 +812,7 @@ export class DjReleaseEngine {
     } else {
       void this.playDeck(deckId);
     }
+    this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
     this.notify();
     return 'jumped';
   }
@@ -967,7 +924,7 @@ export class DjReleaseEngine {
     }
     const v = clamp(vol01, 0, 1);
     this._state.decks[deckId].volume = v;
-    this.core.getDeckChannel(deckId)?.setChannelFader(v);
+    this.core.getDeckChannel(deckId)?.setChannelFader(v, undefined, !silent);
     if (!silent) this.notify();
   }
 
@@ -996,7 +953,7 @@ export class DjReleaseEngine {
 
     const killed =
       band === 'low' ? deck.killLow : band === 'mid' ? deck.killMid : deck.killHigh;
-    this.core.getDeckChannel(deckId)?.setIsolatorBand(band, clamped, killed, atTime);
+    this.core.getDeckChannel(deckId)?.setIsolatorBand(band, clamped, killed, atTime, 0.016, !silent);
     if (!silent) this.notify();
   }
 
@@ -1010,7 +967,7 @@ export class DjReleaseEngine {
     const val = band === 'low' ? deck.eqLow : band === 'mid' ? deck.eqMid : deck.eqHigh;
     const killed =
       band === 'low' ? deck.killLow : band === 'mid' ? deck.killMid : deck.killHigh;
-    this.core.getDeckChannel(deckId)?.setIsolatorBand(band, val, killed);
+    this.core.getDeckChannel(deckId)?.setIsolatorBand(band, val, killed, undefined, 0.016, true);
     this.notify();
   }
 
@@ -1022,8 +979,10 @@ export class DjReleaseEngine {
     const prev: DeckId = next === 'A' ? 'B' : 'A';
     this._state.decks[next].killLow = false;
     this._state.decks[prev].killLow = true;
-    this.setDeckEQ(next, 'low', 0, true);
-    this.setDeckEQ(prev, 'low', -24, true);
+    this._state.decks[next].eqLow = 0;
+    this._state.decks[prev].eqLow = -24;
+    this.core.getDeckChannel(next)?.setIsolatorBand('low', 0, false, undefined, 0.014, true);
+    this.core.getDeckChannel(prev)?.setIsolatorBand('low', -24, true, undefined, 0.014, true);
     this.notify();
     return next;
   }
@@ -1034,7 +993,7 @@ export class DjReleaseEngine {
     }
     const c = clamp(pos01, 0, 1);
     this._state.decks[deckId].filter = c;
-    this.core.getDeckChannel(deckId)?.setBipolarFilter(c, atTime);
+    this.core.getDeckChannel(deckId)?.setBipolarFilter(c, atTime, 0.018, !silent);
     if (!silent) this.notify();
   }
 
@@ -1080,7 +1039,7 @@ export class DjReleaseEngine {
       this.director.notifyUserControlTouch('crossfader', 'crossfader', this._state.mixAuto);
     }
     this._state.crossfader = clamp(value01, 0, 1);
-    this.applyCrossfaderToCore();
+    this.applyCrossfaderToCore(undefined, fromUser);
     this.notify();
   }
 
@@ -1106,7 +1065,6 @@ export class DjReleaseEngine {
 
   public triggerFx(fx: ActiveFxName): void {
     const next: ActiveFxName = this._state.fx.active === fx ? null : fx;
-    this._state.activeFx = next;
     this._state.fx.active = next;
     if (next) this._state.fx.category = this.fxCategoryFor(next);
     this.core.setPerformanceFx(next, this._state.fx.intensity, this._state.fx.modY, this.getMasterMixBpm());
@@ -1114,7 +1072,6 @@ export class DjReleaseEngine {
   }
 
   public setFxMomentary(fx: ActiveFxName): void {
-    this._state.activeFx = fx;
     this._state.fx.active = fx;
     if (fx) this._state.fx.category = this.fxCategoryFor(fx);
     this.core.setPerformanceFx(fx, this._state.fx.intensity, this._state.fx.modY, this.getMasterMixBpm());
@@ -1124,11 +1081,9 @@ export class DjReleaseEngine {
   public setFxXy(x01: number, y01: number, activeFx?: ActiveFxName): void {
     if (activeFx) {
       this._state.fx.active = activeFx;
-      this._state.activeFx = activeFx;
     }
     if (!this._state.fx.active) {
       this._state.fx.active = 'echo';
-      this._state.activeFx = 'echo';
     }
     this._state.fx.intensity = clamp(x01, 0, 1);
     this._state.fx.modY = clamp(y01, 0, 1);
@@ -1238,33 +1193,28 @@ export class DjReleaseEngine {
 
   // ---- MixAutoDirector & Autonomous AutoSet ----
 
-  public setMixAutoStyle(style: MixAutoStyle): void {
-    this.director.setManualStyle(style, this._state.mixAuto);
+  public setAutoMixMode(mode: AutoMixMode): void {
+    this.director.setMode(mode, this._state.mixAuto);
     this.notify();
   }
 
-  public enableAutoMixProfileSelection(): void {
-    this.director.clearManualStyleOverride(this._state.mixAuto);
-    this.notify();
-  }
-
-  public setMixAutoBars(bars: TransitionBars): void {
-    const valid: TransitionBars =
-      bars === 4 ? 4 : bars === 8 ? 8 : bars === 32 ? 32 : 16;
-    this.director.setTransitionBars(valid, this._state.mixAuto);
-    this.notify();
+  public abortTransition(reason: AutoMixAbortReason = 'USER_TAKEOVER'): boolean {
+    this.isTransitionStarting = false;
+    return this.director.abortTransition(this._state.mixAuto, reason);
   }
 
   public manualTakeover(): void {
-    this.director.fullManualTakeover(this._state.mixAuto);
+    this.abortTransition('USER_TAKEOVER');
   }
 
   public toggleMixAuto(): boolean {
     if (this.director.isActive()) {
-      this.manualTakeover();
+      this.abortTransition('USER_TAKEOVER');
       return true;
     }
-    if (!this._state.decks.A.hasTrack || !this._state.decks.B.hasTrack) {
+    const dA = this._state.decks.A;
+    const dB = this._state.decks.B;
+    if (!dA.hasTrack || !dB.hasTrack || dA.isLoading || dB.isLoading) {
       return false;
     }
     void this.startMixAuto();
@@ -1272,16 +1222,69 @@ export class DjReleaseEngine {
   }
 
   public async startMixAuto(): Promise<void> {
-    await this.initAudio();
-    this.director.startTransition(this._state.mixAuto, true);
+    if (this.isTransitionStarting || this.director.isActive()) return;
+    const dA = this._state.decks.A;
+    const dB = this._state.decks.B;
+    if (!dA.hasTrack || !dB.hasTrack || dA.isLoading || dB.isLoading) return;
+
+    this.isTransitionStarting = true;
+    try {
+      await this.initAudio();
+      if (this.director.isActive()) return;
+      if (
+        !this._state.decks.A.hasTrack ||
+        !this._state.decks.B.hasTrack ||
+        this._state.decks.A.isLoading ||
+        this._state.decks.B.isLoading
+      ) {
+        return;
+      }
+      this.director.startTransition(this._state.mixAuto, true);
+    } finally {
+      this.isTransitionStarting = false;
+    }
   }
 
-  // ---- Resilient Async Track Loading (Layer 2 AnalysisWorker + IndexedDB + LRU WavBufferPool) ----
+  // ---- Centralized Deck Buffer Unload & Resilient Async Track Loading ----
+
+  public unloadDeck(deckId: DeckId): void {
+    this.deckLoadSeq[deckId]++;
+    if (this.director.involvesDeck(deckId)) {
+      this.abortTransition('TRACK_REPLACED');
+    }
+    this.core.unloadDeck(deckId);
+    this.spectralCache[deckId] = null;
+    this.analysisCache[deckId] = null;
+    this.macroSavedSnapshot[deckId] = null;
+    this.brakeTimer[deckId] = 0;
+    this.jogTouchActive[deckId] = false;
+    this.jogWasPlaying[deckId] = false;
+    this.rimBendRatio[deckId] = 0;
+    this.store.resetDeckToEmpty(deckId);
+    this.syncAllDeckParamsToCore(deckId);
+    this.refreshHarmonicLabels();
+    this.notify();
+  }
 
   public async loadCustomTrack(deckId: DeckId, file: File): Promise<boolean> {
     const seq = ++this.deckLoadSeq[deckId];
     const deck = this._state.decks[deckId];
-    deck.isLoading = true;
+
+    // Prevent race conditions: abort any transition involving this deck and halt active playback immediately
+    if (this.director.involvesDeck(deckId)) {
+      this.abortTransition('TRACK_REPLACED');
+    }
+
+    const chPre = this.core.getDeckChannel(deckId);
+    if (deck.isPlaying) {
+      chPre?.pausePlayback();
+    } else {
+      chPre?.stopScratch();
+    }
+    this.brakeTimer[deckId] = 0;
+
+    const hadTrackBefore = deck.hasTrack;
+    this.store.transitionDeck(deckId, 'LOADING', hadTrackBefore);
     this.notify();
 
     try {
@@ -1292,7 +1295,7 @@ export class DjReleaseEngine {
         file,
         this.core,
         deckId,
-        !deck.isPlaying
+        true
       );
       if (this.deckLoadSeq[deckId] !== seq) return false;
 
@@ -1304,12 +1307,11 @@ export class DjReleaseEngine {
       deck.isBraking = false;
       this.brakeTimer[deckId] = 0;
 
-      // Register in strict LRU WAV pool (max 3 buffers in RAM) and bind to DeckAudioChannel
+      // Register in strict LRU WAV pool and bind to DeckAudioChannel
       this.core.bindBufferToDeck(deckId, signature, buffer);
       this.spectralCache[deckId] = analysis.spectral;
       this.analysisCache[deckId] = analysis;
 
-      deck.hasTrack = true;
       deck.duration = buffer.duration;
       deck.energyTag = analysis.energyTag;
       deck.bandProfile = analysis.bandProfile;
@@ -1323,7 +1325,7 @@ export class DjReleaseEngine {
 
       const autoTrimDb =
         analysis.autoGainDb ??
-        normalizeLufsGainDb(analysis.integratedLufs, analysis.truePeakDbtp, -14, 2.5);
+        normalizeLufsGainDb(analysis.integratedLufs, analysis.truePeakDbtp, -14, 0.0);
       deck.title = file.name.replace(/\.[^/.]+$/, '');
       deck.artist = `Local · ${ext}`;
       deck.fileFormat = ext;
@@ -1336,10 +1338,7 @@ export class DjReleaseEngine {
       deck.isSync = false;
       deck.gainDb = autoTrimDb;
 
-      const phraseCues = computeSingleTrackPhraseCues(
-        analysis,
-        this._state.mixAuto.transitionBars
-      );
+      const phraseCues = computeSingleTrackPhraseCues(analysis, 16);
 
       deck.currentTime = phraseCues.mixInSec;
       deck.cueTime = analysis.firstDownbeatSec;
@@ -1354,6 +1353,7 @@ export class DjReleaseEngine {
       this.loopOriginSec[deckId] = phraseCues.mixInSec;
       deck.hotCues = [null, null, null, null];
 
+      this.store.transitionDeck(deckId, 'READY');
       this.core.getDeckChannel(deckId)?.seekPaused(deck.currentTime);
       this.updateDeckBeatPhase(deckId);
       this.setDeckGainDb(deckId, autoTrimDb, true);
@@ -1367,17 +1367,14 @@ export class DjReleaseEngine {
         duration: buffer.duration,
       });
 
-      if (deck.isPlaying) {
-        this.respawnDeckSource(deckId);
-      }
+      this.notify();
       return true;
     } catch {
-      return false;
-    } finally {
       if (this.deckLoadSeq[deckId] === seq) {
-        deck.isLoading = false;
+        this.store.transitionDeck(deckId, hadTrackBefore ? 'READY' : 'EMPTY');
         this.notify();
       }
+      return false;
     }
   }
 
@@ -1415,9 +1412,13 @@ export class DjReleaseEngine {
 
   public async startAutoSetFromFiles(files: File[]): Promise<number> {
     if (!files || files.length === 0) return 0;
-    await this.initAudio();
+    const sessionSeq = ++this.autoSetSessionSeq;
     this.autoSetPreloadSeq++;
     const curateSeq = ++this.autoSetCurateSeq;
+    this.abortTransition('QUEUE_RESET');
+
+    await this.initAudio();
+    if (sessionSeq !== this.autoSetSessionSeq) return 0;
 
     const entries: QueueEntry[] = files.map((file, idx) => ({
       id: `q_${Date.now()}_${idx}`,
@@ -1437,6 +1438,7 @@ export class DjReleaseEngine {
     this.notify();
 
     const okA = await this.loadCustomTrack('A', entries[0].file);
+    if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
     if (!okA) {
       this._state.autoSet.active = false;
       this._state.autoSet.isPreloading = false;
@@ -1453,9 +1455,11 @@ export class DjReleaseEngine {
     this.applyCrossfaderToCore();
     this.resetDeckTransitionDsp('A');
     await this.playDeck('A');
+    if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
 
     if (entries.length > 1) {
       const okB = await this.loadCustomTrack('B', entries[1].file);
+      if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
       if (okB) {
         entries[1].bpm = this._state.decks.B.originalBpm;
         entries[1].energy = this._state.decks.B.bandProfile.full;
@@ -1468,6 +1472,7 @@ export class DjReleaseEngine {
       }
     }
 
+    if (sessionSeq !== this.autoSetSessionSeq) return 0;
     this._state.autoSet.isPreloading = false;
     this.syncAutoSetSnapshot();
     this.notify();
@@ -1560,10 +1565,22 @@ export class DjReleaseEngine {
 
   public async skipNextInAutoSet(): Promise<boolean> {
     if (!this._state.autoSet.active || this.liveQueueFiles.length < 2) return false;
-    if (this._state.mixAuto.active) return false;
 
-    const activeDeck: DeckId = this._state.crossfader <= 0.5 ? 'A' : 'B';
+    const wasMidTransition = this._state.mixAuto.active || this.director.isActive();
+    let activeDeck: DeckId = this._state.crossfader <= 0.5 ? 'A' : 'B';
+    if (wasMidTransition) {
+      // Hard Next mid-transition: immediately abort with 15ms anti-click restore & epoch++,
+      // keep the outgoing live deck clean and replace the incoming standby deck immediately!
+      activeDeck = this._state.mixAuto.sourceDeck;
+      this.abortTransition('TRACK_REPLACED');
+      const targetXf = activeDeck === 'A' ? 0 : 1;
+      this.setCrossfader(targetXf, false);
+    }
+
     const standbyDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
+    if (this._state.decks[standbyDeck].isPlaying) {
+      this.pauseDeck(standbyDeck);
+    }
     const activeIdx = this.liveQueueDeckIndex[activeDeck];
 
     if (this.liveQueueCursor >= this.liveQueueFiles.length) {
@@ -1573,18 +1590,31 @@ export class DjReleaseEngine {
       this.liveQueueCursor = (this.liveQueueCursor + 1) % this.liveQueueFiles.length;
     }
     await this.preloadNextTrackOntoIdleDeck(standbyDeck);
+    this.refreshHarmonicLabels();
     return true;
   }
 
   public async promoteAutoSetItem(itemId: string): Promise<boolean> {
-    if (!this._state.autoSet.active || this._state.mixAuto.active) return false;
+    if (!this._state.autoSet.active) return false;
     const idx = this.liveQueueFiles.findIndex((e) => e.id === itemId);
     if (idx < 0) return false;
 
-    const activeDeck: DeckId = this._state.crossfader <= 0.5 ? 'A' : 'B';
+    const wasMidTransition = this._state.mixAuto.active || this.director.isActive();
+    let activeDeck: DeckId = this._state.crossfader <= 0.5 ? 'A' : 'B';
+    if (wasMidTransition) {
+      activeDeck = this._state.mixAuto.sourceDeck;
+      if (idx === this.liveQueueDeckIndex[activeDeck]) return false;
+      this.abortTransition('TRACK_REPLACED');
+      this.setCrossfader(activeDeck === 'A' ? 0 : 1, false);
+    }
+
     const standbyDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
     if (idx === this.liveQueueDeckIndex[activeDeck]) return false;
-    if (idx === this.liveQueueDeckIndex[standbyDeck]) return true;
+    if (!wasMidTransition && idx === this.liveQueueDeckIndex[standbyDeck]) return true;
+
+    if (this._state.decks[standbyDeck].isPlaying) {
+      this.pauseDeck(standbyDeck);
+    }
 
     const [entry] = this.liveQueueFiles.splice(idx, 1);
     if (idx < this.liveQueueDeckIndex.A) this.liveQueueDeckIndex.A--;
@@ -1603,6 +1633,7 @@ export class DjReleaseEngine {
     this.liveQueueCursor = insertAt;
 
     await this.preloadNextTrackOntoIdleDeck(standbyDeck);
+    this.refreshHarmonicLabels();
     return true;
   }
 
@@ -1624,12 +1655,13 @@ export class DjReleaseEngine {
   }
 
   public stopAutoSet(): void {
+    this.autoSetSessionSeq++;
     this.autoSetPreloadSeq++;
     this.autoSetCurateSeq++;
     this._state.autoSet.active = false;
     this._state.autoSet.isPreloading = false;
     this._state.autoSet.countdownSec = 0;
-    this.manualTakeover();
+    this.abortTransition('QUEUE_RESET');
     this.syncAutoSetSnapshot();
     this.notify();
   }
@@ -1657,7 +1689,7 @@ export class DjReleaseEngine {
     this.notify();
 
     const ok = await this.loadCustomTrack(idleDeck, nextEntry.file);
-    if (seq !== this.autoSetPreloadSeq) return;
+    if (seq !== this.autoSetPreloadSeq || !this._state.autoSet.active) return;
     if (ok) {
       const d = this._state.decks[idleDeck];
       nextEntry.bpm = d.originalBpm;
@@ -1853,7 +1885,7 @@ export class DjReleaseEngine {
     // 3. Lookahead-scheduled Trance Gate on exact AudioContext.currentTime timestamps
     const anyPlaying = this._state.decks.A.isPlaying || this._state.decks.B.isPlaying;
     this.core.getFxRack()?.scheduleGateInWindow(
-      this._state.activeFx === 'gate',
+      this._state.fx.active === 'gate',
       anyPlaying,
       this.getMasterMixBpm(),
       this._state.fx.intensity,
@@ -1951,7 +1983,10 @@ export class DjReleaseEngine {
   public dispose(): void {
     this.unsubLookahead?.();
     this.unsubLookahead = null;
+    this.unsubContextRecovery?.();
+    this.unsubContextRecovery = null;
     this.director.dispose();
+    this.autoSetSessionSeq++;
     this.autoSetPreloadSeq++;
     this.autoSetCurateSeq++;
     this.analysisClient.dispose();
@@ -1961,7 +1996,7 @@ export class DjReleaseEngine {
     this.analysisCache.A = null;
     this.analysisCache.B = null;
     this.liveQueueFiles = [];
-    this.listeners.clear();
+    this.store.dispose();
     this.trackAnalyzedListeners.clear();
   }
 }

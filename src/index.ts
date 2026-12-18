@@ -1,6 +1,10 @@
-import { DjReleaseEngine } from './audio/DjReleaseEngine';
+import { DjReleaseEngine, type EngineDiagnostics } from './audio/DjReleaseEngine';
 import { performanceGuard } from './core/PerformanceGuard';
 import { DjReleaseUI } from './ui/DjReleaseUI';
+
+interface ArtssDiagnosticHook {
+  __ARTSS_DIAG__?: () => Readonly<EngineDiagnostics>;
+}
 
 // Suppress benign ResizeObserver loop notifications in mobile Safari / Chromium
 window.addEventListener(
@@ -45,6 +49,7 @@ function startReleaseApp(): void {
 
   const engine = new DjReleaseEngine();
   const ui = new DjReleaseUI(engine);
+  (globalThis as unknown as ArtssDiagnosticHook).__ARTSS_DIAG__ = () => engine.getDiagnostics();
 
   // Layer 3 Bootstrap owns iOS Safari / Capacitor DOM gesture & visibility lifecycle
   // so Layer 1 AudioCore stays 100% DOM-free while audio unlocks reliably on first touch.

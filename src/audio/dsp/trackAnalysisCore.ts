@@ -260,7 +260,11 @@ function analyzeBpmAndDownbeatPcm(
     let n = 0;
 
     for (let i = start; i < end; i += stride) {
-      const s = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+      const r0 = ch0[i];
+      const r1 = stereo ? ch1[i] : r0;
+      const s0 = Number.isFinite(r0) ? r0 : 0;
+      const s1 = Number.isFinite(r1) ? r1 : 0;
+      const s = stereo ? (s0 + s1) * 0.5 : s0;
 
       // HP @ 40 Hz
       const hpOut = subHp.b0 * s + subHp.b1 * shx1 + subHp.b2 * shx2 - subHp.a1 * shy1 - subHp.a2 * shy2;
@@ -288,12 +292,13 @@ function analyzeBpmAndDownbeatPcm(
     midHiEnv[b] = Math.sqrt(hiPower * invN);
   }
 
-  // Coarse 250ms full-track tail scan for fadeOutStartSec fallback
-  let fadeOutStartSec = Math.max(0, durationSec - 16);
-  if (durationSec > 20) {
+  // Coarse 250ms full-track tail scan for real audible boundary (excludes trailing silence!)
+  let fadeOutStartSec = Math.max(0, durationSec * 0.72);
+  let audibleEndSec = durationSec;
+  if (durationSec > 4 && totalLen > 64) {
     const tailBucketSamples = Math.max(1, Math.floor(sr * 0.25));
     const totalBuckets = Math.floor(totalLen / tailBucketSamples);
-    if (totalBuckets > 20) {
+    if (totalBuckets >= 8) {
       const bucketStep = Math.max(1, Math.floor(tailBucketSamples / 16));
       let avgEnergy = 0;
       const bucketRms = new Float32Array(totalBuckets);
@@ -303,7 +308,13 @@ function analyzeBpmAndDownbeatPcm(
         let sq = 0;
         let cnt = 0;
         for (let i = s0; i < s1; i += bucketStep) {
-          const v = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+          const r0 = ch0[i];
+          const r1 = stereo ? ch1[i] : r0;
+          const v = stereo
+            ? ((Number.isFinite(r0) ? r0 : 0) + (Number.isFinite(r1) ? r1 : 0)) * 0.5
+            : Number.isFinite(r0)
+              ? r0
+              : 0;
           sq += v * v;
           cnt++;
         }
@@ -312,23 +323,35 @@ function analyzeBpmAndDownbeatPcm(
         avgEnergy += r;
       }
       avgEnergy /= totalBuckets;
-      let dropIdx = totalBuckets - 1;
-      for (let b = totalBuckets - 1; b > Math.floor(totalBuckets * 0.55); b--) {
+      const silenceFloor = Math.max(0.004, avgEnergy * 0.08);
+      let lastAudibleIdx = totalBuckets - 1;
+      while (lastAudibleIdx > 0 && bucketRms[lastAudibleIdx] < silenceFloor) {
+        lastAudibleIdx--;
+      }
+      audibleEndSec = clamp((lastAudibleIdx + 1) * 0.25, Math.min(durationSec, 1), durationSec);
+
+      let dropIdx = lastAudibleIdx;
+      const scanFloorIdx = Math.floor(lastAudibleIdx * 0.52);
+      for (let b = lastAudibleIdx; b > scanFloorIdx; b--) {
         if (bucketRms[b] > avgEnergy * 0.52) {
           dropIdx = b;
           break;
         }
       }
-      fadeOutStartSec = clamp(dropIdx * 0.25 - 12, durationSec * 0.58, Math.max(0, durationSec - 8));
+      const tailMargin = Math.min(12, audibleEndSec * 0.22);
+      const minFade = Math.min(audibleEndSec * 0.55, Math.max(0, audibleEndSec - 4));
+      const maxFade = Math.max(minFade, audibleEndSec - Math.min(8, audibleEndSec * 0.16));
+      fadeOutStartSec = clamp(dropIdx * 0.25 - tailMargin, minFade, maxFade);
     }
   }
 
-  if (env.length < 300) {
+  const rmsGlobalEarly = Math.sqrt(sumSq / Math.max(1, count));
+  if (env.length < 300 || rmsGlobalEarly < 0.0015) {
     return {
       bpm: 124,
       confidence: 0,
       firstDownbeatSec: 0,
-      fadeOutStartSec,
+      fadeOutStartSec: Number(clamp(fadeOutStartSec, 0, Math.max(0, audibleEndSec)).toFixed(2)),
     };
   }
 
@@ -588,17 +611,21 @@ function analyzeBpmAndDownbeatPcm(
   }
 
   const nearestInt = Math.round(finalRawBpm);
-  const bpm =
-    finalBestScore < 0.012
-      ? 124
-      : Math.abs(finalRawBpm - nearestInt) < 0.055
-        ? nearestInt
-        : Number(finalRawBpm.toFixed(1));
-  const confidence = clamp(
+  const weakPulse = combPeak < 1e-4 || finalBestScore < 0.015;
+  const bpm = weakPulse
+    ? 124
+    : Math.abs(finalRawBpm - nearestInt) < 0.055
+      ? nearestInt
+      : Number(finalRawBpm.toFixed(1));
+  const rawConfidence = clamp(
     finalBestScore / (finalBestScore + Math.max(0.025, runnerCombScore * 0.88)),
     0,
     1
   );
+  // Explicitly cap BPM confidence low on beatless/ambient/silent signals so TransitionPlanner falls back cleanly
+  const confidence = weakPulse
+    ? Math.min(0.18, rawConfidence * 0.25)
+    : Number(rawConfidence.toFixed(3));
 
   // Step A: Ultra-accurate Beat-Phase alignment (0.25-frame = 1.25 ms grid)
   const beatLag = (60 * SAMPLE_HZ) / bpm;
@@ -784,7 +811,11 @@ function detectKeyPcm(
     let rms = 0;
     for (let n = 0; n < winSize; n++) {
       const idx = pos + n * decimate;
-      const sample = stereo ? (ch0[idx] + ch1[idx]) * 0.5 : ch0[idx];
+      const r0 = ch0[idx];
+      const r1 = stereo ? ch1[idx] : r0;
+      const s0 = Number.isFinite(r0) ? r0 : 0;
+      const s1 = Number.isFinite(r1) ? r1 : 0;
+      const sample = stereo ? (s0 + s1) * 0.5 : s0;
       const v = sample * hann[n];
       winBuf[n] = v;
       rms += v * v;
@@ -905,7 +936,13 @@ function extractSpectralWaveformPcm(
     const end = Math.min(length, start + blockSize);
     let bPeak = 0;
     for (let i = start; i < end; i += peakStep) {
-      const s = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+      const r0 = ch0[i];
+      const r1 = stereo ? ch1[i] : r0;
+      const s = stereo
+        ? ((Number.isFinite(r0) ? r0 : 0) + (Number.isFinite(r1) ? r1 : 0)) * 0.5
+        : Number.isFinite(r0)
+          ? r0
+          : 0;
       const abs = s < 0 ? -s : s;
       if (abs > bPeak) bPeak = abs;
     }
@@ -919,7 +956,13 @@ function extractSpectralWaveformPcm(
     let n = 0;
 
     for (let i = winStart; i < winEnd; i += filterStep) {
-      const s = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+      const r0 = ch0[i];
+      const r1 = stereo ? ch1[i] : r0;
+      const s = stereo
+        ? ((Number.isFinite(r0) ? r0 : 0) + (Number.isFinite(r1) ? r1 : 0)) * 0.5
+        : Number.isFinite(r0)
+          ? r0
+          : 0;
       const abs = s < 0 ? -s : s;
       if (abs > bPeak) bPeak = abs;
 
@@ -1052,9 +1095,12 @@ function analyzeBarStructureAndVocalsPcm(
     let subBlockCount = 0;
 
     for (let i = s0; i < s1; i += stride) {
-      const m = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
-      // Side difference (L-R) helps spot center-panned vocals vs wide percussion
-      const center = stereo ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+      const r0 = ch0[i];
+      const r1 = stereo ? ch1[i] : r0;
+      const sL = Number.isFinite(r0) ? r0 : 0;
+      const sR = Number.isFinite(r1) ? r1 : 0;
+      const m = stereo ? (sL + sR) * 0.5 : sL;
+      const center = m;
 
       const subOut = subLp.b0 * m + subLp.b1 * sx1 + subLp.b2 * sx2 - subLp.a1 * sy1 - subLp.a2 * sy2;
       sx2 = sx1; sx1 = m; sy2 = sy1; sy1 = subOut;
@@ -1323,8 +1369,10 @@ function analyzeLoudnessPcm(
 
   const maxScan = Math.min(len, Math.floor(sr * 360));
   for (let i = 0; i < maxScan; i += stride) {
-    const xL = ch0[i];
-    const xR = stereo ? ch1[i] : xL;
+    const rL = ch0[i];
+    const rR = stereo ? ch1[i] : rL;
+    const xL = Number.isFinite(rL) ? rL : 0;
+    const xR = Number.isFinite(rR) ? rR : 0;
 
     const aL = xL < 0 ? -xL : xL;
     const aR = xR < 0 ? -xR : xR;
@@ -1409,7 +1457,7 @@ function analyzeLoudnessPcm(
   const rmsLin = Math.sqrt(fullSq / Math.max(1, sampleCount));
   const rmsDbfs = clamp(20 * Math.log10(Math.max(1e-5, rmsLin)), -60, 0);
   const truePeakDbtp = clamp(20 * Math.log10(Math.max(1e-5, truePeakLin)), -60, 3);
-  const autoGainDb = normalizeLufsGainDb(integratedLufs, truePeakDbtp, -14, 2.5);
+  const autoGainDb = normalizeLufsGainDb(integratedLufs, truePeakDbtp, -14, 0.0);
   const safeFull = Math.max(1e-9, fullSq);
   const vocalPresence = clamp(Math.sqrt(vocSq / safeFull) * 1.45, 0, 1);
   const subEnergy = clamp(Math.sqrt(subSq / safeFull) * 1.35, 0, 1);
@@ -1429,10 +1477,10 @@ export function computeBandProfileFromSpectral(data: SpectralWaveformData): Deck
   if (n <= 0) return { low: 0.4, mid: 0.4, high: 0.35, full: 0.45 };
   let sLow = 0, sMid = 0, sHigh = 0, sFull = 0;
   for (let i = 0; i < n; i++) {
-    sLow += data.low[i];
-    sMid += data.mid[i];
-    sHigh += data.high[i];
-    sFull += data.peak[i];
+    sLow += Number.isFinite(data.low[i]) ? data.low[i] : 0;
+    sMid += Number.isFinite(data.mid[i]) ? data.mid[i] : 0;
+    sHigh += Number.isFinite(data.high[i]) ? data.high[i] : 0;
+    sFull += Number.isFinite(data.peak[i]) ? data.peak[i] : 0;
   }
   return {
     low: Math.min(1, sLow / n),
@@ -1443,24 +1491,29 @@ export function computeBandProfileFromSpectral(data: SpectralWaveformData): Deck
 }
 
 /**
- * Computes EBU R128 LUFS Auto-Gain trim in dB.
- * Because Web Audio operates in 32-bit float and channel trim feeds -3 dB summing headroom
- * plus Master Bus Soft Compressor and -0.5 dBFS Brickwall Limiter, truePeakCeilingDb defaults
- * to +2.5 dBTP so dynamic tracks (-18 LUFS) match brickwalled club masters (-7.6 LUFS) evenly.
+ * Computes EBU R128 LUFS Auto-Gain trim in dB with strict zero-clipping dual-track headroom.
+ * - Target: -14 LUFS (gives >= 8 dB trim on hot -6 LUFS club WAV masters).
+ * - True-Peak Ceiling: 0.0 dBTP default + clamp [-12, +6] dB so two overlapping tracks
+ *   never overload the -0.5 dBFS Master Brickwall Limiter or distort transients.
  */
 export function normalizeLufsGainDb(
   integratedLufs: number,
   truePeakDbtp: number,
   targetLufs = -14,
-  truePeakCeilingDb = 2.5
+  truePeakCeilingDb = 0.0
 ): number {
-  const rawGainDb = targetLufs - integratedLufs;
-  const maxSafeGainDb = truePeakCeilingDb - truePeakDbtp;
-  return Number(clamp(Math.min(rawGainDb, maxSafeGainDb), -12, 9).toFixed(2));
+  const safeLufs = Number.isFinite(integratedLufs) ? clamp(integratedLufs, -42, 0) : -14;
+  const safePeak = Number.isFinite(truePeakDbtp) ? clamp(truePeakDbtp, -60, 6) : -1;
+  const safeTarget = Number.isFinite(targetLufs) ? targetLufs : -14;
+  const safeCeiling = Number.isFinite(truePeakCeilingDb) ? truePeakCeilingDb : 0.0;
+  const rawGainDb = safeTarget - safeLufs;
+  const maxSafeGainDb = safeCeiling - safePeak;
+  return Number(clamp(Math.min(rawGainDb, maxSafeGainDb), -12, 6).toFixed(2));
 }
 
 /**
  * Single-entry unified analyzer executed inside AnalysisWorker.
+ * Hardened against empty/short/silent/NaN/Infinity inputs (never throws, never returns NaN).
  */
 export function runUnifiedTrackAnalysis(
   ch0: Float32Array,
@@ -1468,38 +1521,52 @@ export function runUnifiedTrackAnalysis(
   sampleRate: number,
   durationSec: number
 ): UnifiedTrackAnalysis {
-  const grid = analyzeBpmAndDownbeatPcm(ch0, ch1, sampleRate, durationSec);
-  const key = detectKeyPcm(ch0, ch1, sampleRate);
-  const spectral = extractSpectralWaveformPcm(ch0, ch1, sampleRate, durationSec, 960);
-  const loudness = analyzeLoudnessPcm(ch0, ch1, sampleRate);
+  const safeSr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? sampleRate : 44100;
+  const safeCh0 = ch0 && ch0.length > 0 ? ch0 : new Float32Array(0);
+  const safeCh1 = ch1 && ch1.length === safeCh0.length ? ch1 : safeCh0;
+  const derivedDur = safeCh0.length / safeSr;
+  const safeDur =
+    Number.isFinite(durationSec) && durationSec > 0
+      ? durationSec
+      : Number.isFinite(derivedDur) && derivedDur > 0
+        ? derivedDur
+        : 0;
+
+  const grid = analyzeBpmAndDownbeatPcm(safeCh0, safeCh1, safeSr, safeDur);
+  const key = detectKeyPcm(safeCh0, safeCh1, safeSr);
+  const spectral = extractSpectralWaveformPcm(safeCh0, safeCh1, safeSr, safeDur, 960);
+  const loudness = analyzeLoudnessPcm(safeCh0, safeCh1, safeSr);
   const bandProfile = computeBandProfileFromSpectral(spectral);
   const struct = analyzeBarStructureAndVocalsPcm(
-    ch0,
-    ch1,
-    sampleRate,
-    durationSec,
+    safeCh0,
+    safeCh1,
+    safeSr,
+    safeDur,
     grid.bpm,
     grid.firstDownbeatSec
   );
 
-  // Refine fadeOutStartSec using detected Outro start if present
+  // Refine fadeOutStartSec using detected Outro start only if it sits inside the real audible span
   const outroSeg = struct.structureSegments.find((s) => s.type === 'outro');
   const fadeOutStartSec =
-    outroSeg && outroSeg.startSec > durationSec * 0.52 && outroSeg.startSec < durationSec - 6
-      ? outroSeg.startSec
+    outroSeg &&
+    outroSeg.startSec > safeDur * 0.52 &&
+    outroSeg.startSec < Math.max(0, safeDur - 6) &&
+    outroSeg.startSec <= grid.fadeOutStartSec + 16
+      ? Math.min(outroSeg.startSec, grid.fadeOutStartSec + 8)
       : grid.fadeOutStartSec;
 
   return {
     version: ANALYSIS_SCHEMA_VERSION,
-    bpm: grid.bpm,
-    bpmConfidence: grid.confidence,
-    barDurationSec: struct.barDurationSec,
-    firstDownbeatSec: grid.firstDownbeatSec,
-    fadeOutStartSec,
-    durationSec,
+    bpm: Number.isFinite(grid.bpm) ? grid.bpm : 124,
+    bpmConfidence: Number.isFinite(grid.confidence) ? grid.confidence : 0,
+    barDurationSec: Number.isFinite(struct.barDurationSec) ? struct.barDurationSec : (60 / 124) * 4,
+    firstDownbeatSec: Number.isFinite(grid.firstDownbeatSec) ? grid.firstDownbeatSec : 0,
+    fadeOutStartSec: Number.isFinite(fadeOutStartSec) ? fadeOutStartSec : 0,
+    durationSec: safeDur,
     musicalKey: key.musicalKey,
     camelotKey: key.camelotKey,
-    keyConfidence: key.keyConfidence,
+    keyConfidence: Number.isFinite(key.keyConfidence) ? key.keyConfidence : 0.25,
     integratedLufs: loudness.integratedLufs,
     rmsDbfs: loudness.rmsDbfs,
     truePeakDbtp: loudness.truePeakDbtp,

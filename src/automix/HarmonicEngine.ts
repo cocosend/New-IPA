@@ -157,16 +157,22 @@ export function evaluateHarmonicPair(
   };
 }
 
+function safeFiniteBpm(bpm: number, fallback = 124): number {
+  if (!Number.isFinite(bpm) || bpm <= 0) return fallback;
+  return clamp(bpm, 50, 240);
+}
+
 /**
  * Solves beatmatch playbackRate for incoming track against current outgoing BPM,
  * supporting half-time / double-time locking when appropriate.
+ * Hardened against 0 / negative / NaN / Infinity inputs.
  */
 export function resolveBeatmatchSolution(
   targetOriginalBpm: number,
   sourceCurrentBpm: number
 ): BeatmatchSolution {
-  const safeSrc = Math.max(60, sourceCurrentBpm || 124);
-  const safeTgt = Math.max(60, targetOriginalBpm || 124);
+  const safeSrc = safeFiniteBpm(sourceCurrentBpm, 124);
+  const safeTgt = safeFiniteBpm(targetOriginalBpm, 124);
 
   const candidates: ReadonlyArray<{ bpm: number; mult: 0.5 | 1 | 2 }> = [
     { bpm: safeSrc, mult: 1 },
@@ -189,7 +195,7 @@ export function resolveBeatmatchSolution(
   const absDeltaBpmPercent = Math.abs(deltaBpmPercent);
 
   return {
-    matchedSourceBpm: best.bpm,
+    matchedSourceBpm: Number(best.bpm.toFixed(2)),
     targetStartRate: clamp(rawRate, 0.88, 1.12),
     deltaBpmPercent: Number(deltaBpmPercent.toFixed(2)),
     absDeltaBpmPercent: Number(absDeltaBpmPercent.toFixed(2)),

@@ -20,6 +20,7 @@ import {
   LookaheadScheduler,
   type LookaheadListener,
   type LookaheadWindow,
+  type SchedulerStats,
 } from './LookaheadScheduler';
 import {
   MasterBusChain,
@@ -65,6 +66,13 @@ export interface CoreMeteringSnapshot {
   masterClip: boolean;
 }
 
+export interface AudioCoreDiagnostics {
+  readonly audioContextState: string;
+  readonly sampleRate: number;
+  readonly scheduler: SchedulerStats;
+  readonly wavPool: WavPoolStats;
+}
+
 export class AudioCore {
   public readonly telemetry = new TelemetryBuffer();
   public readonly wavPool: WavBufferPool;
@@ -75,9 +83,13 @@ export class AudioCore {
   private masterBus: MasterBusChain | null = null;
   private fxRack: FxSendRack | null = null;
   private readonly decks: Record<DeckId, DeckAudioChannel | null> = { A: null, B: null };
+  private readonly contextRecoveryListeners = new Set<(fromState: string) => void>();
+  private lastKnownCtxState = 'uninitialized';
 
   private crossfaderPos = 0.5;
   private crossfaderCurve: CrossfaderCurve = 'blend';
+  private crossfaderAutomationEpoch = 0;
+  private crossfaderUserOwned = false;
   private masterProfile: MasterSoundProfile = 'punch';
 
   private masterVuL = 0;
@@ -147,6 +159,31 @@ export class AudioCore {
     return this.scheduler.addListener(listener);
   }
 
+  public onContextRecovery(listener: (fromState: string) => void): () => void {
+    this.contextRecoveryListeners.add(listener);
+    return () => {
+      this.contextRecoveryListeners.delete(listener);
+    };
+  }
+
+  public getAudioContextState(): string {
+    return this.ctx ? (this.ctx.state as string) : 'uninitialized';
+  }
+
+  public cancelAllDeckScheduledAutomation(atTime?: number): void {
+    this.decks.A?.cancelScheduledAutomation(atTime);
+    this.decks.B?.cancelScheduledAutomation(atTime);
+  }
+
+  public getDiagnostics(): AudioCoreDiagnostics {
+    return {
+      audioContextState: this.getAudioContextState(),
+      sampleRate: this.getSampleRate(),
+      scheduler: this.scheduler.getStats(),
+      wavPool: this.wavPool.getStats(),
+    };
+  }
+
   /**
    * Initializes the isolated Web Audio graph and starts the LookaheadScheduler.
    * Safe to call multiple times concurrently.
@@ -164,13 +201,28 @@ export class AudioCore {
       const Ctor = getAudioContextCtor();
       const ctx = new Ctor({ latencyHint: 'interactive' });
       this.ctx = ctx;
+      this.lastKnownCtxState = ctx.state as string;
 
-      // Recover cleanly from iOS Safari 'interrupted' state (calls, Siri, Control Center)
+      // Recover cleanly from iOS Safari 'interrupted' / 'suspended' states (calls, Siri, Control Center, lock)
       ctx.onstatechange = () => {
         const st = ctx.state as string;
+        const prev = this.lastKnownCtxState;
+        this.lastKnownCtxState = st;
         this.telemetry.set(TelemetrySlot.AudioContextRunning, st === 'running' ? 1 : 0);
-        if (st === 'interrupted') {
+
+        if (st === 'interrupted' || st === 'suspended') {
           this.iosAudioUnlocked = false;
+        } else if (st === 'running' && (prev === 'interrupted' || prev === 'suspended')) {
+          this.scheduler.resetClockAnchor();
+          this.cancelAllDeckScheduledAutomation(ctx.currentTime);
+          this.fireSilentIosUnlockKick(ctx);
+          for (const listener of this.contextRecoveryListeners) {
+            try {
+              listener(prev);
+            } catch {
+              // Never allow listener errors to disrupt audio recovery
+            }
+          }
         }
       };
 
@@ -337,10 +389,68 @@ export class AudioCore {
     return stats;
   }
 
-  public setCrossfader(value01: number, atTime?: number): void {
+  /**
+   * Centralized AudioBuffer & AudioNode lifecycle cleanup for a single deck:
+   * de-click stops active voices/scratch, clears channel references, unpins & evicts LRU RAM.
+   */
+  public unloadDeck(deckId: DeckId): WavPoolStats {
+    this.decks[deckId]?.unloadBuffer();
+    this.wavPool.clearDeck(deckId);
+    this.wavPool.evictAllUnpinned();
+    const stats = this.wavPool.getStats();
+    this.telemetry.set(TelemetrySlot.WavPoolBufferCount, stats.count);
+    this.telemetry.set(TelemetrySlot.WavPoolMegabytes, stats.totalMegabytes);
+    return stats;
+  }
+
+  public beginTransitionAutomation(epoch: number): void {
+    this.crossfaderAutomationEpoch = epoch;
+    this.crossfaderUserOwned = false;
+    this.decks.A?.beginAutomationEpoch(epoch);
+    this.decks.B?.beginAutomationEpoch(epoch);
+  }
+
+  public clearTransitionAutomation(): void {
+    this.crossfaderAutomationEpoch = 0;
+    this.crossfaderUserOwned = false;
+    this.decks.A?.clearAutomationTakeover();
+    this.decks.B?.clearAutomationTakeover();
+  }
+
+  public claimCrossfaderUserTakeover(): boolean {
+    if (this.crossfaderAutomationEpoch <= 0) return false;
+    this.crossfaderUserOwned = true;
+    return true;
+  }
+
+  public hasCrossfaderUserTakeover(): boolean {
+    return this.crossfaderUserOwned;
+  }
+
+  public setCrossfader(value01: number, atTime?: number, fromUser = false): void {
+    if (fromUser) {
+      this.claimCrossfaderUserTakeover();
+    }
     this.crossfaderPos = Math.max(0, Math.min(1, value01));
     this.telemetry.set(TelemetrySlot.Crossfader, this.crossfaderPos);
     this.applyCrossfaderGains(atTime);
+  }
+
+  public scheduleCrossfaderAutomated(
+    value01: number,
+    startTime: number,
+    endTime: number,
+    epoch: number
+  ): boolean {
+    if (epoch !== this.crossfaderAutomationEpoch || this.crossfaderUserOwned) {
+      return false;
+    }
+    this.crossfaderPos = Math.max(0, Math.min(1, value01));
+    this.telemetry.set(TelemetrySlot.Crossfader, this.crossfaderPos);
+    const { deckAGain, deckBGain } = crossfaderGains(this.crossfaderPos, this.crossfaderCurve);
+    this.decks.A?.scheduleCrossfaderGainRamp(deckAGain, startTime, endTime);
+    this.decks.B?.scheduleCrossfaderGainRamp(deckBGain, startTime, endTime);
+    return true;
   }
 
   public setCrossfaderCurve(curve: CrossfaderCurve): void {
@@ -464,10 +574,12 @@ export class AudioCore {
     this.fxRack = null;
     this.masterBus?.dispose();
     this.masterBus = null;
+    this.contextRecoveryListeners.clear();
     this.wavPool.dispose();
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});
     }
     this.ctx = null;
+    this.lastKnownCtxState = 'closed';
   }
 }
