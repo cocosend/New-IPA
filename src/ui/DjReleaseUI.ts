@@ -2,6 +2,7 @@ import { calculateDJFilterState } from '../audio/beatwaveSynth';
 import { DjReleaseEngine } from '../audio/DjReleaseEngine';
 import { evaluateHarmonicPair } from '../automix/HarmonicEngine';
 import { VisualBridge } from './VisualBridge';
+import { PwaManager, PwaStatusSnapshot } from './PwaManager';
 import { LocalCrateService } from '../services/localCrateService';
 import {
   MIDI_LEARN_TARGETS,
@@ -310,11 +311,15 @@ export class DjReleaseUI {
   private midiRimBendTimers: Record<DeckId, number | null> = { A: null, B: null };
   private vuPaintCache = new WeakMap<HTMLElement[], number>();
   private lastDrawerRenderKey = '';
+  private readonly pwa: PwaManager;
+  private pwaState: PwaStatusSnapshot;
 
   constructor(engine: DjReleaseEngine) {
     this.engine = engine;
     this.visualBridge = new VisualBridge(engine);
     this.engineState = this.visualBridge.getSnapshot();
+    this.pwa = new PwaManager();
+    this.pwaState = this.pwa.getSnapshot();
 
     const existing = document.getElementById('app');
     if (existing) {
@@ -380,6 +385,19 @@ export class DjReleaseUI {
           } else {
             this.renderDrawerBody();
           }
+        }
+      })
+    );
+    this.unsubscribers.push(
+      this.pwa.subscribe((pState) => {
+        const wasOffline = !this.pwaState.isOnline;
+        this.pwaState = pState;
+        this.syncPwaUi();
+        if (wasOffline && pState.isOnline) {
+          this.showToast('Online · Connection restored');
+        }
+        if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+          this.renderDrawerBody();
         }
       })
     );
@@ -471,6 +489,8 @@ export class DjReleaseUI {
           </div>
 
           <div class="sc-top-actions">
+            <button class="sc-icon-btn sc-pwa-install-btn" id="btnInstallApp" data-action="pwa-install" title="Install App" hidden>INSTALL</button>
+            <button class="sc-icon-btn sc-pwa-update-btn" id="btnPwaUpdate" data-action="pwa-update" title="Apply App Update" hidden>UPDATE</button>
             <button class="sc-icon-btn" id="btnRec" data-action="rec" title="Record Lossless WAV">
               <span class="sc-rec-dot"></span>
               <span id="recLabel">REC</span>
@@ -802,6 +822,27 @@ export class DjReleaseUI {
         <!-- Live Precision Touch HUD (invisible at rest, illuminates while adjusting controls) -->
         <div class="sc-live-hud" id="scLiveHud" aria-live="polite"></div>
 
+        <!-- Non-Intrusive Offline Status Indicator -->
+        <div class="sc-offline-badge" id="scOfflineBadge" role="status" aria-live="polite" hidden>
+          <span class="sc-offline-dot"></span>
+          <span>OFFLINE · LOCAL ENGINE</span>
+        </div>
+
+        <!-- iOS Safari Guided Install Sheet -->
+        <div class="sc-pwa-modal-backdrop" id="scIosInstallModal" data-action="pwa-close-ios" hidden>
+          <div class="sc-pwa-modal" role="dialog" aria-modal="true" aria-labelledby="scIosModalTitle">
+            <div class="sc-pwa-modal-head">
+              <h3 class="sc-pwa-modal-title" id="scIosModalTitle">INSTALL ON IPHONE / IPAD</h3>
+              <button class="sc-icon-btn" data-action="pwa-close-ios">CLOSE</button>
+            </div>
+            <p class="sc-pwa-modal-copy">
+              1. Нажми кнопку <strong>Поделиться</strong> (Share) в нижней панели Safari.<br />
+              2. Прокрути вниз и выбери <strong>На экран «Домой»</strong> (Add to Home Screen).
+            </p>
+            <button class="sc-bounce-btn is-a sc-pwa-modal-ok" data-action="pwa-close-ios">ПОНЯТНО</button>
+          </div>
+        </div>
+
         <!-- Subtle Toast -->
         <div class="sc-toast" id="scToast" role="status" aria-live="polite"></div>
       </div>
@@ -809,6 +850,7 @@ export class DjReleaseUI {
 
     this.initCanvasesAndHandles();
     this.syncAllUi();
+    this.syncPwaUi();
   }
 
   private renderDesktopDeckHtml(deckId: DeckId): string {
@@ -1952,6 +1994,29 @@ export class DjReleaseUI {
         this.closeDrawer();
         break;
       }
+      case 'pwa-install': {
+        if (this.pwaState.isInstallable) {
+          void this.pwa.install().then((outcome) => {
+            if (outcome === 'accepted') {
+              this.showToast('ARTSS DJ installed');
+            }
+          });
+        } else if (this.pwaState.isIOS && !this.pwaState.isInstalled) {
+          const modal = this.byId('scIosInstallModal');
+          if (modal) modal.hidden = false;
+        }
+        break;
+      }
+      case 'pwa-close-ios': {
+        const modal = this.byId('scIosInstallModal');
+        if (modal) modal.hidden = true;
+        break;
+      }
+      case 'pwa-update': {
+        this.showToast('Updating ARTSS DJ…');
+        void this.pwa.applyUpdate();
+        break;
+      }
       case 'crate-import': {
         if (deck) this.crateTargetDeck = deck;
         this.fileInput.click();
@@ -3051,6 +3116,7 @@ export class DjReleaseUI {
               ).join('')}
             </div>
           </div>
+          ${this.renderPwaDrawerSectionHtml()}
           ${this.renderDiagnosticsDetailsHtml()}
         `;
       } else if (this.setupTab === 'automix') {
@@ -4299,6 +4365,56 @@ export class DjReleaseUI {
     this.byId('btnSetup')?.classList.toggle('is-connected', this.midiState.connected);
   }
 
+  private syncPwaUi(): void {
+    const p = this.pwaState;
+    const installBtn = this.byId('btnInstallApp');
+    if (installBtn) {
+      const canShow = !p.isInstalled && (p.isInstallable || p.isIOS);
+      installBtn.hidden = !canShow;
+      installBtn.textContent = p.isInstallable ? 'INSTALL' : 'iOS APP';
+    }
+    const updateBtn = this.byId('btnPwaUpdate');
+    if (updateBtn) {
+      updateBtn.hidden = !p.needsRefresh;
+    }
+    const offlineEl = this.byId('scOfflineBadge');
+    if (offlineEl) {
+      offlineEl.hidden = p.isOnline;
+    }
+  }
+
+  private renderPwaDrawerSectionHtml(): string {
+    const p = this.pwaState;
+    const statusText = p.isInstalled
+      ? 'STANDALONE · INSTALLED'
+      : p.isInstallable
+        ? 'READY TO INSTALL (ANDROID / DESKTOP)'
+        : p.isIOS
+          ? 'SAFARI · ADD TO HOME SCREEN'
+          : p.offlineReady
+            ? 'OFFLINE CACHE READY'
+            : 'WEB APP · STANDALONE READY';
+    const actionBtn =
+      !p.isInstalled && (p.isInstallable || p.isIOS)
+        ? `<button class="sc-bounce-btn is-a" data-action="pwa-install">${p.isInstallable ? 'INSTALL APP' : 'INSTALL ON iOS'}</button>`
+        : '';
+    const updateBtn = p.needsRefresh
+      ? `<button class="sc-bounce-btn is-b" data-action="pwa-update">APPLY UPDATE</button>`
+      : '';
+    return `
+      <div class="sc-drawer-section">
+        <div class="sc-drawer-sec-title">APP &amp; OFFLINE · PWA</div>
+        <div class="sc-pwa-card">
+          <div class="sc-pwa-card-row">
+            <span class="sc-pwa-card-status">${statusText}</span>
+            <span class="sc-pwa-card-net ${p.isOnline ? 'is-online' : 'is-offline'}">${p.isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+          </div>
+          ${actionBtn || updateBtn ? `<div class="sc-pwa-card-actions">${actionBtn}${updateBtn}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
   private byId(id: string): HTMLElement | null {
     let el = this.elCache.get(id);
     if (el === undefined) {
@@ -4364,6 +4480,7 @@ export class DjReleaseUI {
     this.unsubscribers.length = 0;
     this.renderAbort.abort();
     this.windowAbort.abort();
+    this.pwa.dispose();
     this.midi.dispose();
     this.fileInput.remove();
     this.batchFileInput.remove();

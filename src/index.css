@@ -4423,4 +4423,162 @@ select {
   }
 }
 
+/* ================= PWA INSTALL, UPDATE & OFFLINE UI ================= */
+.sc-pwa-install-btn {
+  border-color: rgba(72, 229, 250, 0.48) !important;
+  color: var(--deck-a) !important;
+  background: linear-gradient(180deg, rgba(72, 229, 250, 0.14) 0%, rgba(16, 20, 26, 0.94) 100%) !important;
+}
+
+.sc-pwa-update-btn {
+  border-color: rgba(255, 184, 0, 0.54) !important;
+  color: #ffd23f !important;
+  background: linear-gradient(180deg, rgba(255, 184, 0, 0.16) 0%, rgba(22, 18, 12, 0.94) 100%) !important;
+}
+
+.sc-pwa-install-btn[hidden],
+.sc-pwa-update-btn[hidden],
+.sc-offline-badge[hidden],
+.sc-pwa-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.sc-offline-badge {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 184, 0, 0.45);
+  background: linear-gradient(180deg, rgba(24, 21, 16, 0.96) 0%, rgba(13, 12, 10, 0.98) 100%);
+  color: #ffd23f;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+}
+
+.sc-offline-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffd23f;
+  box-shadow: 0 0 8px rgba(255, 210, 63, 0.7);
+}
+
+.sc-pwa-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(5, 6, 8, 0.78);
+}
+
+.sc-pwa-modal {
+  width: min(360px, 100%);
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, var(--bg-raised) 0%, var(--bg-surface) 100%);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sc-pwa-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sc-pwa-modal-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-main);
+}
+
+.sc-pwa-modal-copy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.sc-pwa-modal-copy strong {
+  color: var(--text-main);
+}
+
+.sc-pwa-modal-ok {
+  width: 100%;
+  min-height: 44px;
+}
+
+.sc-pwa-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-canvas);
+}
+
+.sc-pwa-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-pwa-card-status {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-main);
+}
+
+.sc-pwa-card-net {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hair);
+}
+
+.sc-pwa-card-net.is-online {
+  color: var(--led-green);
+  border-color: rgba(66, 224, 134, 0.35);
+}
+
+.sc-pwa-card-net.is-offline {
+  color: #ffd23f;
+  border-color: rgba(255, 210, 63, 0.45);
+}
+
+.sc-pwa-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.sc-pwa-card-actions > button {
+  flex: 1;
+  min-height: 40px;
+}
+
+
 

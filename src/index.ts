@@ -24,28 +24,9 @@ window.addEventListener(
 
 let started = false;
 
-function cleanupStaleServiceWorkers(): void {
-  try {
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      void navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => {
-          for (const reg of regs) {
-            void reg.unregister().catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }
-  } catch {
-    // ignore in restricted iframe / private contexts
-  }
-}
-
 function startReleaseApp(): void {
   if (started) return;
   started = true;
-
-  cleanupStaleServiceWorkers();
 
   const engine = new DjReleaseEngine();
   const ui = new DjReleaseUI(engine);

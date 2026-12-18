@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#1d2026" />
+      <stop offset="100%" stop-color="#0b0c0e" />
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff2e4c" />
+      <stop offset="52%" stop-color="#ff8a00" />
+      <stop offset="100%" stop-color="#ffd23f" />
+    </linearGradient>
+    <radialGradient id="platter" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22252c" />
+      <stop offset="72%" stop-color="#131519" />
+      <stop offset="100%" stop-color="#090a0c" />
+    </radialGradient>
+    <linearGradient id="hub" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#eef2f6" />
+      <stop offset="55%" stop-color="#9ca3af" />
+      <stop offset="100%" stop-color="#4b5563" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="196" fill="url(#platter)" stroke="#2c313a" stroke-width="6" />
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#1e2229" stroke-width="2" />
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#262b34" stroke-width="2" />
+  <circle cx="256" cy="256" r="120" fill="none" stroke="#1e2229" stroke-width="2" />
+  <circle
+    cx="256"
+    cy="256"
+    r="176"
+    fill="none"
+    stroke="url(#ring)"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-dasharray="780 340"
+    transform="rotate(-130 256 256)"
+  />
+  <circle cx="256" cy="256" r="68" fill="#111214" stroke="#3a404c" stroke-width="5" />
+  <circle cx="256" cy="256" r="46" fill="url(#hub)" />
+  <circle cx="256" cy="256" r="16" fill="#0b0c0e" />
+  <rect x="250" y="90" width="12" height="36" rx="6" fill="#f8fafc" />
+</svg>
