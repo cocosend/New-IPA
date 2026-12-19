@@ -12,16 +12,50 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
-      - name: TypeScript validation
-        run: bun run lint
-      - name: Production build
-        run: bun run build
+
+      - name: TypeScript & ESLint validation
+        run: |
+          set -euo pipefail
+          npx tsc --noEmit
+          npx eslint .
+
+      - name: Production build & dist hygiene
+        run: |
+          set -euo pipefail
+          npm run build
+          if [ -d "dist/assets/aistudio" ]; then
+            echo "ERROR: dist/assets/aistudio must be excluded from production build!"
+            exit 1
+          fi
+          DIST_KB="$(du -sk dist | awk '{print $1}')"
+          echo "Production dist size: ${DIST_KB} KB"
+          if [ "$DIST_KB" -gt 5120 ]; then
+            echo "ERROR: dist/ exceeds 5 MB limit (${DIST_KB} KB)!"
+            exit 1
+          fi
+          if grep -rnE "firebase|googleapis\.com/drive" dist/assets/*.js; then
+            echo "ERROR: Forbidden Firebase/Drive reference found in dist/assets/*.js!"
+            exit 1
+          fi
+          if grep -rnE "data:(application|text)/javascript" dist/assets/*.js; then
+            echo "ERROR: Forbidden data: URL JS/Worklet found in dist/assets/*.js!"
+            exit 1
+          fi
+
+      - name: Run all 16 invariant suites
+        run: npm run test:invariants

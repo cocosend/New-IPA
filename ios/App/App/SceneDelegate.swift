@@ -19,21 +19,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         win.makeKeyAndVisible()
 
         // Forward initial launch URLs and user activities through SceneDelegateProxy.shared
-        for context in connectionOptions.urlContexts {
-            SceneDelegateProxy.shared.handle(openURL: context.url)
-        }
-        for activity in connectionOptions.userActivities {
-            SceneDelegateProxy.shared.handle(userActivity: activity)
-        }
+        SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        for context in URLContexts {
-            SceneDelegateProxy.shared.handle(openURL: context.url)
-        }
+        SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        SceneDelegateProxy.shared.handle(userActivity: userActivity)
+        SceneDelegateProxy.shared.scene(scene, continue: userActivity)
     }
 }

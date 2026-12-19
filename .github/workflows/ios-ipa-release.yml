@@ -51,10 +51,11 @@ jobs:
             @capacitor/cli@9.2.0 \
             @capacitor/ios@9.2.0
 
-      - name: Release Gate — Typecheck, Build, Dist Hygiene
+      - name: Release Gate — Typecheck, Lint, Build, Dist Hygiene
         run: |
           set -euo pipefail
           npx tsc --noEmit
+          npx eslint .
           npm run build
           if [ -d "dist/assets/aistudio" ]; then
             echo "ERROR: dist/assets/aistudio must be excluded from production build!"
@@ -77,6 +78,15 @@ jobs:
 
       - name: Release Gate — Run all 16 invariant suites
         run: npm run test:invariants
+
+      - name: Validate iOS plists, entitlements, and pure-SPM project
+        run: |
+          set -euo pipefail
+          plutil -lint ios/App/App/Info.plist ios/App/App/App.entitlements
+          if grep -nE "COCOAPODS" ios/App/App.xcodeproj/project.pbxproj; then
+            echo "ERROR: Dead COCOAPODS reference found in project.pbxproj!"
+            exit 1
+          fi
 
       - name: Sync Capacitor iOS project (pure SPM)
         run: |

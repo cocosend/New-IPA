@@ -11,7 +11,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test:invariants": "node scripts/run-invariants.mjs",
-    "ci": "npm run lint && npm run test:invariants && npm run build"
+    "ci": "npm run lint && npx eslint . && npm run build && npm run test:invariants"
   },
   "dependencies": {
     "tsx": "^4.23.16"

@@ -73,9 +73,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
   );
 
   // 2. SceneDelegate.swift
-  const sceneDelegate = readText('ios/App/App/SceneDelegate.swift');
+  const sceneDelegate = stripComments(readText('ios/App/App/SceneDelegate.swift'));
   assert.ok(sceneDelegate.includes('MainViewController()'), 'SceneDelegate must instantiate MainViewController()');
-  assert.ok(sceneDelegate.includes('SceneDelegateProxy.shared'), 'SceneDelegate must forward events via SceneDelegateProxy.shared');
+  assert.ok(sceneDelegate.includes('SceneDelegateProxy.shared.scene('), 'SceneDelegate must forward events via SceneDelegateProxy.shared.scene(...)');
+  assert.ok(!sceneDelegate.includes('SceneDelegateProxy.shared.handle('), 'SceneDelegate must NOT call nonexistent SceneDelegateProxy.shared.handle(...)');
 
   // 3. MainViewController.swift
   const mainVc = readText('ios/App/App/MainViewController.swift');
@@ -89,11 +90,12 @@ async function runStaticIosProjectChecks(): Promise<void> {
   );
   assert.ok(mainVc.includes('isOpaque = true'), 'MainViewController must enforce opaque WKWebView');
 
-  // 4. AppDelegate.swift & App.swift (single @main)
+  // 4. AppDelegate.swift & App.swift (single @main, safe orientation handler)
   const appDelegate = stripComments(readText('ios/App/App/AppDelegate.swift'));
   const appSwift = stripComments(readText('ios/App/App/App.swift'));
   assert.ok(appDelegate.includes('@main'), 'AppDelegate must hold @main');
   assert.ok(appDelegate.includes('SceneDelegate.self'), 'AppDelegate must bind SceneDelegate.self');
+  assert.ok(!appDelegate.includes('supportedInterfaceOrientationsFor:'), 'AppDelegate must NOT call nonexistent ApplicationDelegateProxy.application(_:supportedInterfaceOrientationsFor:)');
   assert.ok(!appSwift.includes('@main'), 'App.swift must NOT declare duplicate @main');
 
   // 5. Info.plist
@@ -140,14 +142,27 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'ArtssHapticsPlugin must use UIImpactFeedbackGenerator(style:...)'
   );
 
-  // 9. project.pbxproj registration
+  // 9. project.pbxproj registration & pure SPM (no dead COCOAPODS flag)
   const pbxproj = readText('ios/App/App.xcodeproj/project.pbxproj');
+  assert.ok(!/COCOAPODS/i.test(pbxproj), 'project.pbxproj must NOT contain dead COCOAPODS flags');
   for (const file of ['MainViewController.swift', 'ArtssAudioSessionPlugin.swift', 'ArtssHapticsPlugin.swift']) {
     const occurrences = pbxproj.split(file).length - 1;
     assert.ok(
       occurrences >= 4,
       `${file} must appear in PBXBuildFile, PBXFileReference, PBXGroup, and PBXSourcesBuildPhase (found ${occurrences})`
     );
+  }
+
+  // 10. All Capacitor plugin notifyListeners(...) calls across ios/ must include data: label
+  for (const swiftRel of listFilesRecursive('ios/App/App', ['.swift'])) {
+    const swiftCode = stripComments(readText(swiftRel));
+    const calls = swiftCode.match(/notifyListeners\s*\([^)]*\)/g) ?? [];
+    for (const call of calls) {
+      assert.ok(
+        /notifyListeners\s*\(\s*[^,]+,\s*data\s*:/.test(call),
+        `Capacitor notifyListeners call in ${swiftRel} must pass required data: label: ${call}`
+      );
+    }
   }
 }
 

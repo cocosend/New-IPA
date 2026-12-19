@@ -131,6 +131,7 @@ function runIosConfigAndEntitlementsChecks(): void {
 
   const pbxproj = readText('ios/App/App.xcodeproj/project.pbxproj');
   assert.ok(pbxproj.includes('App.entitlements'), 'project.pbxproj must reference App.entitlements');
+  assert.ok(!/COCOAPODS/i.test(pbxproj), 'project.pbxproj must NOT contain dead COCOAPODS flags');
   const codeSignMatches = pbxproj.match(/CODE_SIGN_ENTITLEMENTS\s*=\s*App\/App\.entitlements;/g) ?? [];
   assert.ok(
     codeSignMatches.length >= 2,
@@ -150,13 +151,24 @@ function runCiWorkflowChecks(): void {
 
   const wf = readText('.github/workflows/ios-ipa-release.yml');
   assert.ok(wf.includes('runs-on: macos-26'), 'CI workflow must run on macos-26');
+  assert.ok(wf.includes('workflow_dispatch'), 'CI workflow must use manual workflow_dispatch');
   assert.ok(wf.includes('tsc --noEmit'), 'CI workflow must run tsc --noEmit');
+  assert.ok(wf.includes('eslint'), 'CI workflow must run eslint');
+  assert.ok(wf.includes('plutil -lint'), 'CI workflow must lint Info.plist and App.entitlements');
+  assert.ok(wf.includes('COCOAPODS'), 'CI workflow must guard against dead COCOAPODS flags');
   assert.ok(wf.includes('test:invariants'), 'CI workflow must run test:invariants');
   assert.ok(wf.includes('CODE_SIGNING_ALLOWED=NO'), 'CI workflow must build unsigned app');
   assert.ok(wf.includes('Payload'), 'CI workflow must package Payload/');
   assert.ok(wf.includes('ARTSS-DJ-CREATOR-unsigned.ipa'), 'CI workflow must emit ARTSS-DJ-CREATOR-unsigned.ipa');
   assert.ok(wf.includes('dist/assets/aistudio'), 'CI workflow must verify dist/assets/aistudio absence');
   assert.ok(wf.includes('ios/App/App/public/assets/aistudio'), 'CI workflow must verify synced public/assets/aistudio absence');
+
+  const prWf = readText('.github/workflows/release-validation.yml');
+  assert.ok(prWf.includes('pull_request'), 'PR validation workflow must run on pull_request');
+  assert.ok(prWf.includes('tsc --noEmit'), 'PR validation workflow must run tsc --noEmit');
+  assert.ok(prWf.includes('eslint'), 'PR validation workflow must run eslint');
+  assert.ok(prWf.includes('test:invariants'), 'PR validation workflow must run test:invariants');
+  assert.ok(prWf.includes('dist/assets/aistudio'), 'PR validation workflow must verify dist/assets/aistudio absence');
 }
 
 function runDistAudit(): void {

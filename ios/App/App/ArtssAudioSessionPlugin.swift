@@ -208,7 +208,7 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.generationToken &+= 1
                 self.isActive = false
                 self.currentState = "interrupted"
-                self.notifyListeners("interruption", [
+                self.notifyListeners("interruption", data: [
                     "type": "began",
                     "shouldResume": false,
                 ])
@@ -217,7 +217,7 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
                 let shouldResume = opts.contains(.shouldResume)
                 self.currentState = shouldResume ? "playback_warm" : "ambient_parked"
-                self.notifyListeners("interruption", [
+                self.notifyListeners("interruption", data: [
                     "type": "ended",
                     "shouldResume": shouldResume,
                 ])
@@ -240,7 +240,7 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             sessionQueue.async { [weak self] in
                 guard let self = self else { return }
                 self.generationToken &+= 1
-                self.notifyListeners("routeChange", [
+                self.notifyListeners("routeChange", data: [
                     "reason": "oldDeviceUnavailable",
                     "shouldPause": true,
                 ])
@@ -254,7 +254,7 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             self.generationToken &+= 1
             self.isActive = false
             self.currentState = "ambient_parked"
-            self.notifyListeners("mediaServicesReset", [:])
+            self.notifyListeners("mediaServicesReset", data: [:])
         }
     }
 }
