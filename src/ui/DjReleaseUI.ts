@@ -40,6 +40,8 @@ import {
   FxXyPadRenderer,
   MixAutoPlanCanvasRenderer,
 } from './spectralWaveRenderer';
+import { RenderScheduler } from './RenderScheduler';
+import { VisualPhysicsEngine, type VisualPhysicsInput } from './VisualPhysics';
 
 type MobileTab = 'DECKS' | 'MIX' | 'STEMS' | 'AUTO';
 type DesktopCenterTab = 'MIX' | 'STEMS' | 'FX' | 'AUTO';
@@ -135,6 +137,14 @@ const TRANSITION_MACROS: {
 
 const VU_SCALE_LABELS = ['+6', '0', '-6', '-12', '-18', '-24'];
 
+// Step 8: Precomputed CSS string lookup tables (ZERO per-frame string allocation in hot paths)
+const CSS_Q32_STRINGS: readonly string[] = Array.from({ length: 33 }, (_, i) => (i / 32).toFixed(3));
+const PCT_INT_STRINGS: readonly string[] = Array.from({ length: 101 }, (_, i) => `${i}%`);
+const SCALE_X_STRINGS: readonly string[] = Array.from(
+  { length: 101 },
+  (_, i) => `scaleX(${(i * 0.01).toFixed(2)})`
+);
+
 function fmtTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -205,21 +215,69 @@ export class DjReleaseUI {
   private fxXyRenderer: FxXyPadRenderer | null = null;
   private jogRings: Record<DeckId, JogRingRenderer[]> = { A: [], B: [] };
   private deckWaveRenderers: Record<DeckId, DeckRgbWaveformRenderer[]> = { A: [], B: [] };
-  private isBackgroundPaused = false;
   private lastJogAngleQ: Record<DeckId, number> = { A: -99999, B: -99999 };
 
-  // Stage 4: Zero-allocation Audio-Reactive Spectral Palette + Phase Meter GPU refs
+  // Step 8: Centralized Single-rAF RenderScheduler + Critically Damped Visual Physics Engine
+  private readonly scheduler: RenderScheduler;
+  private readonly visualPhysics = new VisualPhysicsEngine();
+  private readonly physicsInputScratch: {
+    lowA: number;
+    lowB: number;
+    midA: number;
+    midB: number;
+    highA: number;
+    highB: number;
+    crossfader: number;
+    anyActive: boolean;
+    mixAutoActive: boolean;
+    mixAutoProgress: number;
+    isBassSwapPhase: boolean;
+    bassSwapDone: boolean;
+    targetDeckIsB: boolean;
+    tierGain: number;
+  } = {
+    lowA: 0,
+    lowB: 0,
+    midA: 0,
+    midB: 0,
+    highA: 0,
+    highB: 0,
+    crossfader: 0.5,
+    anyActive: false,
+    mixAutoActive: false,
+    mixAutoProgress: 0,
+    isBassSwapPhase: false,
+    bassSwapDone: false,
+    targetDeckIsB: true,
+    tierGain: 1,
+  };
+  private readonly midiLedPayload: {
+    A: {
+      isPlaying: boolean;
+      isSync: boolean;
+      loopBeats: number;
+      hasTrack: boolean;
+      hotCues: (number | null)[];
+    };
+    B: {
+      isPlaying: boolean;
+      isSync: boolean;
+      loopBeats: number;
+      hasTrack: boolean;
+      hotCues: (number | null)[];
+    };
+  } = {
+    A: { isPlaying: false, isSync: false, loopBeats: 0, hasTrack: false, hotCues: [] },
+    B: { isPlaying: false, isSync: false, loopBeats: 0, hasTrack: false, hotCues: [] },
+  };
   private arAppEl: HTMLElement | null = null;
-  private arSubSmooth = 0;
-  private arMidSmooth = 0;
-  private arHighSmooth = 0;
-  private arBlendSmooth = 0;
-  private arSwapPulseSmooth = 0;
   private arSubQ = -1;
   private arMidQ = -1;
   private arHighQ = -1;
   private arBlendQ = -1;
   private arSwapPulseQ = -1;
+  private arDominantQ = -1;
+  private arAccentHash = -1;
   private lastPerfTier = '';
   private lastMixPhase = '';
   private hudPhasePipA: HTMLElement | null = null;
@@ -246,14 +304,11 @@ export class DjReleaseUI {
   private vuChASegs: HTMLElement[] = [];
   private vuChBSegs: HTMLElement[] = [];
 
-  private rafId: number | null = null;
   private toastTimer: number | null = null;
   private hudTimer: number | null = null;
   private fileInput: HTMLInputElement;
   private batchFileInput: HTMLInputElement;
   private isDesktop = false;
-  private uiDirty = true;
-  private lastUiSyncMs = 0;
   private lastQueueDrawerSig = '';
 
   // Cached hot-path DOM elements for 120 FPS zero-query updates
@@ -320,6 +375,11 @@ export class DjReleaseUI {
     this.engineState = this.visualBridge.getSnapshot();
     this.pwa = new PwaManager();
     this.pwaState = this.pwa.getSnapshot();
+    this.scheduler = new RenderScheduler({
+      onAudioInterpolatedFrame: (ctx) => this.renderAudioInterpolatedFrame(ctx.nowMs),
+      onPhysicsFrame: (ctx) => this.renderPhysicsFrame(ctx.dtSec),
+      onDomTelemetryFrame: () => this.renderDomTelemetryFrame(),
+    });
 
     const existing = document.getElementById('app');
     if (existing) {
@@ -417,7 +477,7 @@ export class DjReleaseUI {
     this.unsubscribers.push(
       this.engine.subscribe((st) => {
         this.engineState = st;
-        this.uiDirty = true;
+        this.scheduler.markDomDirty();
         if (this.activeDrawer === 'queue') {
           const sig = `${st.autoSet.active}|${st.autoSet.orderMode}|${st.autoSet.currentIndex}|${st.autoSet.nextTitle}|${st.autoSet.items
             .map((it) => `${it.id}:${it.status}:${it.bpm ?? ''}:${it.camelotKey ?? ''}`)
@@ -430,12 +490,13 @@ export class DjReleaseUI {
       })
     );
 
-    this.startLoop();
+    this.scheduler.start();
   }
 
   private applySkinTheme(id: HardwareSkinId): void {
     this.skinId = id;
     this.skin = getSkinSpec(id);
+    this.visualPhysics.setPaletteColors(this.skin.deckAColor, this.skin.deckBColor);
     saveSkin(id);
     document.documentElement.setAttribute('data-skin', id);
     document.documentElement.classList.toggle('dark', this.skin.isDark);
@@ -1195,11 +1256,13 @@ export class DjReleaseUI {
     const autoCanvas = document.getElementById('mixAutoCanvas') as HTMLCanvasElement | null;
     if (autoCanvas) {
       this.mixAutoCanvasRenderer = new MixAutoPlanCanvasRenderer(autoCanvas);
+      this.scheduler.observeSurface('mixAuto', autoCanvas);
     }
 
     const xyCanvas = document.getElementById('fxXyCanvas') as HTMLCanvasElement | null;
     if (xyCanvas) {
       this.fxXyRenderer = new FxXyPadRenderer(xyCanvas);
+      this.scheduler.observeSurface('fxXy', xyCanvas);
       this.bindFxXyPad(xyCanvas);
     }
 
@@ -1213,11 +1276,15 @@ export class DjReleaseUI {
     });
     this.root.querySelectorAll<HTMLCanvasElement>('[data-jog-ring]').forEach((c) => {
       const id = c.dataset.jogRing as DeckId;
+      const idx = this.jogRings[id].length;
       this.jogRings[id].push(new JogRingRenderer(c, id));
+      this.scheduler.observeSurface(`jog_${id}_${idx}`, c);
     });
     this.root.querySelectorAll<HTMLCanvasElement>('[data-deck-wave]').forEach((c) => {
       const id = c.dataset.deckWave as DeckId;
+      const idx = this.deckWaveRenderers[id].length;
       this.deckWaveRenderers[id].push(new DeckRgbWaveformRenderer(c, id));
+      this.scheduler.observeSurface(`wave_${id}_${idx}`, c);
       this.bindDeckWaveformSeek(c, id);
     });
     this.root.querySelectorAll<HTMLElement>('[data-jog-spin]').forEach((el) => {
@@ -1231,6 +1298,8 @@ export class DjReleaseUI {
     this.arHighQ = -1;
     this.arBlendQ = -1;
     this.arSwapPulseQ = -1;
+    this.arDominantQ = -1;
+    this.arAccentHash = -1;
     this.lastPerfTier = '';
     this.lastMixPhase = '';
     this.lastPhaseQ = -9999;
@@ -1388,6 +1457,7 @@ export class DjReleaseUI {
   private disposeRenderers(): void {
     this.renderAbort.abort();
     this.renderAbort = new AbortController();
+    this.scheduler.clearObservedSurfaces();
     this.mixAutoCanvasRenderer?.dispose();
     this.fxXyRenderer?.dispose();
     for (const r of [...this.jogRings.A, ...this.jogRings.B]) r.dispose();
@@ -3287,11 +3357,11 @@ export class DjReleaseUI {
             </div>
             <div class="sc-diag-cell">
               <span class="sc-diag-k">FRAME EMA</span>
-              <span class="sc-diag-v" id="diagFrameEma">${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.avgRenderWorkMs.toFixed(1)}ms</span>
+              <span class="sc-diag-v" id="diagFrameEma">${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.renderWorkMs.toFixed(1)}ms · ${diag.activeDpr}x</span>
             </div>
             <div class="sc-diag-cell">
-              <span class="sc-diag-k">WAVE CACHE</span>
-              <span class="sc-diag-v" id="diagWaveCache">${diag.waveformCacheSurfaces} surfaces · C:${ac.scheduler.catchUpGuardsTriggered}</span>
+              <span class="sc-diag-k">RENDER / DOM</span>
+              <span class="sc-diag-v" id="diagWaveCache">${diag.domWritesPerSec}/s · ${diag.waveformCacheSurfaces} surf · C:${ac.scheduler.catchUpGuardsTriggered}</span>
             </div>
           </div>
         </details>
@@ -3308,9 +3378,9 @@ export class DjReleaseUI {
     const maxMb = Math.round(ac.wavPool.maxBytes / (1024 * 1024));
     const setDiag = (id: string, val: string) => {
       const el = document.getElementById(id);
-      if (el && el.textContent !== val) el.textContent = val;
+      this.scheduler.domDiff.setText(id, el, val);
     };
-    setDiag('diagTierTag', `${diag.performanceTier.toUpperCase()} · ${diag.estimatedFps} FPS`);
+    setDiag('diagTierTag', `${diag.currentTier.toUpperCase()} · ${diag.estimatedFps} FPS`);
     setDiag('diagAudioCtx', `${ac.audioContextState} · ${khz}`);
     setDiag('diagSched', `${ac.scheduler.ewmaJitterMs.toFixed(1)}ms · Q:${ac.scheduler.pendingEvents}`);
     setDiag(
@@ -3320,11 +3390,11 @@ export class DjReleaseUI {
     setDiag('diagAutoMix', `${diag.autoMixFsmState} · #${diag.transitionEpoch}`);
     setDiag(
       'diagFrameEma',
-      `${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.avgRenderWorkMs.toFixed(1)}ms`
+      `${diag.avgFrameIntervalMs.toFixed(1)}ms · W:${diag.renderWorkMs.toFixed(1)}ms · ${diag.activeDpr}x`
     );
     setDiag(
       'diagWaveCache',
-      `${diag.waveformCacheSurfaces} surfaces · C:${ac.scheduler.catchUpGuardsTriggered}`
+      `${diag.domWritesPerSec}/s · ${diag.waveformCacheSurfaces} surf · C:${ac.scheduler.catchUpGuardsTriggered}`
     );
   }
 
@@ -3417,51 +3487,30 @@ export class DjReleaseUI {
     this.fxXyRenderer?.invalidate();
   }
 
-  // ---- Adaptive Performance-Guarded Visual Loop (Background-Safe, Zero Audio Coupling) ----
+  // ---- Step 8: Single-rAF RenderScheduler + 3-Tier Cadence + Visual Physics ----
 
   public setBackgroundPaused(paused: boolean): void {
-    if (this.isBackgroundPaused === paused) return;
-    this.isBackgroundPaused = paused;
-    if (paused) {
-      if (this.rafId !== null) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = null;
-      }
-    } else if (this.rafId === null) {
-      this.uiDirty = true;
-      this.startLoop();
-    }
+    this.scheduler.setPaused(paused);
   }
 
-  private startLoop(): void {
-    if (this.isBackgroundPaused || this.rafId !== null) return;
-    // Strictly visual-only rAF loop: audio clock & scheduling run independently
-    // inside AudioCore's LookaheadScheduler on AudioContext.currentTime.
-    const tick = (nowMs: number) => {
-      if (this.isBackgroundPaused) {
-        this.rafId = null;
-        return;
-      }
-      if (performanceGuard.beginFrame(nowMs)) {
-        this.renderFrame(nowMs);
-        performanceGuard.endFrame();
-      }
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
-  }
-
-  private renderFrame(nowMs: number): void {
+  /**
+   * Layer 1 — Audio-Clock Interpolated Layer (60/120fps):
+   * Playhead, OffscreenCanvas RGB waveform scroll, Phase Meter, and vinyl platters
+   * interpolated directly from `AudioContext.currentTime` with offscreen visibility gating.
+   */
+  private renderAudioInterpolatedFrame(nowMs: number): void {
     const s = this.visualBridge.getSnapshot();
     const dA = s.decks.A;
     const dB = s.decks.B;
-    const fA = this.visualBridge.readDeckFrame('A');
-    const fB = this.visualBridge.readDeckFrame('B');
+    const liveAudioTime = this.visualBridge.getAudioClockTime();
+    const fA = this.visualBridge.readDeckFrame('A', liveAudioTime);
+    const fB = this.visualBridge.readDeckFrame('B', liveAudioTime);
+    const interpPhaseDelta = this.visualBridge.computeInterpolatedSyncPhaseDelta(fA, fB);
     const showA = this.deckView !== 'B';
     const showB = this.deckView !== 'A';
     const drawRingsThisFrame = performanceGuard.shouldDrawJogRing();
 
-    // 1. Hot GPU Path: ONLY rotate changed visible platters + draw OffscreenCanvas RGB waveforms & jog rings
+    // 1. Hot GPU Path: ONLY rotate visible platters + draw visible OffscreenCanvas waveforms & rings
     if (this.isDesktop || this.mobileTab === 'DECKS') {
       if (showA) {
         const specA = this.engine.getDeckSpectralData('A');
@@ -3473,11 +3522,17 @@ export class DjReleaseUI {
           for (let i = 0; i < spinsA.length; i++) spinsA[i].style.transform = rotA;
         }
         const wavesA = this.deckWaveRenderers.A;
-        for (let i = 0; i < wavesA.length; i++) wavesA[i].draw(dA, specA, s.mixAuto);
+        for (let i = 0; i < wavesA.length; i++) {
+          if (this.scheduler.isSurfaceVisible(`wave_A_${i}`)) {
+            wavesA[i].draw(dA, specA, s.mixAuto, fA.currentTime);
+          }
+        }
         if (drawRingsThisFrame) {
           const ringsA = this.jogRings.A;
           for (let i = 0; i < ringsA.length; i++) {
-            ringsA[i].draw(dA, this.skin, this.jogTouchFlags.A, this.jogRimFlags.A, this.jogNeedleFlags.A, specA);
+            if (this.scheduler.isSurfaceVisible(`jog_A_${i}`)) {
+              ringsA[i].draw(dA, this.skin, this.jogTouchFlags.A, this.jogRimFlags.A, this.jogNeedleFlags.A, specA);
+            }
           }
         }
       }
@@ -3491,79 +3546,18 @@ export class DjReleaseUI {
           for (let i = 0; i < spinsB.length; i++) spinsB[i].style.transform = rotB;
         }
         const wavesB = this.deckWaveRenderers.B;
-        for (let i = 0; i < wavesB.length; i++) wavesB[i].draw(dB, specB, s.mixAuto);
+        for (let i = 0; i < wavesB.length; i++) {
+          if (this.scheduler.isSurfaceVisible(`wave_B_${i}`)) {
+            wavesB[i].draw(dB, specB, s.mixAuto, fB.currentTime);
+          }
+        }
         if (drawRingsThisFrame) {
           const ringsB = this.jogRings.B;
           for (let i = 0; i < ringsB.length; i++) {
-            ringsB[i].draw(dB, this.skin, this.jogTouchFlags.B, this.jogRimFlags.B, this.jogNeedleFlags.B, specB);
+            if (this.scheduler.isSurfaceVisible(`jog_B_${i}`)) {
+              ringsB[i].draw(dB, this.skin, this.jogTouchFlags.B, this.jogRimFlags.B, this.jogNeedleFlags.B, specB);
+            }
           }
-        }
-      }
-    }
-
-    // 1.5. Zero-Alloc GPU Audio-Reactive Spectral Palette (strictly obeys PerformanceGuard tier)
-    const arApp = this.arAppEl;
-    if (arApp) {
-      const perfTier = performanceGuard.tier;
-      if (perfTier !== this.lastPerfTier) {
-        this.lastPerfTier = perfTier;
-        arApp.dataset.perfTier = perfTier;
-      }
-
-      const mixPhase = !s.mixAuto.active
-        ? 'idle'
-        : s.mixAuto.fsmState === 'BASS_SWAP'
-          ? 'swap'
-          : 'blending';
-      if (mixPhase !== this.lastMixPhase) {
-        this.lastMixPhase = mixPhase;
-        arApp.dataset.mixPhase = mixPhase;
-      }
-
-      // Eco tier disables decorative glows completely — 0 CSS variable writes per frame
-      if (perfTier !== 'eco') {
-        const sc = s.spectralCompare;
-        const anyActive = dA.isPlaying || dB.isPlaying || dA.vuLevel > 0.015 || dB.vuLevel > 0.015;
-        const tierGain = perfTier === 'balanced' ? 0.65 : 1.0;
-        const rawSub = anyActive
-          ? Math.min(1, (sc.lowA * (1 - s.crossfader * 0.4) + sc.lowB * (0.6 + s.crossfader * 0.4)) * tierGain)
-          : 0;
-        const rawMid = anyActive ? Math.min(1, (sc.midA + sc.midB) * 0.78 * tierGain) : 0;
-        const rawHigh = anyActive ? Math.min(1, (sc.highA + sc.highB) * 0.85 * tierGain) : 0;
-        const rawBlend = s.mixAuto.active ? Math.sin(s.mixAuto.progress * Math.PI) * tierGain : 0;
-        const rawSwapPulse = mixPhase === 'swap' ? tierGain : 0;
-
-        this.arSubSmooth += (rawSub - this.arSubSmooth) * 0.16;
-        this.arMidSmooth += (rawMid - this.arMidSmooth) * 0.18;
-        this.arHighSmooth += (rawHigh - this.arHighSmooth) * 0.24;
-        this.arBlendSmooth += (rawBlend - this.arBlendSmooth) * 0.14;
-        this.arSwapPulseSmooth += (rawSwapPulse - this.arSwapPulseSmooth) * (rawSwapPulse > this.arSwapPulseSmooth ? 0.35 : 0.08);
-
-        const subQ = Math.round(this.arSubSmooth * 32);
-        const midQ = Math.round(this.arMidSmooth * 32);
-        const highQ = Math.round(this.arHighSmooth * 32);
-        const blendQ = Math.round(this.arBlendSmooth * 32);
-        const swapQ = Math.round(this.arSwapPulseSmooth * 32);
-
-        if (subQ !== this.arSubQ) {
-          this.arSubQ = subQ;
-          arApp.style.setProperty('--ar-sub', (subQ / 32).toFixed(3));
-        }
-        if (midQ !== this.arMidQ) {
-          this.arMidQ = midQ;
-          arApp.style.setProperty('--ar-mid', (midQ / 32).toFixed(3));
-        }
-        if (highQ !== this.arHighQ) {
-          this.arHighQ = highQ;
-          arApp.style.setProperty('--ar-high', (highQ / 32).toFixed(3));
-        }
-        if (blendQ !== this.arBlendQ) {
-          this.arBlendQ = blendQ;
-          arApp.style.setProperty('--ar-mix-blend', (blendQ / 32).toFixed(3));
-        }
-        if (swapQ !== this.arSwapPulseQ) {
-          this.arSwapPulseQ = swapQ;
-          arApp.style.setProperty('--ar-swap-pulse', (swapQ / 32).toFixed(3));
         }
       }
     }
@@ -3574,18 +3568,27 @@ export class DjReleaseUI {
         ? 'FX'
         : this.mobileTab;
 
-    // 2. Active Surface Canvas / Meter Updates (reads shared Float32Array via VisualBridge)
+    // 2. Active Surface Canvas / Meter Updates (offscreen surfaces sleep at 0% GPU load)
     if (activeSurface === 'AUTO') {
-      const specA = this.engine.getDeckSpectralData('A');
-      const specB = this.engine.getDeckSpectralData('B');
-      this.mixAutoCanvasRenderer?.draw(s, specA, specB, this.skin);
+      if (this.mixAutoCanvasRenderer && this.scheduler.isSurfaceVisible('mixAuto')) {
+        const specA = this.engine.getDeckSpectralData('A');
+        const specB = this.engine.getDeckSpectralData('B');
+        this.mixAutoCanvasRenderer.draw(
+          s,
+          specA,
+          specB,
+          this.skin,
+          this.visualPhysics.state.bassSwapImpulse,
+          interpPhaseDelta
+        );
+      }
       this.paintSpectralBalanceBars();
 
-      // GPU-Composited Phase Alignment Pips (zero allocations)
+      // GPU-Composited Phase Alignment Pips (60/120fps audio-clock interpolated)
       if (this.hudPhasePipA && this.hudPhasePipB) {
-        const bothPlay = dA.isPlaying && dB.isPlaying;
-        const delta = bothPlay ? Math.max(-0.5, Math.min(0.5, s.syncPhaseDelta)) : 0;
-        const phaseQ = bothPlay ? Math.round(delta * 80) : 9999;
+        const bothPlay = fA.isPlaying && fB.isPlaying;
+        const delta = bothPlay ? Math.max(-0.5, Math.min(0.5, interpPhaseDelta)) : 0;
+        const phaseQ = bothPlay ? Math.round(delta * 96) : 9999;
         if (phaseQ !== this.lastPhaseQ) {
           this.lastPhaseQ = phaseQ;
           const pxOffset = bothPlay ? delta * 44 : 0;
@@ -3595,7 +3598,9 @@ export class DjReleaseUI {
         }
       }
     } else if (activeSurface === 'FX') {
-      this.fxXyRenderer?.draw(s.fx.active, s.fx.intensity, s.fx.modY, s.fx.xyActive, this.skin, nowMs);
+      if (this.fxXyRenderer && this.scheduler.isSurfaceVisible('fxXy')) {
+        this.fxXyRenderer.draw(s.fx.active, s.fx.intensity, s.fx.modY, s.fx.xyActive, this.skin, nowMs);
+      }
     } else if (activeSurface === 'MIX') {
       const mVuL = this.visualBridge.masterVuLeft;
       const mVuR = this.visualBridge.masterVuRight;
@@ -3633,13 +3638,13 @@ export class DjReleaseUI {
         const meterEl = this.byId(`stemMeter_${sd.id}`);
         if (meterEl) {
           const pct = audible && fSt.isPlaying ? Math.min(100, Math.round(level * 130)) : 0;
-          const widthStr = `${pct}%`;
+          const widthStr = PCT_INT_STRINGS[pct];
           if (meterEl.style.width !== widthStr) meterEl.style.width = widthStr;
         }
       }
     }
 
-    // 2.5. Crossfader AutoMix Energy Trail (GPU-composited transform + opacity)
+    // 3. Crossfader AutoMix Energy Trail (GPU-composited transform + opacity)
     if (this.xfGlows.length > 0) {
       const blending = this.visualBridge.mixAutoActive;
       const xf = this.visualBridge.crossfader;
@@ -3649,9 +3654,11 @@ export class DjReleaseUI {
         if (this.xfMob && this.xfMob.style.left !== xfPct) this.xfMob.style.left = xfPct;
         this.lastXfSig = xfPct;
       }
-      const glowOpacity = blending
-        ? (0.45 + 0.55 * Math.sin(this.visualBridge.mixAutoProgress * Math.PI)).toFixed(2)
-        : '0';
+      const swapBoost = this.visualPhysics.state.bassSwapImpulse * 0.35;
+      const glowQ = blending
+        ? Math.min(32, Math.round((0.45 + 0.55 * Math.sin(this.visualBridge.mixAutoProgress * Math.PI) + swapBoost) * 32))
+        : 0;
+      const glowOpacity = glowQ === 0 ? '0' : CSS_Q32_STRINGS[glowQ];
       const glowShift = blending ? `${((xf - 0.5) * 34).toFixed(1)}%` : '';
       for (let i = 0; i < this.xfGlows.length; i++) {
         const g = this.xfGlows[i];
@@ -3661,31 +3668,131 @@ export class DjReleaseUI {
         }
       }
     }
+  }
 
-    // 3. Throttled DOM Sync (paced by PerformanceGuard + instant whenever uiDirty is flagged)
-    if (this.uiDirty || nowMs - this.lastUiSyncMs >= performanceGuard.uiSyncIntervalMs) {
-      this.uiDirty = false;
-      this.lastUiSyncMs = nowMs;
-      this.syncAllUi();
+  /**
+   * Layer 2 — Physics / Spectral Layer (30–60fps adapted by PerformanceGuard):
+   * Critically damped spring smoothing for Sub/Mid/High, Bass Swap chromatic pulse,
+   * smooth Deck A <-> B dominant color handoff, and automatic canvas DPR step-down on tier change.
+   */
+  private renderPhysicsFrame(dtSec: number): void {
+    const arApp = this.arAppEl;
+    if (!arApp) return;
+
+    const s = this.visualBridge.getSnapshot();
+    const dA = s.decks.A;
+    const dB = s.decks.B;
+    const perfTier = performanceGuard.tier;
+
+    if (perfTier !== this.lastPerfTier) {
+      const hadPrevTier = this.lastPerfTier !== '';
+      this.lastPerfTier = perfTier;
+      this.scheduler.domDiff.setAttribute('app:perfTier', arApp, 'data-perf-tier', perfTier);
+      // Dynamically adjust Canvas DPR caps whenever PerformanceGuard changes tier (2.0 / 1.5 / 1.0)
+      if (hadPrevTier) {
+        this.resizeAllCanvases();
+      }
     }
 
+    const mixPhase = !s.mixAuto.active
+      ? 'idle'
+      : s.mixAuto.fsmState === 'BASS_SWAP'
+        ? 'swap'
+        : 'blending';
+    if (mixPhase !== this.lastMixPhase) {
+      this.lastMixPhase = mixPhase;
+      this.scheduler.domDiff.setAttribute('app:mixPhase', arApp, 'data-mix-phase', mixPhase);
+    }
+
+    // Eco tier disables decorative glows completely — 0 CSS variable writes per frame
+    if (perfTier === 'eco') return;
+
+    const sc = s.spectralCompare;
+    const pin = this.physicsInputScratch;
+    pin.lowA = sc.lowA;
+    pin.lowB = sc.lowB;
+    pin.midA = sc.midA;
+    pin.midB = sc.midB;
+    pin.highA = sc.highA;
+    pin.highB = sc.highB;
+    pin.crossfader = s.crossfader;
+    pin.anyActive = dA.isPlaying || dB.isPlaying || dA.vuLevel > 0.015 || dB.vuLevel > 0.015;
+    pin.mixAutoActive = s.mixAuto.active;
+    pin.mixAutoProgress = s.mixAuto.progress;
+    pin.isBassSwapPhase = mixPhase === 'swap';
+    pin.bassSwapDone = this.visualBridge.bassSwapDone;
+    pin.targetDeckIsB = s.mixAuto.targetDeck === 'B';
+    pin.tierGain = perfTier === 'balanced' ? 0.65 : 1.0;
+
+    const phys = this.visualPhysics.step(pin as VisualPhysicsInput, dtSec);
+    const subQ = Math.round(phys.sub * 32);
+    const midQ = Math.round(phys.mid * 32);
+    const highQ = Math.round(phys.high * 32);
+    const blendQ = Math.round(phys.mixBlend * 32);
+    const swapQ = Math.round(phys.bassSwapImpulse * 32);
+    const domQ = Math.round(phys.dominantDeckMix01 * 32);
+    const accentHash = ((phys.accentR & 0xff) << 16) | ((phys.accentG & 0xff) << 8) | (phys.accentB & 0xff);
+
+    const diff = this.scheduler.domDiff;
+    if (subQ !== this.arSubQ) {
+      this.arSubQ = subQ;
+      diff.setStyleProperty('ar:sub', arApp, '--ar-sub', CSS_Q32_STRINGS[subQ]);
+    }
+    if (midQ !== this.arMidQ) {
+      this.arMidQ = midQ;
+      diff.setStyleProperty('ar:mid', arApp, '--ar-mid', CSS_Q32_STRINGS[midQ]);
+    }
+    if (highQ !== this.arHighQ) {
+      this.arHighQ = highQ;
+      diff.setStyleProperty('ar:high', arApp, '--ar-high', CSS_Q32_STRINGS[highQ]);
+    }
+    if (blendQ !== this.arBlendQ) {
+      this.arBlendQ = blendQ;
+      diff.setStyleProperty('ar:blend', arApp, '--ar-mix-blend', CSS_Q32_STRINGS[blendQ]);
+    }
+    if (swapQ !== this.arSwapPulseQ) {
+      this.arSwapPulseQ = swapQ;
+      diff.setStyleProperty('ar:swap', arApp, '--ar-swap-pulse', CSS_Q32_STRINGS[swapQ]);
+    }
+    if (domQ !== this.arDominantQ) {
+      this.arDominantQ = domQ;
+      diff.setStyleProperty('ar:dom', arApp, '--ar-dominant-mix', CSS_Q32_STRINGS[domQ]);
+    }
+    if (accentHash !== this.arAccentHash) {
+      this.arAccentHash = accentHash;
+      diff.setStyleProperty(
+        'ar:accent',
+        arApp,
+        '--ar-accent-rgb',
+        `${phys.accentR}, ${phys.accentG}, ${phys.accentB}`
+      );
+    }
+  }
+
+  /**
+   * Layer 3 — DOM Telemetry Layer (<= 10–15 Hz with strict diff checking):
+   * Textual BPM, bar countdowns, timers, badges, and MIDI hardware LEDs.
+   */
+  private renderDomTelemetryFrame(): void {
+    this.syncAllUi();
+
     if (this.midiState.connected) {
-      this.midi.syncHardwareLeds({
-        A: {
-          isPlaying: dA.isPlaying,
-          isSync: dA.isSync,
-          loopBeats: dA.loopBeats,
-          hasTrack: dA.hasTrack,
-          hotCues: dA.hotCues,
-        },
-        B: {
-          isPlaying: dB.isPlaying,
-          isSync: dB.isSync,
-          loopBeats: dB.loopBeats,
-          hasTrack: dB.hasTrack,
-          hotCues: dB.hotCues,
-        },
-      });
+      const s = this.engineState;
+      const dA = s.decks.A;
+      const dB = s.decks.B;
+      const pA = this.midiLedPayload.A;
+      pA.isPlaying = dA.isPlaying;
+      pA.isSync = dA.isSync;
+      pA.loopBeats = dA.loopBeats;
+      pA.hasTrack = dA.hasTrack;
+      pA.hotCues = dA.hotCues;
+      const pB = this.midiLedPayload.B;
+      pB.isPlaying = dB.isPlaying;
+      pB.isSync = dB.isSync;
+      pB.loopBeats = dB.loopBeats;
+      pB.hasTrack = dB.hasTrack;
+      pB.hotCues = dB.hotCues;
+      this.midi.syncHardwareLeds(this.midiLedPayload);
     }
   }
 
@@ -3693,7 +3800,7 @@ export class DjReleaseUI {
     const q = Math.round(Math.max(0.04, Math.min(1, v)) * 100);
     if (this.lastBandSigs[key] === q) return;
     this.lastBandSigs[key] = q;
-    const tf = `scaleX(${(q * 0.01).toFixed(2)})`;
+    const tf = SCALE_X_STRINGS[q];
     for (let i = 0; i < els.length; i++) {
       els[i].style.transform = tf;
     }
@@ -3751,7 +3858,7 @@ export class DjReleaseUI {
     const track = document.getElementById('scCarouselTrack');
     if (!track) return;
     const idx = mode === 'LOOPS' ? 0 : mode === 'CUES' ? 1 : 2;
-    requestAnimationFrame(() => {
+    this.scheduler.schedulePostFrame(() => {
       const targetLeft = idx * track.clientWidth;
       track.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
     });
@@ -3780,7 +3887,7 @@ export class DjReleaseUI {
       b.classList.toggle('is-active', b.dataset.view === this.deckView);
     });
 
-    requestAnimationFrame(() => this.resizeAllCanvases());
+    this.scheduler.schedulePostFrame(() => this.resizeAllCanvases());
   }
 
   private syncAllUi(): void {
@@ -4426,7 +4533,7 @@ export class DjReleaseUI {
 
   private setText(id: string, value: string): void {
     const el = this.byId(id);
-    if (el && el.textContent !== value) el.textContent = value;
+    this.scheduler.domDiff.setText(id, el, value);
   }
 
   private showLiveHud(text: string, accentDeck?: DeckId): void {
@@ -4459,8 +4566,7 @@ export class DjReleaseUI {
   }
 
   public dispose(): void {
-    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
-    this.rafId = null;
+    this.scheduler.dispose();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     if (this.hudTimer !== null) window.clearTimeout(this.hudTimer);
     if (this.carouselScrollTimer !== null) window.clearTimeout(this.carouselScrollTimer);

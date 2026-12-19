@@ -1,14 +1,21 @@
 /**
- * ARTSS DJ CREATOR — ESM AudioWorkletProcessor: Master Bus Glue + Brickwall True-Peak Limiter
+ * ARTSS DJ CREATOR — ESM AudioWorkletProcessor: Studio Master Bus
  *
- * Zero-allocation, realtime-safe audio thread DSP:
- * 1. Soft Bus Glue Compressor (smooth RMS/peak detector, soft knee, club-warm ratio)
- * 2. 1.5 ms Lookahead Brickwall Limiter with strict -0.5 dBFS ceiling (0.94406 linear)
- *    + 4x Hermite inter-sample peak guard -> ZERO digital clipping even when summing two
- *    full-scale 0 dBFS tracks simultaneously.
- * 3. Lock-free metering frames posted every 2048 samples (~42ms).
- * 4. Memory-efficient Int16 PCM capture with TPDF dithering for WAV recording (50% less RAM).
+ * Strictly zero heap allocations inside `process()`:
+ * 1. Delegates all DSP to preallocated `MasterBusDspCore`:
+ *    - Soft Bus Glue Compressor (12ms attack / 145ms club release)
+ *    - C1-smooth Soft-Knee Analog Club Saturator (tanh/cubic upper-peak glue)
+ *    - 3.0 ms Monotonic Lookahead True-Peak Limiter (-0.5 dBFS ceiling, 4x Hermite ISP, pump-free dual release)
+ * 2. Reuses a single preallocated telemetry message object (`meterMsg`) + params scratch object
+ *    so steady-state `process()` creates 0 GC objects on the realtime audio thread.
+ * 3. Optional Int16 TPDF-dithered streaming capture for live WAV recording.
  */
+
+import {
+  MASTER_CEILING_MINUS_0_5_DBFS,
+  MasterBusDspCore,
+  type MasterBlockMetrics,
+} from '../dsp/masterBusDsp';
 
 interface AudioParamDescriptor {
   readonly name: string;
@@ -39,44 +46,44 @@ interface WorkletControlMsg {
   type: 'rec-start' | 'rec-stop';
 }
 
-const CEILING_MINUS_0_5_DBFS = 0.9440608762859234; // 10^(-0.5 / 20)
 const REC_CHUNK_FRAMES = 4096;
 
 class ArtssMasterBusProcessor extends AudioWorkletProcessor {
-  private readonly lookaheadSamples: number;
-  private readonly ringL: Float32Array;
-  private readonly ringR: Float32Array;
-  private writeIdx = 0;
+  private readonly dsp: MasterBusDspCore;
 
-  // Bus glue compressor state
-  private compEnv = 0;
-  private compGainSmooth = 1.0;
+  // Preallocated scratch structs for strictly zero-allocation process()
+  private readonly paramsScratch = {
+    compThresholdDb: -11.5,
+    compRatio: 2.6,
+    compMakeupDb: 0.8,
+    satDrive: 1.15,
+    ceiling: MASTER_CEILING_MINUS_0_5_DBFS,
+  };
 
-  // Brickwall lookahead limiter state
-  private limGainSmooth = 1.0;
-  private limHoldCounter = 0;
-  private readonly limHoldSamples: number;
+  private readonly metricsScratch: MasterBlockMetrics = {
+    peakL: 0,
+    peakR: 0,
+    truePeak: 0,
+    compMinGain: 1.0,
+    limMinGain: 1.0,
+    clipped: false,
+  };
 
-  // 4-point Hermite inter-sample peak history
-  private prev1L = 0;
-  private prev2L = 0;
-  private prev3L = 0;
-  private prev1R = 0;
-  private prev2R = 0;
-  private prev3R = 0;
+  private readonly meterMsg = {
+    type: 'meter' as const,
+    peakL: 0,
+    peakR: 0,
+    truePeakDbfs: -60,
+    compGrDb: 0,
+    limGrDb: 0,
+    clip: false,
+  };
 
-  // Lock-free telemetry accumulators
   private meterCounter = 0;
-  private meterPeakL = 0;
-  private meterPeakR = 0;
-  private meterTruePeak = 0;
-  private meterCompMinGain = 1.0;
-  private meterLimMinGain = 1.0;
-  private meterClipped = 0;
 
   // Int16 PCM streaming recorder (interleaved stereo L/R, half RAM vs Float32)
   private isRecording = false;
-  private recBuf = new Int16Array(REC_CHUNK_FRAMES * 2);
+  private readonly recBuf = new Int16Array(REC_CHUNK_FRAMES * 2);
   private recFrames = 0;
   private ditherSeed = 0x9e3779b9;
 
@@ -85,18 +92,14 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
       { name: 'compThresholdDb', defaultValue: -11.5, minValue: -30, maxValue: 0, automationRate: 'k-rate' },
       { name: 'compRatio', defaultValue: 2.6, minValue: 1, maxValue: 12, automationRate: 'k-rate' },
       { name: 'compMakeupDb', defaultValue: 0.8, minValue: -6, maxValue: 12, automationRate: 'k-rate' },
-      { name: 'ceiling', defaultValue: CEILING_MINUS_0_5_DBFS, minValue: 0.5, maxValue: CEILING_MINUS_0_5_DBFS, automationRate: 'k-rate' },
+      { name: 'satDrive', defaultValue: 1.15, minValue: 0, maxValue: 2.0, automationRate: 'k-rate' },
+      { name: 'ceiling', defaultValue: MASTER_CEILING_MINUS_0_5_DBFS, minValue: 0.5, maxValue: MASTER_CEILING_MINUS_0_5_DBFS, automationRate: 'k-rate' },
     ];
   }
 
   constructor() {
     super();
-    const sr = Math.max(8000, sampleRate || 44100);
-    // 1.5 ms lookahead ring buffer for transparent zero-overshoot brickwall limiting
-    this.lookaheadSamples = Math.max(16, Math.min(256, Math.round(sr * 0.0015)));
-    this.limHoldSamples = Math.max(8, Math.round(sr * 0.002));
-    this.ringL = new Float32Array(this.lookaheadSamples);
-    this.ringR = new Float32Array(this.lookaheadSamples);
+    this.dsp = new MasterBusDspCore(Math.max(8000, sampleRate || 44100));
 
     this.port.onmessage = (event: MessageEvent<WorkletControlMsg>) => {
       const msg = event.data;
@@ -162,156 +165,22 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
     const inL = input[0];
     const inR = input.length > 1 && input[1] ? input[1] : inL;
 
-    const sr = Math.max(8000, sampleRate || 44100);
-    const threshDb = parameters.compThresholdDb[0];
-    const ratio = Math.max(1.0, parameters.compRatio[0]);
-    const makeupLin = Math.pow(10, parameters.compMakeupDb[0] / 20);
-    const rawCeil = parameters.ceiling[0];
-    const ceiling = rawCeil < CEILING_MINUS_0_5_DBFS ? rawCeil : CEILING_MINUS_0_5_DBFS;
-    const kneeDb = 6.0;
-    const halfKnee = kneeDb * 0.5;
+    // Populate preallocated parameter scratch (0 allocations)
+    const ps = this.paramsScratch;
+    ps.compThresholdDb = parameters.compThresholdDb[0];
+    ps.compRatio = parameters.compRatio[0];
+    ps.compMakeupDb = parameters.compMakeupDb[0];
+    ps.satDrive = parameters.satDrive ? parameters.satDrive[0] : 1.15;
+    ps.ceiling = parameters.ceiling[0];
 
-    // Compressor & limiter ballistics
-    const compAtk = 1 - Math.exp(-1 / (sr * 0.012)); // 12 ms attack (preserves kick punch)
-    const compRel = 1 - Math.exp(-1 / (sr * 0.140)); // 140 ms musical club release
-    const limAtk = 1 - Math.exp(-1 / (sr * 0.00045)); // 0.45 ms ultra-fast lookahead attack
-    const limRel = 1 - Math.exp(-1 / (sr * 0.068)); // 68 ms transparent limiter release
+    this.dsp.processBlock(inL, inR, outL, outR, blockLen, ps, this.metricsScratch);
 
-    const ringLen = this.lookaheadSamples;
-    const ringL = this.ringL;
-    const ringR = this.ringR;
-    let wIdx = this.writeIdx;
-
-    let compEnv = this.compEnv;
-    let compGainSmooth = this.compGainSmooth;
-    let limGainSmooth = this.limGainSmooth;
-    let limHold = this.limHoldCounter;
-
-    let p1L = this.prev1L;
-    let p2L = this.prev2L;
-    let p3L = this.prev3L;
-    let p1R = this.prev1R;
-    let p2R = this.prev2R;
-    let p3R = this.prev3R;
-
-    let mPeakL = this.meterPeakL;
-    let mPeakR = this.meterPeakR;
-    let mTruePeak = this.meterTruePeak;
-    let mCompMin = this.meterCompMinGain;
-    let mLimMin = this.meterLimMinGain;
-    let mClip = this.meterClipped;
-
-    for (let i = 0; i < blockLen; i++) {
-      // Flush subnormals to zero for ARM / x86 denormal protection
-      let xL = inL[i];
-      let xR = inR[i];
-      if (xL > -1e-20 && xL < 1e-20) xL = 0;
-      if (xR > -1e-20 && xR < 1e-20) xR = 0;
-
-      // 1. Soft Bus Glue Compressor (stereo-linked peak/RMS hybrid)
-      const aL = xL < 0 ? -xL : xL;
-      const aR = xR < 0 ? -xR : xR;
-      const linked = aL > aR ? aL : aR;
-      const envCoeff = linked > compEnv ? compAtk : compRel;
-      compEnv += envCoeff * (linked - compEnv);
-
-      let targetCompGain = 1.0;
-      if (compEnv > 1e-6) {
-        const levelDb = 20 * Math.log10(compEnv);
-        const overDb = levelDb - threshDb;
-        if (overDb > -halfKnee) {
-          let grDb = 0;
-          if (overDb < halfKnee) {
-            const xk = overDb + halfKnee;
-            grDb = ((1 - 1 / ratio) * xk * xk) / (2 * kneeDb);
-          } else {
-            grDb = (1 - 1 / ratio) * overDb;
-          }
-          targetCompGain = Math.pow(10, -grDb / 20);
-        }
-      }
-
-      const cgCoeff = targetCompGain < compGainSmooth ? compAtk : compRel;
-      compGainSmooth += cgCoeff * (targetCompGain - compGainSmooth);
-      if (compGainSmooth < mCompMin) mCompMin = compGainSmooth;
-
-      const gluedL = xL * compGainSmooth * makeupLin;
-      const gluedR = xR * compGainSmooth * makeupLin;
-
-      // 2. 4x Inter-Sample Peak Lookahead Estimator (cubic midpoint)
-      const midL = -0.0625 * p3L + 0.5625 * p2L + 0.5625 * p1L - 0.0625 * gluedL;
-      const midR = -0.0625 * p3R + 0.5625 * p2R + 0.5625 * p1R - 0.0625 * gluedR;
-      p3L = p2L; p2L = p1L; p1L = gluedL;
-      p3R = p2R; p2R = p1R; p1R = gluedR;
-
-      const absGL = gluedL < 0 ? -gluedL : gluedL;
-      const absGR = gluedR < 0 ? -gluedR : gluedR;
-      const absML = midL < 0 ? -midL : midL;
-      const absMR = midR < 0 ? -midR : midR;
-      let detectPeak = absGL > absGR ? absGL : absGR;
-      if (absML > detectPeak) detectPeak = absML;
-      if (absMR > detectPeak) detectPeak = absMR;
-
-      // Read delayed audio from 1.5 ms lookahead ring & write current sample
-      const delayedL = ringL[wIdx];
-      const delayedR = ringR[wIdx];
-      ringL[wIdx] = gluedL;
-      ringR[wIdx] = gluedR;
-      wIdx++;
-      if (wIdx >= ringLen) wIdx = 0;
-
-      // 3. Brickwall Lookahead Limiter (-0.5 dBFS hard ceiling)
-      const neededGain = detectPeak > ceiling ? ceiling / detectPeak : 1.0;
-      if (neededGain < limGainSmooth) {
-        limGainSmooth += limAtk * (neededGain - limGainSmooth);
-        if (limGainSmooth > neededGain) {
-          // Fast-catch if extreme dual-track transient hits
-          limGainSmooth = limGainSmooth * 0.5 + neededGain * 0.5;
-        }
-        limHold = this.limHoldSamples;
-      } else if (limHold > 0) {
-        limHold--;
-      } else {
-        limGainSmooth += limRel * (neededGain - limGainSmooth);
-      }
-
-      if (limGainSmooth < mLimMin) mLimMin = limGainSmooth;
-
-      let yL = delayedL * limGainSmooth;
-      let yR = delayedR * limGainSmooth;
-
-      // Final transparent brickwall safety clamp strictly at -0.5 dBFS (0.94406)
-      // Guarantees 0 digital clipping even on sudden impulse jumps
-      if (yL > ceiling) {
-        yL = ceiling;
-        mClip = 1;
-      } else if (yL < -ceiling) {
-        yL = -ceiling;
-        mClip = 1;
-      }
-      if (yR > ceiling) {
-        yR = ceiling;
-        mClip = 1;
-      } else if (yR < -ceiling) {
-        yR = -ceiling;
-        mClip = 1;
-      }
-
-      outL[i] = yL;
-      if (outR !== outL) outR[i] = yR;
-
-      const oyL = yL < 0 ? -yL : yL;
-      const oyR = yR < 0 ? -yR : yR;
-      if (oyL > mPeakL) mPeakL = oyL;
-      if (oyR > mPeakR) mPeakR = oyR;
-      const tp = oyL > oyR ? oyL : oyR;
-      if (tp > mTruePeak) mTruePeak = tp;
-
-      // 4. Optional Int16 Streaming Recording Capture (TPDF dithered)
-      if (this.isRecording) {
+    // Optional Int16 TPDF-dithered capture when recording is enabled
+    if (this.isRecording) {
+      for (let i = 0; i < blockLen; i++) {
         const idx2 = this.recFrames * 2;
-        const sL = Math.max(-32768, Math.min(32767, Math.round(yL * 32767 + this.nextDither())));
-        const sR = Math.max(-32768, Math.min(32767, Math.round(yR * 32767 + this.nextDither())));
+        const sL = Math.max(-32768, Math.min(32767, Math.round(outL[i] * 32767 + this.nextDither())));
+        const sR = Math.max(-32768, Math.min(32767, Math.round(outR[i] * 32767 + this.nextDither())));
         this.recBuf[idx2] = sL;
         this.recBuf[idx2 + 1] = sR;
         this.recFrames++;
@@ -321,43 +190,26 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
       }
     }
 
-    this.writeIdx = wIdx;
-    this.compEnv = compEnv;
-    this.compGainSmooth = compGainSmooth;
-    this.limGainSmooth = limGainSmooth;
-    this.limHoldCounter = limHold;
-    this.prev1L = p1L;
-    this.prev2L = p2L;
-    this.prev3L = p3L;
-    this.prev1R = p1R;
-    this.prev2R = p2R;
-    this.prev3R = p3R;
-
-    this.meterPeakL = mPeakL;
-    this.meterPeakR = mPeakR;
-    this.meterTruePeak = mTruePeak;
-    this.meterCompMinGain = mCompMin;
-    this.meterLimMinGain = mLimMin;
-    this.meterClipped = mClip;
-
+    // Emit lock-free metering snapshot every 1536 samples (~35ms) using preallocated `meterMsg`
     this.meterCounter += blockLen;
     if (this.meterCounter >= 1536) {
-      this.port.postMessage({
-        type: 'meter',
-        peakL: this.meterPeakL,
-        peakR: this.meterPeakR,
-        truePeakDbfs: 20 * Math.log10(Math.max(1e-5, this.meterTruePeak)),
-        compGrDb: 20 * Math.log10(Math.max(0.05, this.meterCompMinGain)),
-        limGrDb: 20 * Math.log10(Math.max(0.05, this.meterLimMinGain)),
-        clip: this.meterClipped > 0,
-      });
+      const m = this.metricsScratch;
+      const msg = this.meterMsg;
+      msg.peakL = m.peakL;
+      msg.peakR = m.peakR;
+      msg.truePeakDbfs = 20 * Math.log10(Math.max(1e-5, m.truePeak));
+      msg.compGrDb = 20 * Math.log10(Math.max(0.05, m.compMinGain));
+      msg.limGrDb = 20 * Math.log10(Math.max(0.05, m.limMinGain));
+      msg.clip = m.clipped;
+      this.port.postMessage(msg);
+
       this.meterCounter = 0;
-      this.meterPeakL = 0;
-      this.meterPeakR = 0;
-      this.meterTruePeak = 0;
-      this.meterCompMinGain = 1.0;
-      this.meterLimMinGain = 1.0;
-      this.meterClipped = 0;
+      m.peakL = 0;
+      m.peakR = 0;
+      m.truePeak = 0;
+      m.compMinGain = 1.0;
+      m.limMinGain = 1.0;
+      m.clipped = false;
     }
 
     return true;

@@ -1,21 +1,26 @@
 /**
- * ARTSS DJ CREATOR — Layer 2 Pure Zero-DOM Deep DSP Track Analysis Core (Schema v3)
+ * ARTSS DJ CREATOR — Layer 2 Pure Zero-DOM Deep DSP Track Analysis Core (Schema v6 / Wave 2)
  *
  * Runs identically inside Web Workers (AnalysisWorker) and headless DSP tests.
  * Zero DOM, zero AudioContext/AudioBuffer dependencies — operates strictly on
  * Float32Array PCM channels + sampleRate.
  *
- * Deep Stage-2 DSP Pipeline:
- * 1. 2nd-order Butterworth Sub-Bass (40–150 Hz) spectral flux + autocorrelation BPM
- *    with strict x2 / 0.5x harmonic octave protection (club-range 115–138 BPM prior).
- * 2. Beatgrid & 4-Beat Downbeat (Bar 1) disambiguation via sub-bass kick accent +
- *    bar-boundary spectral novelty + 8/16-bar phrase energy step scoring.
- * 3. Bar-aligned Energy Curve, Sub-Bass Curve, and Dense Mid/Vocal Activity Curve
- *    (300 Hz – 3 kHz sustained envelope density) -> quantized Structure Map
- *    (Intro, Build-up, Drop, Breakdown, Outro).
- * 4. Krumhansl-Schmuckler Chromagram Key & Camelot Wheel (1A–12B) + keyConfidence.
- * 5. ITU-R BS.1770-4 EBU R128 Integrated LUFS + RMS dBFS + 4× True Peak + Auto-Gain dB.
- * 6. 960-bin 3-band spectral peak extraction for waveform rendering.
+ * Wave-2 Deep Musical Intelligence Pipeline (Schema v6):
+ * 1. Multiband Spectral Flux (Sub-Bass 40–140 Hz kick + Percussion 2–8 kHz hats/claps)
+ *    + Fractional Beat-Grid Comb + Dynamic Beat-Phase Tracking (weighted linear drift
+ *    regression eliminating 1–2% end-of-track drift on 4+ minute club WAVs).
+ * 2. True Downbeat / Bar-1 detection via beat-level 12-tone harmonic chroma + timbral
+ *    centroid + 4/8/16-bar phrase-boundary novelty (handles shifted Bar 1 pickups).
+ * 3. Real Structural Segmentation (Phrase Map) via 1-bar Self-Similarity Matrix (SSM)
+ *    & Foote Gaussian Checkerboard Novelty across [sub-bass, energy, centroid, vocalMidDensity]
+ *    -> phrase-locked INTRO, BUILD, DROP, BREAKDOWN, OUTRO segments.
+ * 4. Per-bar `vocalMidDensity` (300 Hz – 3.5 kHz mid-to-total energy ratio + 4-band
+ *    Spectral Flatness Measure + sustained occupancy) separating vocals/leads from grooves.
+ * 5. High-resolution 2048-pt Radix-2 FFT Log-Frequency Chromagram (65 Hz – 2 kHz)
+ *    matched against Krumhansl-Schmuckler + Temperley profiles with calibrated `keyConfidence`
+ *    (cleanly drops < 0.35 on atonal/percussive techno tracks).
+ * 6. ITU-R BS.1770-4 EBU R128 Integrated LUFS + RMS dBFS + 4× True Peak + Auto-Gain dB
+ *    + 960-bin 3-band spectral peak extraction.
  */
 
 import type {
@@ -34,10 +39,15 @@ export interface HarmonicCompatibility {
   tag: 'PERFECT' | 'HARMONIC' | 'ENERGY BOOST' | 'NEUTRAL' | 'CLASH';
 }
 
+export const ANALYSIS_SCHEMA_VERSION = 6;
+export const ATONAL_KEY_CONFIDENCE_THRESHOLD = 0.35;
+
 export interface UnifiedTrackAnalysis {
   version: number;
+  analysisSchemaVersion: number;
   bpm: number;
   bpmConfidence: number;
+  beatPhaseDriftMs: number;
   barDurationSec: number;
   firstDownbeatSec: number;
   fadeOutStartSec: number;
@@ -45,6 +55,7 @@ export interface UnifiedTrackAnalysis {
   musicalKey: string;
   camelotKey: string;
   keyConfidence: number;
+  chromaProfile: Float32Array;
   integratedLufs: number;
   rmsDbfs: number;
   truePeakDbtp: number;
@@ -58,10 +69,11 @@ export interface UnifiedTrackAnalysis {
   barEnergy: Float32Array;
   barBass: Float32Array;
   barVocal: Float32Array;
+  vocalMidDensity: Float32Array;
+  barCentroid: Float32Array;
+  barNovelty: Float32Array;
   spectral: SpectralWaveformData;
 }
-
-export const ANALYSIS_SCHEMA_VERSION = 5;
 
 const NOTE_NAMES: readonly string[] = [
   'C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B',
@@ -75,12 +87,22 @@ const CAMELOT_MINOR: readonly string[] = [
   '5A', '12A', '7A', '2A', '9A', '4A', '11A', '6A', '1A', '8A', '3A', '10A',
 ];
 
-const MAJOR_PROFILE: readonly number[] = [
+// Krumhansl-Schmuckler tonal hierarchy profiles
+const KS_MAJOR_PROFILE: readonly number[] = [
   6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
 ];
 
-const MINOR_PROFILE: readonly number[] = [
-  6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+const KS_MINOR_PROFILE: readonly number[] = [
+  6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+];
+
+// Temperley (CBMS) key profiles — stronger discrimination on electronic/pop triads
+const TEMPERLEY_MAJOR_PROFILE: readonly number[] = [
+  5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0,
+];
+
+const TEMPERLEY_MINOR_PROFILE: readonly number[] = [
+  5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0,
 ];
 
 const clamp = (v: number, min: number, max: number): number =>
@@ -103,8 +125,10 @@ function zNormalize(vec: readonly number[]): Float64Array {
   return out;
 }
 
-const MAJOR_NORM = zNormalize(MAJOR_PROFILE);
-const MINOR_NORM = zNormalize(MINOR_PROFILE);
+const KS_MAJOR_NORM = zNormalize(KS_MAJOR_PROFILE);
+const KS_MINOR_NORM = zNormalize(KS_MINOR_PROFILE);
+const TEMP_MAJOR_NORM = zNormalize(TEMPERLEY_MAJOR_PROFILE);
+const TEMP_MINOR_NORM = zNormalize(TEMPERLEY_MINOR_PROFILE);
 
 interface BiquadCoeffs {
   b0: number;
@@ -146,6 +170,53 @@ function makeButterworthHp(freqHz: number, sr: number): BiquadCoeffs {
   };
 }
 
+/**
+ * In-place iterative Radix-2 Cooley-Tukey FFT (power-of-two N).
+ * Zero allocations inside hot analysis loops when backed by reusable scratch buffers.
+ */
+function fftInPlace(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+  // Bit-reversal permutation
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) {
+      j ^= bit;
+    }
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i];
+      re[i] = re[j];
+      re[j] = tr;
+      const ti = im[i];
+      im[i] = im[j];
+      im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const ang = (-2 * Math.PI) / len;
+    const wLenRe = Math.cos(ang);
+    const wLenIm = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wRe = 1;
+      let wIm = 0;
+      for (let j = 0; j < half; j++) {
+        const uRe = re[i + j];
+        const uIm = im[i + j];
+        const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+        const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+        re[i + j] = uRe + vRe;
+        im[i + j] = uIm + vIm;
+        re[i + j + half] = uRe - vRe;
+        im[i + j + half] = uIm - vIm;
+        const nextWRe = wRe * wLenRe - wIm * wLenIm;
+        wIm = wRe * wLenIm + wIm * wLenRe;
+        wRe = nextWRe;
+      }
+    }
+  }
+}
+
 function parseCamelot(code: string): { num: number; mode: 'A' | 'B' } | null {
   const m = /^(\d{1,2})([AB])$/i.exec(code.trim());
   if (!m) return null;
@@ -167,8 +238,16 @@ export function getCamelotStepDistance(camA: string, camB: string): number {
 
 export function computeHarmonicCompatibility(
   camA: string,
-  camB: string
+  camB: string,
+  confA?: number,
+  confB?: number
 ): HarmonicCompatibility {
+  if (
+    (confA !== undefined && Number.isFinite(confA) && confA < ATONAL_KEY_CONFIDENCE_THRESHOLD) ||
+    (confB !== undefined && Number.isFinite(confB) && confB < ATONAL_KEY_CONFIDENCE_THRESHOLD)
+  ) {
+    return { score: 0.76, label: 'ATONAL / PERCUSSIVE · NEUTRAL', tag: 'NEUTRAL' };
+  }
   const a = parseCamelot(camA);
   const b = parseCamelot(camB);
   if (!a || !b) {
@@ -208,8 +287,33 @@ function clubTempoPrior(bpm: number): number {
 }
 
 /**
- * Pure PCM Sub-Bass (40–150 Hz) Spectral Flux + Autocorrelation BPM +
- * x2/0.5x Octave Disambiguation + 4-Beat Bar-1 Downbeat Detection.
+ * Computes cosine distance in [0, 1] between two non-negative 12-bin chroma slices.
+ */
+function chromaCosineDistance(
+  a: Float32Array,
+  aOff: number,
+  b: Float32Array,
+  bOff: number
+): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < 12; i++) {
+    const va = a[aOff + i];
+    const vb = b[bOff + i];
+    dot += va * vb;
+    normA += va * va;
+    normB += vb * vb;
+  }
+  if (normA < 1e-8 || normB < 1e-8) return 0;
+  const cos = clamp(dot / Math.sqrt(normA * normB), 0, 1);
+  return 1 - cos;
+}
+
+/**
+ * Wave-2 Multiband Spectral Flux (Sub-Bass 40–140 Hz + Percussion 2–8 kHz)
+ * + Dynamic Beat-Phase Tracking (drift-free over 4+ minute tracks)
+ * + Bar-Level Harmonic & Timbral Novelty Downbeat (Bar 1) Detector.
  */
 function analyzeBpmAndDownbeatPcm(
   ch0: Float32Array,
@@ -219,34 +323,47 @@ function analyzeBpmAndDownbeatPcm(
 ): {
   bpm: number;
   confidence: number;
+  beatPhaseDriftMs: number;
   firstDownbeatSec: number;
   fadeOutStartSec: number;
 } {
-  const SAMPLE_HZ = 200; // 5 ms analysis frames
   const sr = Math.max(8000, sampleRate);
   const totalLen = ch0.length;
   const stereo = ch1 !== ch0 && ch1.length === totalLen;
 
-  // Analyze up to 180 seconds for rock-solid tempo + bar-phase convergence
-  const bpmLen = Math.min(totalLen, Math.floor(sr * 180));
-  const blocks = Math.ceil((bpmLen / sr) * SAMPLE_HZ);
-  const windowSize = Math.max(1, Math.floor(sr / SAMPLE_HZ));
+  // Analyze up to 240 seconds (full 4-minute track) for zero end-of-track drift
+  const bpmLen = Math.min(totalLen, Math.floor(sr * 240));
+  // Keep effSr >= 16000 Hz whenever possible so 2–8 kHz percussion stays unaliased
+  const stride = sr >= 40000 ? 2 : 1;
+  const effSr = sr / stride;
+  // Stride-aligned integer windowSize + exact floating-point frame rate eliminates 0.23% 44.1/22.05 kHz clock drift
+  const windowSize = Math.max(stride, Math.round(sr / 200 / stride) * stride);
+  const SAMPLE_HZ = sr / windowSize;
+  const blocks = Math.ceil(bpmLen / windowSize);
 
   const env = new Float32Array(blocks);
   const subEnv = new Float32Array(blocks);
-  const midHiEnv = new Float32Array(blocks);
+  const percEnv = new Float32Array(blocks);
+  const midEnv = new Float32Array(blocks);
 
-  const stride = bpmLen > sr * 110 ? 3 : 2;
-  const effSr = sr / stride;
-
-  // 2nd-order Butterworth 40–150 Hz Sub-Bass Bandpass (cascaded HP@40 + LP@150)
+  // 1. Sub-Bass Kick Band: 40–140 Hz (cascaded 2nd-order Butterworth HP@40 + LP@140)
   const subHp = makeButterworthHp(40, effSr);
-  const subLp = makeButterworthLp(150, effSr);
-  const hiHp = makeButterworthHp(1800, effSr);
+  const subLp = makeButterworthLp(140, effSr);
+
+  // 2. Percussion Band: 2–8 kHz (cascaded 2nd-order Butterworth HP@2000 + LP@min(8000, Nyquist*0.9))
+  const percHp = makeButterworthHp(2000, effSr);
+  const percLp = makeButterworthLp(Math.min(8000, effSr * 0.44), effSr);
+
+  // 3. Mid-Harmonic Band: 160–1800 Hz (for beat-level timbral centroid novelty)
+  const midHp = makeButterworthHp(160, effSr);
+  const midLp = makeButterworthLp(1800, effSr);
 
   let shx1 = 0, shx2 = 0, shy1 = 0, shy2 = 0;
   let slx1 = 0, slx2 = 0, sly1 = 0, sly2 = 0;
-  let hhx1 = 0, hhx2 = 0, hhy1 = 0, hhy2 = 0;
+  let phx1 = 0, phx2 = 0, phy1 = 0, phy2 = 0;
+  let plx1 = 0, plx2 = 0, ply1 = 0, ply2 = 0;
+  let mhx1 = 0, mhx2 = 0, mhy1 = 0, mhy2 = 0;
+  let mlx1 = 0, mlx2 = 0, mly1 = 0, mly2 = 0;
 
   let sumSq = 0;
   let count = 0;
@@ -256,7 +373,8 @@ function analyzeBpmAndDownbeatPcm(
     const end = Math.min(bpmLen, start + windowSize);
     let power = 0;
     let subPower = 0;
-    let hiPower = 0;
+    let percPower = 0;
+    let midPower = 0;
     let n = 0;
 
     for (let i = start; i < end; i += stride) {
@@ -266,22 +384,29 @@ function analyzeBpmAndDownbeatPcm(
       const s1 = Number.isFinite(r1) ? r1 : 0;
       const s = stereo ? (s0 + s1) * 0.5 : s0;
 
-      // HP @ 40 Hz
-      const hpOut = subHp.b0 * s + subHp.b1 * shx1 + subHp.b2 * shx2 - subHp.a1 * shy1 - subHp.a2 * shy2;
-      shx2 = shx1; shx1 = s; shy2 = shy1; shy1 = hpOut;
+      // Sub-bass 40–140 Hz
+      const sHp = subHp.b0 * s + subHp.b1 * shx1 + subHp.b2 * shx2 - subHp.a1 * shy1 - subHp.a2 * shy2;
+      shx2 = shx1; shx1 = s; shy2 = shy1; shy1 = sHp;
+      const subOut = subLp.b0 * sHp + subLp.b1 * slx1 + subLp.b2 * slx2 - subLp.a1 * sly1 - subLp.a2 * sly2;
+      slx2 = slx1; slx1 = sHp; sly2 = sly1; sly1 = subOut;
 
-      // LP @ 150 Hz -> exact 40–150 Hz sub-bass band
-      const subOut = subLp.b0 * hpOut + subLp.b1 * slx1 + subLp.b2 * slx2 - subLp.a1 * sly1 - subLp.a2 * sly2;
-      slx2 = slx1; slx1 = hpOut; sly2 = sly1; sly1 = subOut;
+      // Percussion 2–8 kHz
+      const pHp = percHp.b0 * s + percHp.b1 * phx1 + percHp.b2 * phx2 - percHp.a1 * phy1 - percHp.a2 * phy2;
+      phx2 = phx1; phx1 = s; phy2 = phy1; phy1 = pHp;
+      const percOut = percLp.b0 * pHp + percLp.b1 * plx1 + percLp.b2 * plx2 - percLp.a1 * ply1 - percLp.a2 * ply2;
+      plx2 = plx1; plx1 = pHp; ply2 = ply1; ply1 = percOut;
 
-      // HP @ 1800 Hz for snare/hat transient reinforcement
-      const hiOut = hiHp.b0 * s + hiHp.b1 * hhx1 + hiHp.b2 * hhx2 - hiHp.a1 * hhy1 - hiHp.a2 * hhy2;
-      hhx2 = hhx1; hhx1 = s; hhy2 = hhy1; hhy1 = hiOut;
+      // Mid-harmonic 160–1800 Hz
+      const mHp = midHp.b0 * s + midHp.b1 * mhx1 + midHp.b2 * mhx2 - midHp.a1 * mhy1 - midHp.a2 * mhy2;
+      mhx2 = mhx1; mhx1 = s; mhy2 = mhy1; mhy1 = mHp;
+      const midOut = midLp.b0 * mHp + midLp.b1 * mlx1 + midLp.b2 * mlx2 - midLp.a1 * mly1 - midLp.a2 * mly2;
+      mlx2 = mlx1; mlx1 = mHp; mly2 = mly1; mly1 = midOut;
 
       sumSq += s * s;
       power += s * s;
       subPower += subOut * subOut;
-      hiPower += hiOut * hiOut;
+      percPower += percOut * percOut;
+      midPower += midOut * midOut;
       count++;
       n++;
     }
@@ -289,10 +414,11 @@ function analyzeBpmAndDownbeatPcm(
     const invN = 1 / Math.max(1, n);
     env[b] = Math.sqrt(power * invN);
     subEnv[b] = Math.sqrt(subPower * invN);
-    midHiEnv[b] = Math.sqrt(hiPower * invN);
+    percEnv[b] = Math.sqrt(percPower * invN);
+    midEnv[b] = Math.sqrt(midPower * invN);
   }
 
-  // Coarse 250ms full-track tail scan for real audible boundary (excludes trailing silence!)
+  // Coarse 250ms full-track tail scan for real audible boundary (excludes trailing silence)
   let fadeOutStartSec = Math.max(0, durationSec * 0.72);
   let audibleEndSec = durationSec;
   if (durationSec > 4 && totalLen > 64) {
@@ -350,39 +476,45 @@ function analyzeBpmAndDownbeatPcm(
     return {
       bpm: 124,
       confidence: 0,
+      beatPhaseDriftMs: 0,
       firstDownbeatSec: 0,
       fadeOutStartSec: Number(clamp(fadeOutStartSec, 0, Math.max(0, audibleEndSec)).toFixed(2)),
     };
   }
 
-  // Log-compressed spectral flux (sub-bass 40–150Hz heavily weighted for kick/downbeat clarity)
-  const rawComb = new Float32Array(env.length);
+  // Separate log-compressed spectral flux for Sub-Bass (40–140 Hz) and Percussion (2–8 kHz)
   const rawSub = new Float32Array(env.length);
-  let prevLogEnv = 0;
+  const rawPerc = new Float32Array(env.length);
+  const rawComb = new Float32Array(env.length);
   let prevLogSub = 0;
-  let prevLogHi = 0;
+  let prevLogPerc = 0;
+  let prevLogFull = 0;
 
   for (let i = 0; i < env.length; i++) {
-    const lSub = Math.log1p(25 * subEnv[i]);
+    const lSub = Math.log1p(28 * subEnv[i]);
+    const lPerc = Math.log1p(24 * percEnv[i]);
     const lFull = Math.log1p(18 * env[i]);
-    const lHi = Math.log1p(18 * midHiEnv[i]);
-    const fSub = Math.max(0, lSub - prevLogSub * 0.92);
-    const fFull = Math.max(0, lFull - prevLogEnv * 0.93);
-    const fHi = Math.max(0, lHi - prevLogHi * 0.92);
+    const fSub = Math.max(0, lSub - prevLogSub * 0.91);
+    const fPerc = Math.max(0, lPerc - prevLogPerc * 0.90);
+    const fFull = Math.max(0, lFull - prevLogFull * 0.93);
 
     rawSub[i] = fSub;
-    rawComb[i] = fSub * 0.72 + fFull * 0.20 + fHi * 0.08;
+    rawPerc[i] = fPerc;
+    rawComb[i] = fSub * 0.62 + fPerc * 0.22 + fFull * 0.16;
 
     prevLogSub = lSub;
-    prevLogEnv = lFull;
-    prevLogHi = lHi;
+    prevLogPerc = lPerc;
+    prevLogFull = lFull;
   }
 
-  // 5-tap Gaussian smoothing eliminates integer-lag quantization aliasing on fractional BPMs (e.g. 128.0 = 93.75 frames)
+  // 5-tap Gaussian smoothing eliminates integer-lag aliasing on fractional BPMs
   const smoothComb = new Float32Array(env.length);
   const smoothSub = new Float32Array(env.length);
+  const smoothPerc = new Float32Array(env.length);
   let combPeak = 0;
   let subPeak = 0;
+  let percPeak = 0;
+
   for (let i = 2; i < env.length - 2; i++) {
     const sc =
       rawComb[i - 2] * 0.06 +
@@ -396,29 +528,39 @@ function analyzeBpmAndDownbeatPcm(
       rawSub[i] * 0.40 +
       rawSub[i + 1] * 0.24 +
       rawSub[i + 2] * 0.06;
+    const sp =
+      rawPerc[i - 2] * 0.06 +
+      rawPerc[i - 1] * 0.24 +
+      rawPerc[i] * 0.40 +
+      rawPerc[i + 1] * 0.24 +
+      rawPerc[i + 2] * 0.06;
     smoothComb[i] = sc;
     smoothSub[i] = ss;
+    smoothPerc[i] = sp;
     if (sc > combPeak) combPeak = sc;
     if (ss > subPeak) subPeak = ss;
+    if (sp > percPeak) percPeak = sp;
   }
 
   const invCombPeak = 1 / Math.max(1e-6, combPeak);
   const invSubPeak = 1 / Math.max(1e-6, subPeak);
+  const invPercPeak = 1 / Math.max(1e-6, percPeak);
   for (let i = 0; i < env.length; i++) {
     smoothComb[i] *= invCombPeak;
     smoothSub[i] *= invSubPeak;
+    smoothPerc[i] *= invPercPeak;
   }
 
-  // Select most rhythmically active 60 s groove window for coarse autocorrelation candidate seeding
-  const grooveLen = Math.min(smoothComb.length, SAMPLE_HZ * 60);
+  // Select most rhythmically active 60 s groove window for coarse autocorrelation seeding
+  const grooveLen = Math.min(smoothComb.length, Math.round(SAMPLE_HZ * 60));
   let grooveStart = 0;
-  if (smoothComb.length > grooveLen + SAMPLE_HZ * 8) {
+  const grooveHop = Math.max(1, Math.round(SAMPLE_HZ * 8));
+  if (smoothComb.length > grooveLen + grooveHop) {
     let bestGrooveScore = -1;
-    const hop = SAMPLE_HZ * 8;
-    for (let s = 0; s + grooveLen <= smoothComb.length; s += hop) {
+    for (let s = 0; s + grooveLen <= smoothComb.length; s += grooveHop) {
       let winEnergy = 0;
       for (let i = s; i < s + grooveLen; i++) {
-        winEnergy += smoothComb[i] + smoothSub[i] * 0.7;
+        winEnergy += smoothComb[i] + smoothSub[i] * 0.65 + smoothPerc[i] * 0.25;
       }
       if (winEnergy > bestGrooveScore) {
         bestGrooveScore = winEnergy;
@@ -428,7 +570,7 @@ function analyzeBpmAndDownbeatPcm(
   }
   const grooveEnd = grooveStart + grooveLen;
 
-  // Coarse smoothed autocorrelation over 68–190 BPM to seed candidate tempo regions
+  // Coarse multiband autocorrelation over 68–190 BPM
   const minBpm = 68;
   const maxBpm = 190;
   const maxLag = Math.ceil((SAMPLE_HZ * 60) / minBpm);
@@ -447,7 +589,10 @@ function analyzeBpmAndDownbeatPcm(
   };
 
   for (let lag = minLag; lag <= maxLag; lag++) {
-    rawAutocorr[lag] = autocorrAt(smoothComb, lag) * 0.65 + autocorrAt(smoothSub, lag) * 0.35;
+    rawAutocorr[lag] =
+      autocorrAt(smoothComb, lag) * 0.55 +
+      autocorrAt(smoothSub, lag) * 0.30 +
+      autocorrAt(smoothPerc, lag) * 0.15;
   }
 
   for (let lag = minLag; lag <= maxLag; lag++) {
@@ -457,10 +602,10 @@ function analyzeBpmAndDownbeatPcm(
     const half = Math.round(lag * 0.5);
     const halfVal = half >= minLag ? rawAutocorr[half] : autocorrAt(smoothComb, half);
     const candBpm = (60 * SAMPLE_HZ) / lag;
-    coarseScores[lag] = (base + bar2 * 0.42 + bar4 * 0.24 + halfVal * 0.16) * clubTempoPrior(candBpm);
+    coarseScores[lag] =
+      (base + bar2 * 0.42 + bar4 * 0.24 + halfVal * 0.16) * clubTempoPrior(candBpm);
   }
 
-  // Harvest top 4 distinct coarse BPM candidates (+ octaves)
   const seedBpms: number[] = [];
   const usedLags: number[] = [];
   for (let pick = 0; pick < 4; pick++) {
@@ -490,7 +635,6 @@ function analyzeBpmAndDownbeatPcm(
   }
   if (seedBpms.length === 0) seedBpms.push(124, 128);
 
-  // Full-Track Fractional Beat-Grid Comb Evaluator (exact fractional lag, zero integer-frame drift)
   const combLen = smoothComb.length;
   const sampleLin = (arr: Float32Array, pos: number): number => {
     const i0 = pos | 0;
@@ -498,6 +642,11 @@ function analyzeBpmAndDownbeatPcm(
     const frac = pos - i0;
     return arr[i0] + (arr[i0 + 1] - arr[i0]) * frac;
   };
+
+  const evalMultibandAt = (pos: number): number =>
+    sampleLin(smoothComb, pos) * 0.56 +
+    sampleLin(smoothSub, pos) * 0.30 +
+    sampleLin(smoothPerc, pos) * 0.14;
 
   const evaluateFractionalBpm = (
     candBpm: number,
@@ -513,7 +662,7 @@ function analyzeBpmAndDownbeatPcm(
       let sum = 0;
       let cnt = 0;
       for (let pos = ph; pos < combLen - 2; pos += bLag) {
-        sum += sampleLin(smoothComb, pos) * 0.65 + sampleLin(smoothSub, pos) * 0.35;
+        sum += evalMultibandAt(pos);
         cnt++;
       }
       const mean = sum / Math.max(1, cnt);
@@ -523,14 +672,13 @@ function analyzeBpmAndDownbeatPcm(
       }
     }
 
-    // Refine phase locally around bestP (±pStep in 0.5-frame steps)
     const refStart = Math.max(0, bestP - pStep);
     const refEnd = Math.min(bLag, bestP + pStep);
     for (let ph = refStart; ph <= refEnd; ph += 0.5) {
       let sum = 0;
       let cnt = 0;
       for (let pos = ph; pos < combLen - 2; pos += bLag) {
-        sum += sampleLin(smoothComb, pos) * 0.65 + sampleLin(smoothSub, pos) * 0.35;
+        sum += evalMultibandAt(pos);
         cnt++;
       }
       const mean = sum / Math.max(1, cnt);
@@ -540,21 +688,18 @@ function analyzeBpmAndDownbeatPcm(
       }
     }
 
-    // Measure on-beat vs half-beat sub-bass ratio (protects against x2 double-time false locks)
     let onSub = 0;
     let halfSub = 0;
-    let bCnt = 0;
     for (let pos = bestP; pos + bLag * 0.5 < combLen - 2; pos += bLag) {
       onSub += sampleLin(smoothSub, pos);
       halfSub += sampleLin(smoothSub, pos + bLag * 0.5);
-      bCnt++;
     }
     const kickBalance = (onSub + 1e-4) / (onSub + halfSub + 2e-4);
     const score = bestMean * (0.75 + 0.25 * kickBalance) * clubTempoPrior(candBpm);
     return { score, rawMean: bestMean, phase: bestP, kickBalance };
   };
 
-  // Deduplicate seed centers and sweep ±3.5 BPM at 0.1 BPM resolution
+  // Sweep ±3.5 BPM at 0.1 BPM resolution around top autocorrelation seeds
   const evaluatedTenth = new Set<number>();
   let bestCombScore = -1;
   let runnerCombScore = 0;
@@ -581,7 +726,7 @@ function analyzeBpmAndDownbeatPcm(
     }
   }
 
-  // Ultra-fine ±0.12 BPM pass at 0.02 BPM resolution around winning tempo
+  // Fine ±0.12 BPM pass at 0.02 BPM resolution
   const fineLo = Math.max(minBpm, bestBpm - 0.12);
   const fineHi = Math.min(maxBpm, bestBpm + 0.12);
   let refinedBpm = bestBpm;
@@ -594,7 +739,7 @@ function analyzeBpmAndDownbeatPcm(
     }
   }
 
-  // Explicit x2 / 0.5x octave verification on full-track comb
+  // Octave verification (0.5x / 1.0x / 2.0x)
   let finalRawBpm = refinedBpm;
   let finalBestScore = refinedScore;
   const octaveMults = [0.5, 1.0, 2.0];
@@ -602,7 +747,6 @@ function analyzeBpmAndDownbeatPcm(
     const octBpm = refinedBpm * octaveMults[m];
     if (octBpm < minBpm || octBpm > maxBpm) continue;
     const res = evaluateFractionalBpm(octBpm, 24);
-    // Require clear kickBalance advantage to jump octave
     const octScore = res.score * (octaveMults[m] === 1.0 ? 1.0 : 0.98);
     if (octScore > finalBestScore) {
       finalBestScore = octScore;
@@ -610,121 +754,387 @@ function analyzeBpmAndDownbeatPcm(
     }
   }
 
-  const nearestInt = Math.round(finalRawBpm);
   const weakPulse = combPeak < 1e-4 || finalBestScore < 0.015;
+
+  // Step A: Initial fine Beat-Phase Alignment (0.25-frame = 1.25 ms resolution)
+  let beatLag = (60 * SAMPLE_HZ) / (weakPulse ? 124 : finalRawBpm);
+  let bestBeatPhase = 0;
+  let bestBeatPhaseScore = -1;
+  if (!weakPulse) {
+    const coarseBeatSteps = Math.max(24, Math.ceil(beatLag * 2));
+    for (let p = 0; p < coarseBeatSteps; p++) {
+      const phase = (p / coarseBeatSteps) * beatLag;
+      let pScore = 0;
+      let cnt = 0;
+      for (let pos = phase; pos < combLen - 2; pos += beatLag) {
+        pScore += evalMultibandAt(pos);
+        cnt++;
+      }
+      const mean = pScore / Math.max(1, cnt);
+      if (mean > bestBeatPhaseScore) {
+        bestBeatPhaseScore = mean;
+        bestBeatPhase = phase;
+      }
+    }
+    const phRefLo = Math.max(0, bestBeatPhase - 1.5);
+    const phRefHi = Math.min(beatLag, bestBeatPhase + 1.5);
+    for (let ph = phRefLo; ph <= phRefHi; ph += 0.25) {
+      let pScore = 0;
+      let cnt = 0;
+      for (let pos = ph; pos < combLen - 2; pos += beatLag) {
+        pScore += evalMultibandAt(pos);
+        cnt++;
+      }
+      const mean = pScore / Math.max(1, cnt);
+      if (mean > bestBeatPhaseScore) {
+        bestBeatPhaseScore = mean;
+        bestBeatPhase = ph;
+      }
+    }
+  }
+
+  // Step A2: Dynamic Beat-Phase Tracking (Windowed Local Phase Regression)
+  // Tracks local phase residual across 16-beat windows across the entire track and fits a
+  // weighted linear drift model to eliminate 1–2% end-of-track drift on 4-minute tracks.
+  let beatPhaseDriftMs = 0;
+  if (!weakPulse) {
+    const approxBeats = Math.floor((combLen - bestBeatPhase) / beatLag);
+    if (approxBeats >= 24) {
+      const winBeats = 16;
+      const hopBeats = 8;
+      const maxSearchDelta = Math.min(beatLag * 0.28, 22);
+      const trackCenters: number[] = [];
+      const trackResiduals: number[] = [];
+      const trackWeights: number[] = [];
+
+      let prevDelta = 0;
+      for (let startB = 0; startB + winBeats <= approxBeats; startB += hopBeats) {
+        let bestLocalDelta = prevDelta;
+        let bestLocalVal = -1;
+        let baseLocalVal = 0;
+
+        // Evaluate around previous tracked delta for phase continuity (unwrapped tracking)
+        const dLo = Math.max(-maxSearchDelta, prevDelta - 8);
+        const dHi = Math.min(maxSearchDelta, prevDelta + 8);
+        for (let d = dLo; d <= dHi; d += 0.25) {
+          let sum = 0;
+          let cnt = 0;
+          for (let k = 0; k < winBeats; k++) {
+            const pos = bestBeatPhase + (startB + k) * beatLag + d;
+            if (pos >= 1 && pos < combLen - 2) {
+              sum += evalMultibandAt(pos);
+              cnt++;
+            }
+          }
+          const val = sum / Math.max(1, cnt);
+          if (Math.abs(d) < 0.13) baseLocalVal = val;
+          if (val > bestLocalVal) {
+            bestLocalVal = val;
+            bestLocalDelta = d;
+          }
+        }
+
+        // Only include rhythmically active windows with clear onset contrast
+        if (bestLocalVal > Math.max(0.08, bestBeatPhaseScore * 0.42)) {
+          trackCenters.push(startB + winBeats * 0.5);
+          trackResiduals.push(bestLocalDelta);
+          trackWeights.push(bestLocalVal * (bestLocalVal >= baseLocalVal ? 1.0 : 0.6));
+          prevDelta = bestLocalDelta;
+        }
+      }
+
+      if (trackCenters.length >= 3) {
+        // Weighted linear regression: residual(b) = intercept + slope * b
+        let wSum = 0;
+        let wx = 0;
+        let wy = 0;
+        for (let i = 0; i < trackCenters.length; i++) {
+          const w = trackWeights[i];
+          wSum += w;
+          wx += w * trackCenters[i];
+          wy += w * trackResiduals[i];
+        }
+        const meanX = wx / Math.max(1e-9, wSum);
+        const meanY = wy / Math.max(1e-9, wSum);
+
+        let num = 0;
+        let den = 0;
+        for (let i = 0; i < trackCenters.length; i++) {
+          const w = trackWeights[i];
+          const dx = trackCenters[i] - meanX;
+          num += w * dx * (trackResiduals[i] - meanY);
+          den += w * dx * dx;
+        }
+
+        const slope = den > 1e-6 ? clamp(num / den, -beatLag * 0.025, beatLag * 0.025) : 0;
+        const intercept = meanY - slope * meanX;
+        const trackedLag = beatLag + slope;
+        const trackedBpm = (60 * SAMPLE_HZ) / trackedLag;
+        const trackedPhase = ((bestBeatPhase + intercept) % trackedLag + trackedLag) % trackedLag;
+
+        if (trackedBpm >= minBpm && trackedBpm <= maxBpm) {
+          // Verify tracked grid against full-track multiband comb
+          let trackedScore = 0;
+          let tCnt = 0;
+          for (let pos = trackedPhase; pos < combLen - 2; pos += trackedLag) {
+            trackedScore += evalMultibandAt(pos);
+            tCnt++;
+          }
+          trackedScore /= Math.max(1, tCnt);
+
+          if (trackedScore >= bestBeatPhaseScore * 0.992) {
+            finalRawBpm = trackedBpm;
+            beatLag = trackedLag;
+            bestBeatPhase = trackedPhase;
+            bestBeatPhaseScore = trackedScore;
+          }
+        }
+
+        // Compute residual RMS drift (in ms) against the final committed grid
+        let residSq = 0;
+        for (let i = 0; i < trackCenters.length; i++) {
+          const pred = intercept + slope * trackCenters[i];
+          const errFrames = trackResiduals[i] - pred;
+          residSq += errFrames * errFrames;
+        }
+        beatPhaseDriftMs = Number(
+          ((Math.sqrt(residSq / trackCenters.length) / SAMPLE_HZ) * 1000).toFixed(2)
+        );
+      }
+    }
+  }
+
+  const nearestInt = Math.round(finalRawBpm);
   const bpm = weakPulse
     ? 124
-    : Math.abs(finalRawBpm - nearestInt) < 0.055
+    : Math.abs(finalRawBpm - nearestInt) < 0.028
       ? nearestInt
-      : Number(finalRawBpm.toFixed(1));
+      : Number(finalRawBpm.toFixed(2));
+
+  // Recompute exact beatLag from finalized BPM for phase/downbeat consistency
+  beatLag = (60 * SAMPLE_HZ) / bpm;
+
   const rawConfidence = clamp(
     finalBestScore / (finalBestScore + Math.max(0.025, runnerCombScore * 0.88)),
     0,
     1
   );
-  // Explicitly cap BPM confidence low on beatless/ambient/silent signals so TransitionPlanner falls back cleanly
   const confidence = weakPulse
     ? Math.min(0.18, rawConfidence * 0.25)
     : Number(rawConfidence.toFixed(3));
 
-  // Step A: Ultra-accurate Beat-Phase alignment (0.25-frame = 1.25 ms grid)
-  const beatLag = (60 * SAMPLE_HZ) / bpm;
-  let bestBeatPhase = 0;
-  let bestBeatPhaseScore = -1;
-  const coarseBeatSteps = Math.max(24, Math.ceil(beatLag * 2));
-  for (let p = 0; p < coarseBeatSteps; p++) {
-    const phase = (p / coarseBeatSteps) * beatLag;
-    let pScore = 0;
-    let cnt = 0;
-    for (let pos = phase; pos < combLen - 2; pos += beatLag) {
-      pScore += sampleLin(smoothComb, pos) * 0.58 + sampleLin(smoothSub, pos) * 0.42;
-      cnt++;
-    }
-    const mean = pScore / Math.max(1, cnt);
-    if (mean > bestBeatPhaseScore) {
-      bestBeatPhaseScore = mean;
-      bestBeatPhase = phase;
-    }
-  }
-  // Fine 0.25-frame refinement around bestBeatPhase
-  const phRefLo = Math.max(0, bestBeatPhase - 1.5);
-  const phRefHi = Math.min(beatLag, bestBeatPhase + 1.5);
-  for (let ph = phRefLo; ph <= phRefHi; ph += 0.25) {
-    let pScore = 0;
-    let cnt = 0;
-    for (let pos = ph; pos < combLen - 2; pos += beatLag) {
-      pScore += sampleLin(smoothComb, pos) * 0.58 + sampleLin(smoothSub, pos) * 0.42;
-      cnt++;
-    }
-    const mean = pScore / Math.max(1, cnt);
-    if (mean > bestBeatPhaseScore) {
-      bestBeatPhaseScore = mean;
-      bestBeatPhase = ph;
-    }
-  }
-
-  // Step B: 4-Beat Bar-1 (Downbeat) Phase Disambiguation across r in {0, 1, 2, 3}
-  // Combines: (1) sub-bass kick accent on beat 1, (2) bar-to-bar full & sub-bass step changes,
-  //           (3) strong 4-bar / 8-bar phrase structural transitions (drops, breakdowns).
+  // Step B: True Downbeat / Bar-1 Phase Disambiguation via Harmonic & Timbral 4-Bar Novelty
   const totalBeats = Math.floor((env.length - bestBeatPhase) / beatLag);
   const beatEnergy = new Float32Array(Math.max(1, totalBeats));
   const beatSubEnergy = new Float32Array(Math.max(1, totalBeats));
+  const beatPercEnergy = new Float32Array(Math.max(1, totalBeats));
+  const beatCentroid = new Float32Array(Math.max(1, totalBeats));
   const beatSubAccent = new Float32Array(Math.max(1, totalBeats));
+  const beatChroma = new Float32Array(Math.max(1, totalBeats) * 12);
+
+  // Fast 1024-pt FFT per beat at ~5512 Hz for beat-level 12-tone harmonic chroma
+  const chromaDec = Math.max(1, Math.round(sr / 5512.5));
+  const chromaEffSr = sr / chromaDec;
+  const beatFftN = 1024;
+  const beatRe = new Float64Array(beatFftN);
+  const beatIm = new Float64Array(beatFftN);
+  const beatHann = new Float32Array(beatFftN);
+  for (let i = 0; i < beatFftN; i++) {
+    beatHann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (beatFftN - 1)));
+  }
+  const minChromaBin = Math.max(1, Math.floor((65 * beatFftN) / chromaEffSr));
+  const maxChromaBin = Math.min(
+    (beatFftN >> 1) - 1,
+    Math.ceil((2000 * beatFftN) / chromaEffSr)
+  );
+  const binToPc = new Int8Array(maxChromaBin + 1);
+  for (let k = minChromaBin; k <= maxChromaBin; k++) {
+    const freq = (k * chromaEffSr) / beatFftN;
+    const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+    binToPc[k] = ((midi % 12) + 12) % 12;
+  }
 
   for (let b = 0; b < totalBeats; b++) {
     const f0 = Math.max(0, Math.floor(bestBeatPhase + b * beatLag));
     const f1 = Math.min(env.length, Math.floor(bestBeatPhase + (b + 1) * beatLag));
     let eSum = 0;
     let sSum = 0;
+    let pSum = 0;
+    let mSum = 0;
     let n = 0;
     for (let i = f0; i < f1; i++) {
       eSum += env[i];
       sSum += subEnv[i];
+      pSum += percEnv[i];
+      mSum += midEnv[i];
       n++;
     }
     const invN = 1 / Math.max(1, n);
-    beatEnergy[b] = eSum * invN;
-    beatSubEnergy[b] = sSum * invN;
+    const eAvg = eSum * invN;
+    const sAvg = sSum * invN;
+    const pAvg = pSum * invN;
+    const mAvg = mSum * invN;
+    beatEnergy[b] = eAvg;
+    beatSubEnergy[b] = sAvg;
+    beatPercEnergy[b] = pAvg;
+    beatCentroid[b] = (sAvg * 0.1 + mAvg * 0.5 + pAvg * 1.0) / (sAvg + mAvg + pAvg + 1e-6);
     beatSubAccent[b] = sampleLin(smoothSub, bestBeatPhase + b * beatLag);
+
+    // Beat-level harmonic chroma centered on the beat window
+    const beatStartSample = Math.floor((bestBeatPhase + b * beatLag) * windowSize);
+    if (beatStartSample + beatFftN * chromaDec < totalLen) {
+      let sq = 0;
+      for (let i = 0; i < beatFftN; i++) {
+        const idx = beatStartSample + i * chromaDec;
+        const r0 = ch0[idx];
+        const r1 = stereo ? ch1[idx] : r0;
+        const s0 = Number.isFinite(r0) ? r0 : 0;
+        const s1 = Number.isFinite(r1) ? r1 : 0;
+        const x = (stereo ? (s0 + s1) * 0.5 : s0) * beatHann[i];
+        beatRe[i] = x;
+        beatIm[i] = 0;
+        sq += x * x;
+      }
+      if (sq > 1e-5) {
+        fftInPlace(beatRe, beatIm);
+        const cOff = b * 12;
+        let cNormSq = 0;
+        for (let k = minChromaBin; k <= maxChromaBin; k++) {
+          const mag = Math.sqrt(beatRe[k] * beatRe[k] + beatIm[k] * beatIm[k]);
+          beatChroma[cOff + binToPc[k]] += mag;
+        }
+        for (let pc = 0; pc < 12; pc++) {
+          const v = beatChroma[cOff + pc];
+          cNormSq += v * v;
+        }
+        const invC = 1 / Math.max(1e-6, Math.sqrt(cNormSq));
+        for (let pc = 0; pc < 12; pc++) {
+          beatChroma[cOff + pc] *= invC;
+        }
+      }
+    }
+  }
+
+  // Score candidate Bar-1 offsets r in {0, 1, 2, 3} using bar-level & 4-bar harmonic/timbral novelty
+  const barOffsetScores = new Float64Array(4);
+  const maxBarsPerOffset = Math.max(1, Math.floor(totalBeats / 4) + 1);
+  const barEArr = new Float32Array(maxBarsPerOffset);
+  const barSArr = new Float32Array(maxBarsPerOffset);
+  const barPArr = new Float32Array(maxBarsPerOffset);
+  const barCArr = new Float32Array(maxBarsPerOffset);
+  const barChromaArr = new Float32Array(maxBarsPerOffset * 12);
+  const winChromaPrev = new Float32Array(12);
+  const winChromaNext = new Float32Array(12);
+
+  for (let r = 0; r < 4; r++) {
+    let numB = 0;
+    for (let b = r; b + 3 < totalBeats; b += 4) {
+      barEArr[numB] =
+        (beatEnergy[b] + beatEnergy[b + 1] + beatEnergy[b + 2] + beatEnergy[b + 3]) * 0.25;
+      barSArr[numB] =
+        (beatSubEnergy[b] + beatSubEnergy[b + 1] + beatSubEnergy[b + 2] + beatSubEnergy[b + 3]) *
+        0.25;
+      barPArr[numB] =
+        (beatPercEnergy[b] +
+          beatPercEnergy[b + 1] +
+          beatPercEnergy[b + 2] +
+          beatPercEnergy[b + 3]) *
+        0.25;
+      barCArr[numB] =
+        (beatCentroid[b] + beatCentroid[b + 1] + beatCentroid[b + 2] + beatCentroid[b + 3]) * 0.25;
+
+      const dstOff = numB * 12;
+      for (let pc = 0; pc < 12; pc++) {
+        barChromaArr[dstOff + pc] =
+          (beatChroma[b * 12 + pc] +
+            beatChroma[(b + 1) * 12 + pc] +
+            beatChroma[(b + 2) * 12 + pc] +
+            beatChroma[(b + 3) * 12 + pc]) *
+          0.25;
+      }
+      numB++;
+    }
+
+    let score = 0;
+    for (let k = 0; k < numB; k++) {
+      const b = r + k * 4;
+      // 1. Instantaneous Beat-1 harmonic + timbral + energy step change (beat b vs beat b-1)
+      let beatStepNovelty = 0;
+      if (b > 0) {
+        const beatHarmJump = chromaCosineDistance(beatChroma, b * 12, beatChroma, (b - 1) * 12);
+        const beatTimbreJump =
+          Math.abs(beatCentroid[b] - beatCentroid[b - 1]) * 1.8 +
+          Math.abs(beatPercEnergy[b] - beatPercEnergy[b - 1]) * 1.1;
+        const beatAmpJump =
+          Math.abs(beatEnergy[b] - beatEnergy[b - 1]) * 1.5 +
+          Math.abs(beatSubEnergy[b] - beatSubEnergy[b - 1]) * 1.8;
+        beatStepNovelty = beatHarmJump * 2.2 + beatTimbreJump + beatAmpJump;
+      }
+
+      // 2. Bar-to-bar harmonic + timbral novelty
+      let barStepNovelty = 0;
+      if (k > 0) {
+        const barHarmJump = chromaCosineDistance(
+          barChromaArr,
+          k * 12,
+          barChromaArr,
+          (k - 1) * 12
+        );
+        const barTimbreJump =
+          Math.abs(barCArr[k] - barCArr[k - 1]) * 1.6 +
+          Math.abs(barPArr[k] - barPArr[k - 1]) * 1.0;
+        const barAmpJump =
+          Math.abs(barEArr[k] - barEArr[k - 1]) * 1.2 +
+          Math.abs(barSArr[k] - barSArr[k - 1]) * 1.4;
+        barStepNovelty = barHarmJump * 2.0 + barTimbreJump + barAmpJump;
+      }
+
+      // 3. 4-bar phrase-window novelty (compares 4-bar block before k vs 4-bar block starting at k)
+      let phraseWindowNovelty = 0;
+      if (k >= 4 && k + 4 <= numB) {
+        let ePrev = 0, sPrev = 0, cPrev = 0;
+        let eNext = 0, sNext = 0, cNext = 0;
+        winChromaPrev.fill(0);
+        winChromaNext.fill(0);
+        for (let w = 0; w < 4; w++) {
+          const iP = k - 4 + w;
+          const iN = k + w;
+          ePrev += barEArr[iP];
+          sPrev += barSArr[iP];
+          cPrev += barCArr[iP];
+          eNext += barEArr[iN];
+          sNext += barSArr[iN];
+          cNext += barCArr[iN];
+          for (let pc = 0; pc < 12; pc++) {
+            winChromaPrev[pc] += barChromaArr[iP * 12 + pc];
+            winChromaNext[pc] += barChromaArr[iN * 12 + pc];
+          }
+        }
+        const winHarm = chromaCosineDistance(winChromaNext, 0, winChromaPrev, 0);
+        const winTimbre = Math.abs(cNext - cPrev) * 0.5 + Math.abs(eNext - ePrev) * 0.35 + Math.abs(sNext - sPrev) * 0.4;
+        const phraseMult = k % 8 === 0 ? 1.8 : k % 4 === 0 ? 1.35 : 0.7;
+        phraseWindowNovelty = (winHarm * 2.2 + winTimbre) * phraseMult;
+      }
+
+      const kickAccent = beatSubAccent[b] * 0.24;
+      score += kickAccent + beatStepNovelty * 1.25 + barStepNovelty * 1.1 + phraseWindowNovelty;
+    }
+
+    barOffsetScores[r] = numB > 0 ? score / numB : 0;
   }
 
   let bestBarOffset = 0;
   let bestBarScore = -1;
   for (let r = 0; r < 4; r++) {
-    let score = 0;
-    let prevBarE = 0;
-    let prevBarSub = 0;
-    let barCount = 0;
-    for (let b = r; b + 3 < totalBeats; b += 4) {
-      const barE =
-        (beatEnergy[b] + beatEnergy[b + 1] + beatEnergy[b + 2] + beatEnergy[b + 3]) * 0.25;
-      const barSub =
-        (beatSubEnergy[b] + beatSubEnergy[b + 1] + beatSubEnergy[b + 2] + beatSubEnergy[b + 3]) *
-        0.25;
-      const barDelta =
-        barCount > 0 ? Math.abs(barE - prevBarE) + Math.abs(barSub - prevBarSub) * 1.3 : 0;
-      // Sharp instantaneous step-change right at Beat 1 (b vs b-1) distinguishes exact drop boundary from smeared bar averages
-      const beatJump =
-        b > 0
-          ? Math.abs(beatEnergy[b] - beatEnergy[b - 1]) * 1.8 +
-            Math.abs(beatSubEnergy[b] - beatSubEnergy[b - 1]) * 2.2
-          : 0;
-      const kickAccent = beatSubAccent[b];
-      const phraseWeight = barCount % 8 === 0 ? 2.4 : barCount % 4 === 0 ? 1.4 : 1.0;
-      score += kickAccent * 0.42 + (barDelta * 1.4 + beatJump * 1.8) * phraseWeight;
-      prevBarE = barE;
-      prevBarSub = barSub;
-      barCount++;
-    }
-    // Mild prior for r=0 when digital club WAV masters begin cleanly on Bar 1 (0.000s)
-    if (r === 0) score *= 1.06;
-    if (score > bestBarScore) {
-      bestBarScore = score;
+    // Minimal tie-breaker ONLY when scores are practically identical (< 0.8%)
+    const adjusted = r === 0 ? barOffsetScores[r] * 1.008 : barOffsetScores[r];
+    if (adjusted > bestBarScore) {
+      bestBarScore = adjusted;
       bestBarOffset = r;
     }
   }
 
-  // Anchor firstDownbeatSec to the first Bar 1 at or after real audio onset
+  // Anchor firstDownbeatSec cleanly onto the detected Bar-1 downbeat
   const rmsGlobal = Math.sqrt(sumSq / Math.max(1, count));
   const activeCut = Math.max(0.014, rmsGlobal * 0.24);
   let firstActiveFrame = 0;
@@ -740,9 +1150,11 @@ function analyzeBpmAndDownbeatPcm(
   if (firstDownbeatSec < 0.018 || barSec - firstDownbeatSec < 0.018) {
     firstDownbeatSec = 0;
   }
-  // Only advance by whole bars if track has genuine leading silence (> half a beat)
   if (activeStartSec > beatSec * 0.5) {
-    while (firstDownbeatSec + beatSec * 0.35 < activeStartSec && firstDownbeatSec + barSec < durationSec) {
+    while (
+      firstDownbeatSec + beatSec * 0.35 < activeStartSec &&
+      firstDownbeatSec + barSec < durationSec
+    ) {
       firstDownbeatSec += barSec;
     }
   }
@@ -750,99 +1162,199 @@ function analyzeBpmAndDownbeatPcm(
   return {
     bpm,
     confidence,
-    firstDownbeatSec: Number(Math.min(firstDownbeatSec, Math.max(0, durationSec - beatSec)).toFixed(3)),
+    beatPhaseDriftMs,
+    firstDownbeatSec: Number(
+      Math.min(firstDownbeatSec, Math.max(0, durationSec - beatSec)).toFixed(3)
+    ),
     fadeOutStartSec: Number(fadeOutStartSec.toFixed(2)),
   };
 }
 
 /**
- * Pure PCM harmonic pitch-class key + Camelot Wheel detector with keyConfidence.
+ * Wave-2 High-Resolution 2048-pt FFT Log-Frequency Chromagram (65 Hz – 2 kHz)
+ * + Krumhansl-Schmuckler & Temperley Ensemble Key Classifier + Calibrated keyConfidence.
+ *
+ * On tonal music/chords: resolves semitones down to C2 (65.41 Hz) with 2.69 Hz resolution
+ * and outputs high keyConfidence (>= 0.65).
+ * On atonal percussive/noise techno tracks: high spectral flatness + flat chroma entropy
+ * drives keyConfidence < 0.35 so HarmonicEngine V2 treats the track as harmonically neutral.
  */
 function detectKeyPcm(
   ch0: Float32Array,
   ch1: Float32Array,
   sampleRate: number
-): { musicalKey: string; camelotKey: string; keyConfidence: number } {
+): {
+  musicalKey: string;
+  camelotKey: string;
+  keyConfidence: number;
+  chromaProfile: Float32Array;
+} {
+  const emptyChroma = new Float32Array(12);
   const len = ch0.length;
-  if (len < Math.max(2048, sampleRate)) {
-    return { musicalKey: 'Am', camelotKey: '8A', keyConfidence: 0.3 };
+  if (len < Math.max(2048, sampleRate * 0.5)) {
+    return {
+      musicalKey: 'Am',
+      camelotKey: '8A',
+      keyConfidence: 0.15,
+      chromaProfile: emptyChroma,
+    };
   }
   const stereo = ch1 !== ch0 && ch1.length === len;
 
-  const targetSr = 11025;
+  // Anti-aliased decimation to ~5512.5 Hz (Nyquist ~2756 Hz > 2000 Hz)
+  // -> 2048-pt FFT gives 2.69 Hz resolution (resolves C2=65.4Hz vs C#2=69.3Hz cleanly!)
+  const targetSr = 5512.5;
   const decimate = Math.max(1, Math.round(sampleRate / targetSr));
   const effSr = sampleRate / decimate;
-  const startIdx = Math.floor(len * 0.14);
-  const endIdx = Math.floor(len * 0.86);
-  const winSize = 1024;
-  const maxWindows = 110;
-  const span = Math.max(winSize * decimate, endIdx - startIdx);
-  const hop = Math.max(winSize * decimate, Math.floor(span / maxWindows));
+  const winSize = 2048;
 
-  const chroma = new Float64Array(12);
-  const winBuf = new Float32Array(winSize);
+  // Anti-alias LPF at 2150 Hz before decimation
+  const aaLp = makeButterworthLp(Math.min(2150, effSr * 0.44), sampleRate);
+
+  const startIdx = Math.floor(len * 0.06);
+  const endIdx = Math.floor(len * 0.94);
+  const frameSamplesRaw = winSize * decimate;
+  if (endIdx - startIdx < frameSamplesRaw) {
+    return {
+      musicalKey: 'Am',
+      camelotKey: '8A',
+      keyConfidence: 0.15,
+      chromaProfile: emptyChroma,
+    };
+  }
+
+  const maxWindows = 128;
+  const span = Math.max(frameSamplesRaw, endIdx - startIdx - frameSamplesRaw);
+  const hop = Math.max(Math.floor(frameSamplesRaw * 0.5), Math.floor(span / maxWindows));
+
   const hann = new Float32Array(winSize);
   for (let i = 0; i < winSize; i++) {
     hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
   }
 
-  const binCount = 60;
-  const baseMidi = 36;
-  const binCos = new Float32Array(binCount * winSize);
-  const binSin = new Float32Array(binCount * winSize);
-  const binPitchClass = new Uint8Array(binCount);
-  const binWeight = new Float32Array(binCount);
+  // Precompute log-frequency semitone mapping for FFT bins in 65 Hz – 2000 Hz
+  const minBin = Math.max(1, Math.floor((65 * winSize) / effSr));
+  const maxBin = Math.min((winSize >> 1) - 1, Math.ceil((2000 * winSize) / effSr));
+  const numBins = Math.max(1, maxBin - minBin + 1);
+  const binPc = new Uint8Array(numBins);
+  const binWeight = new Float32Array(numBins);
 
-  for (let b = 0; b < binCount; b++) {
-    const midi = baseMidi + b;
-    const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const omega = (2 * Math.PI * freq) / effSr;
-    binPitchClass[b] = midi % 12;
-    binWeight[b] = freq < 140 ? 1.15 : freq < 950 ? 1.0 : 0.72;
-    const row = b * winSize;
-    for (let n = 0; n < winSize; n++) {
-      const ang = omega * n;
-      binCos[row + n] = Math.cos(ang);
-      binSin[row + n] = Math.sin(ang);
-    }
+  for (let k = minBin; k <= maxBin; k++) {
+    const freq = (k * effSr) / winSize;
+    const midiFloat = 69 + 12 * Math.log2(freq / 440);
+    const nearestMidi = Math.round(midiFloat);
+    const semiErr = Math.abs(midiFloat - nearestMidi);
+    // Gaussian tuning weight rejects broadband off-pitch noise between semitones
+    const tuningW = Math.exp(-0.5 * (semiErr / 0.30) * (semiErr / 0.30));
+    const bandW = freq < 140 ? 1.15 : freq < 1050 ? 1.0 : 0.76;
+    binPc[k - minBin] = ((nearestMidi % 12) + 12) % 12;
+    binWeight[k - minBin] = tuningW * bandW;
   }
 
-  for (let pos = startIdx; pos + winSize * decimate < endIdx; pos += hop) {
+  const re = new Float64Array(winSize);
+  const im = new Float64Array(winSize);
+  const chroma = new Float64Array(12);
+  let activeFrames = 0;
+  let tonalityWeightedSum = 0;
+  let energyWeightSum = 0;
+
+  for (let pos = startIdx; pos + frameSamplesRaw <= endIdx; pos += hop) {
+    // Anti-aliased sample extraction with pre-roll warm-up (16 samples)
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    const preStart = Math.max(0, pos - 16);
+    for (let p = preStart; p < pos; p++) {
+      const r0 = ch0[p];
+      const r1 = stereo ? ch1[p] : r0;
+      const s = stereo
+        ? ((Number.isFinite(r0) ? r0 : 0) + (Number.isFinite(r1) ? r1 : 0)) * 0.5
+        : Number.isFinite(r0)
+          ? r0
+          : 0;
+      const y = aaLp.b0 * s + aaLp.b1 * x1 + aaLp.b2 * x2 - aaLp.a1 * y1 - aaLp.a2 * y2;
+      x2 = x1; x1 = s; y2 = y1; y1 = y;
+    }
+
     let rms = 0;
     for (let n = 0; n < winSize; n++) {
-      const idx = pos + n * decimate;
-      const r0 = ch0[idx];
-      const r1 = stereo ? ch1[idx] : r0;
-      const s0 = Number.isFinite(r0) ? r0 : 0;
-      const s1 = Number.isFinite(r1) ? r1 : 0;
-      const sample = stereo ? (s0 + s1) * 0.5 : s0;
-      const v = sample * hann[n];
-      winBuf[n] = v;
-      rms += v * v;
-    }
-    if (rms < 1e-4) continue;
-
-    for (let b = 0; b < binCount; b++) {
-      const row = b * winSize;
-      let re = 0;
-      let im = 0;
-      for (let n = 0; n < winSize; n += 2) {
-        const x = winBuf[n];
-        re += x * binCos[row + n];
-        im -= x * binSin[row + n];
+      let filtered = 0;
+      const baseIdx = pos + n * decimate;
+      for (let d = 0; d < decimate; d++) {
+        const idx = baseIdx + d;
+        const r0 = ch0[idx];
+        const r1 = stereo ? ch1[idx] : r0;
+        const s0 = Number.isFinite(r0) ? r0 : 0;
+        const s1 = Number.isFinite(r1) ? r1 : 0;
+        const s = stereo ? (s0 + s1) * 0.5 : s0;
+        filtered = aaLp.b0 * s + aaLp.b1 * x1 + aaLp.b2 * x2 - aaLp.a1 * y1 - aaLp.a2 * y2;
+        x2 = x1; x1 = s; y2 = y1; y1 = filtered;
       }
-      chroma[binPitchClass[b]] += Math.sqrt(re * re + im * im) * binWeight[b];
+      const wv = filtered * hann[n];
+      re[n] = wv;
+      im[n] = 0;
+      rms += wv * wv;
+    }
+
+    if (rms < 1e-5) continue;
+    fftInPlace(re, im);
+
+    // Frame Spectral Flatness Measure (SFM) across 65 Hz – 2000 Hz
+    let logPowerSum = 0;
+    let powerSum = 0;
+    for (let k = minBin; k <= maxBin; k++) {
+      const pwr = re[k] * re[k] + im[k] * im[k] + 1e-12;
+      logPowerSum += Math.log(pwr);
+      powerSum += pwr;
+    }
+    const geoMean = Math.exp(logPowerSum / numBins);
+    const arithMean = powerSum / numBins;
+    const frameSfm = clamp(geoMean / Math.max(1e-12, arithMean), 0, 1);
+    const frameTonality = clamp(1 - frameSfm, 0, 1);
+    const frameWeight = Math.sqrt(rms / winSize);
+
+    tonalityWeightedSum += frameTonality * frameWeight;
+    energyWeightSum += frameWeight;
+    activeFrames++;
+
+    // Down-weight broadband noise/percussion frames so tonal content dominates chroma
+    const chromaFrameGain = 0.2 + 0.8 * frameTonality;
+    for (let k = minBin; k <= maxBin; k++) {
+      const mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+      const bi = k - minBin;
+      chroma[binPc[bi]] += mag * binWeight[bi] * chromaFrameGain;
     }
   }
 
   let chromaSum = 0;
-  for (let i = 0; i < 12; i++) chromaSum += chroma[i];
-  if (chromaSum < 1e-6) {
-    return { musicalKey: 'Am', camelotKey: '8A', keyConfidence: 0.25 };
+  let chromaMax = 0;
+  for (let i = 0; i < 12; i++) {
+    chromaSum += chroma[i];
+    if (chroma[i] > chromaMax) chromaMax = chroma[i];
   }
 
+  const chromaProfile = new Float32Array(12);
+  if (chromaSum < 1e-6 || chromaMax < 1e-6 || activeFrames === 0) {
+    return {
+      musicalKey: 'Am',
+      camelotKey: '8A',
+      keyConfidence: 0.12,
+      chromaProfile,
+    };
+  }
+
+  // Normalized chroma profile [0..1] + Shannon entropy tonality
+  let entropy = 0;
   const chromaVec: number[] = new Array(12);
-  for (let i = 0; i < 12; i++) chromaVec[i] = chroma[i];
+  for (let i = 0; i < 12; i++) {
+    chromaProfile[i] = Number((chroma[i] / chromaMax).toFixed(4));
+    chromaVec[i] = chroma[i];
+    const p = chroma[i] / chromaSum;
+    if (p > 1e-9) entropy -= p * Math.log(p);
+  }
+  const normEntropy = clamp(entropy / Math.log(12), 0, 1);
+  const chromaConcentration = clamp(1 - normEntropy, 0, 1);
+  const meanFrameTonality =
+    energyWeightSum > 1e-9 ? clamp(tonalityWeightedSum / energyWeightSum, 0, 1) : 0;
+
   const chromaNorm = zNormalize(chromaVec);
 
   let bestScore = -Infinity;
@@ -851,13 +1363,20 @@ function detectKeyPcm(
   let bestIsMajor = false;
 
   for (let root = 0; root < 12; root++) {
-    let majScore = 0;
-    let minScore = 0;
+    let ksMaj = 0;
+    let ksMin = 0;
+    let tmMaj = 0;
+    let tmMin = 0;
     for (let i = 0; i < 12; i++) {
       const c = chromaNorm[(root + i) % 12];
-      majScore += c * MAJOR_NORM[i];
-      minScore += c * MINOR_NORM[i];
+      ksMaj += c * KS_MAJOR_NORM[i];
+      ksMin += c * KS_MINOR_NORM[i];
+      tmMaj += c * TEMP_MAJOR_NORM[i];
+      tmMin += c * TEMP_MINOR_NORM[i];
     }
+    const majScore = ksMaj * 0.52 + tmMaj * 0.48;
+    const minScore = ksMin * 0.52 + tmMin * 0.48;
+
     if (majScore > bestScore) {
       secondScore = bestScore;
       bestScore = majScore;
@@ -877,13 +1396,26 @@ function detectKeyPcm(
     }
   }
 
+  // Calibrated keyConfidence (0..1):
+  // Combines KS+Temperley correlation strength, winner-vs-runner-up margin,
+  // pitch-class concentration (1 - chroma entropy), and spectral tonality (1 - SFM).
+  const corrStrength = clamp((bestScore - 0.14) / 0.72, 0, 1);
   const margin = Math.max(0, bestScore - Math.max(0, secondScore));
-  const keyConfidence = Number(clamp(0.35 + bestScore * 0.45 + margin * 0.8, 0.1, 1).toFixed(2));
+  const marginStrength = clamp(margin / 0.24, 0, 1);
+  const harmonicClarity = clamp(chromaConcentration * 2.1, 0, 1);
+  const tonalGate = clamp(meanFrameTonality * 1.45, 0, 1);
+  const rawConf =
+    (corrStrength * 0.50 + marginStrength * 0.24 + harmonicClarity * 0.26) *
+    tonalGate *
+    (0.25 + 0.75 * harmonicClarity);
+
+  const keyConfidence = Number(clamp(rawConf, 0.04, 1).toFixed(3));
 
   return {
     musicalKey: `${NOTE_NAMES[bestRoot]}${bestIsMajor ? '' : 'm'}`,
     camelotKey: bestIsMajor ? CAMELOT_MAJOR[bestRoot] : CAMELOT_MINOR[bestRoot],
     keyConfidence,
+    chromaProfile,
   };
 }
 
@@ -910,10 +1442,7 @@ function extractSpectralWaveformPcm(
   }
 
   const blockSize = Math.max(1, Math.floor(length / bins));
-  // Full-bin peak stride (max 240 checks/bin) keeps O(1) cost on 60 MB WAVs
   const peakStep = Math.max(1, Math.floor(blockSize / 240));
-  // Contiguous full-bandwidth micro-window per bin preserves Nyquist >= 22.05 kHz
-  // so 2.4 kHz high-band crossover never aliases on long 44.1/48 kHz tracks
   const filterStep = sampleRate >= 44000 ? 2 : 1;
   const effSr = sampleRate / filterStep;
   const filterWindowLen = Math.min(blockSize, 420 * filterStep);
@@ -1026,8 +1555,8 @@ function extractSpectralWaveformPcm(
 }
 
 /**
- * Bar-aligned Energy, Sub-Bass (40–150Hz) and Dense Mid/Vocal (300Hz–3kHz)
- * Structure Analyzer -> Intro, Build-up, Drop, Breakdown, Outro.
+ * Wave-2 1-Bar Self-Similarity Matrix + Foote Gaussian Checkerboard Novelty Phrase Segmentation
+ * + Calibrated `vocalMidDensity` (300 Hz – 3.5 kHz ratio + 4-band Spectral Flatness).
  */
 function analyzeBarStructureAndVocalsPcm(
   ch0: Float32Array,
@@ -1041,6 +1570,8 @@ function analyzeBarStructureAndVocalsPcm(
   barEnergy: Float32Array;
   barBass: Float32Array;
   barVocal: Float32Array;
+  barCentroid: Float32Array;
+  barNovelty: Float32Array;
   structureSegments: StructureSegment[];
   phraseMarkers: PhraseMarker[];
 } {
@@ -1055,20 +1586,28 @@ function analyzeBarStructureAndVocalsPcm(
   const barEnergy = new Float32Array(numBars);
   const barBass = new Float32Array(numBars);
   const barVocal = new Float32Array(numBars);
+  const barCentroid = new Float32Array(numBars);
+  const barNovelty = new Float32Array(numBars);
 
   const sr = Math.max(8000, sampleRate);
-  const barSamples = Math.max(1, Math.floor(barSec * sr));
-  const stride = Math.max(2, Math.floor(barSamples / 900));
+  // Keep effSr ~ 11025 Hz (>= 10 kHz) so 300 Hz – 3.5 kHz vocal band & >= 3.5 kHz highs stay unaliased
+  const stride = Math.max(1, Math.floor(sr / 11025));
   const effSr = sr / stride;
 
-  // Sub-bass 40–150 Hz + Vocal/Dense Mid 300 Hz – 3 kHz filters
-  const subLp = makeButterworthLp(150, effSr);
+  // Sub-bass 40–140 Hz, Vocal/Dense Mid 300–3500 Hz, and 4 sub-band splits for Spectral Flatness
+  const subHp = makeButterworthHp(40, effSr);
+  const subLp = makeButterworthLp(140, effSr);
   const vocHp = makeButterworthHp(300, effSr);
-  const vocLp = makeButterworthLp(3000, effSr);
+  const vocLp = makeButterworthLp(Math.min(3500, effSr * 0.44), effSr);
+  const hiHp = makeButterworthHp(Math.min(3500, effSr * 0.42), effSr);
+
+  // 4 log-spaced crossovers inside 300 Hz – 3.5 kHz: [300-650], [650-1250], [1250-2200], [2200-3500]
+  const lpS1 = makeButterworthLp(650, effSr);
+  const lpS2 = makeButterworthLp(1250, effSr);
+  const lpS3 = makeButterworthLp(Math.min(2200, effSr * 0.42), effSr);
 
   let maxE = 0.0001;
   let maxB = 0.0001;
-  let maxV = 0.0001;
 
   for (let bar = 0; bar < numBars; bar++) {
     const startSec = firstDownbeatSec + bar * barSec;
@@ -1076,45 +1615,85 @@ function analyzeBarStructureAndVocalsPcm(
     const s1 = Math.min(totalLen, Math.floor((startSec + barSec) * sr));
     if (s1 <= s0 + 4) continue;
 
-    let sx1 = 0, sx2 = 0, sy1 = 0, sy2 = 0;
+    // Scan the entire 4-beat bar at exact effSr (zero beat-slice bias)
+    const barSamples = s1 - s0;
+    const scanStart = s0;
+    const scanEnd = s1;
+
+    let shx1 = 0, shx2 = 0, shy1 = 0, shy2 = 0;
+    let slx1 = 0, slx2 = 0, sly1 = 0, sly2 = 0;
     let vhx1 = 0, vhx2 = 0, vhy1 = 0, vhy2 = 0;
     let vlx1 = 0, vlx2 = 0, vly1 = 0, vly2 = 0;
+    let hhx1 = 0, hhx2 = 0, hhy1 = 0, hhy2 = 0;
+
+    let b1x1 = 0, b1x2 = 0, b1y1 = 0, b1y2 = 0;
+    let b2x1 = 0, b2x2 = 0, b2y1 = 0, b2y2 = 0;
+    let b3x1 = 0, b3x2 = 0, b3y1 = 0, b3y2 = 0;
 
     let fullSq = 0;
     let bassSq = 0;
     let vocSq = 0;
-    let vocAbsSum = 0;
-    let vocSustainedFrames = 0;
+    let hiSq = 0;
+    let s1Sq = 0;
+    let s2Sq = 0;
+    let s3Sq = 0;
+    let s4Sq = 0;
     let n = 0;
 
-    // 16 sub-blocks per bar to distinguish sustained vocals/leads from brief percussive snares
-    const subBlockLen = Math.max(1, Math.floor((s1 - s0) / (stride * 16)));
+    const subBlockLen = Math.max(1, Math.floor(barSamples / (stride * 16)));
     let curSubVocSq = 0;
     let curSubFullSq = 0;
     let curSubCount = 0;
+    let vocSustainedFrames = 0;
     let subBlockCount = 0;
 
-    for (let i = s0; i < s1; i += stride) {
+    for (let i = scanStart; i < scanEnd; i += stride) {
       const r0 = ch0[i];
       const r1 = stereo ? ch1[i] : r0;
       const sL = Number.isFinite(r0) ? r0 : 0;
       const sR = Number.isFinite(r1) ? r1 : 0;
       const m = stereo ? (sL + sR) * 0.5 : sL;
-      const center = m;
 
-      const subOut = subLp.b0 * m + subLp.b1 * sx1 + subLp.b2 * sx2 - subLp.a1 * sy1 - subLp.a2 * sy2;
-      sx2 = sx1; sx1 = m; sy2 = sy1; sy1 = subOut;
+      // Sub-bass 40–140 Hz
+      const sHp = subHp.b0 * m + subHp.b1 * shx1 + subHp.b2 * shx2 - subHp.a1 * shy1 - subHp.a2 * shy2;
+      shx2 = shx1; shx1 = m; shy2 = shy1; shy1 = sHp;
+      const subOut = subLp.b0 * sHp + subLp.b1 * slx1 + subLp.b2 * slx2 - subLp.a1 * sly1 - subLp.a2 * sly2;
+      slx2 = slx1; slx1 = sHp; sly2 = sly1; sly1 = subOut;
 
-      const vhOut = vocHp.b0 * center + vocHp.b1 * vhx1 + vocHp.b2 * vhx2 - vocHp.a1 * vhy1 - vocHp.a2 * vhy2;
-      vhx2 = vhx1; vhx1 = center; vhy2 = vhy1; vhy1 = vhOut;
+      // Vocal/Dense Mid 300 Hz – 3.5 kHz
+      const vHp = vocHp.b0 * m + vocHp.b1 * vhx1 + vocHp.b2 * vhx2 - vocHp.a1 * vhy1 - vocHp.a2 * vhy2;
+      vhx2 = vhx1; vhx1 = m; vhy2 = vhy1; vhy1 = vHp;
+      const vocOut = vocLp.b0 * vHp + vocLp.b1 * vlx1 + vocLp.b2 * vlx2 - vocLp.a1 * vly1 - vocLp.a2 * vly2;
+      vlx2 = vlx1; vlx1 = vHp; vly2 = vly1; vly1 = vocOut;
 
-      const vocOut = vocLp.b0 * vhOut + vocLp.b1 * vlx1 + vocLp.b2 * vlx2 - vocLp.a1 * vly1 - vocLp.a2 * vly2;
-      vlx2 = vlx1; vlx1 = vhOut; vly2 = vly1; vly1 = vocOut;
+      // High >= 3.5 kHz
+      const hiOut = hiHp.b0 * m + hiHp.b1 * hhx1 + hiHp.b2 * hhx2 - hiHp.a1 * hhy1 - hiHp.a2 * hhy2;
+      hhx2 = hhx1; hhx1 = m; hhy2 = hhy1; hhy1 = hiOut;
+
+      // 4 sub-bands inside vocal/mid band for Spectral Flatness Measure
+      const y1 = lpS1.b0 * vocOut + lpS1.b1 * b1x1 + lpS1.b2 * b1x2 - lpS1.a1 * b1y1 - lpS1.a2 * b1y2;
+      b1x2 = b1x1; b1x1 = vocOut; b1y2 = b1y1; b1y1 = y1;
+
+      const y2 = lpS2.b0 * vocOut + lpS2.b1 * b2x1 + lpS2.b2 * b2x2 - lpS2.a1 * b2y1 - lpS2.a2 * b2y2;
+      b2x2 = b2x1; b2x1 = vocOut; b2y2 = b2y1; b2y1 = y2;
+
+      const y3 = lpS3.b0 * vocOut + lpS3.b1 * b3x1 + lpS3.b2 * b3x2 - lpS3.a1 * b3y1 - lpS3.a2 * b3y2;
+      b3x2 = b3x1; b3x1 = vocOut; b3y2 = b3y1; b3y1 = y3;
+
+      const band1 = y1;
+      const band2 = y2 - y1;
+      const band3 = y3 - y2;
+      const band4 = vocOut - y3;
 
       fullSq += m * m;
       bassSq += subOut * subOut;
       vocSq += vocOut * vocOut;
-      vocAbsSum += vocOut < 0 ? -vocOut : vocOut;
+      hiSq += hiOut * hiOut;
+      s1Sq += band1 * band1;
+      s2Sq += band2 * band2;
+      s3Sq += band3 * band3;
+      s4Sq += band4 * band4;
+
       curSubVocSq += vocOut * vocOut;
       curSubFullSq += m * m;
       curSubCount++;
@@ -1123,7 +1702,7 @@ function analyzeBarStructureAndVocalsPcm(
       if (curSubCount >= subBlockLen) {
         const subVocRms = Math.sqrt(curSubVocSq / curSubCount);
         const subFullRms = Math.sqrt(curSubFullSq / curSubCount);
-        if (subVocRms > 0.018 && subVocRms / Math.max(1e-5, subFullRms) > 0.34) {
+        if (subVocRms > 0.014 && subVocRms / Math.max(1e-5, subFullRms) > 0.34) {
           vocSustainedFrames++;
         }
         subBlockCount++;
@@ -1137,136 +1716,283 @@ function analyzeBarStructureAndVocalsPcm(
     const eRms = Math.sqrt(fullSq * invN);
     const bRms = Math.sqrt(bassSq * invN);
     const vRms = Math.sqrt(vocSq * invN);
+    const hRms = Math.sqrt(hiSq * invN);
 
-    // Dense mid/vocal density combines band RMS, sustained occupancy across the bar, and low crest factor
-    const crest = vRms / Math.max(1e-5, vocAbsSum * invN); // smoother vocals have lower crest ~1.25–1.6
-    const crestFactor = clamp(1.9 - crest * 0.45, 0.35, 1.15);
+    // Spectral Flatness Measure across the 4 mid sub-bands (300Hz–3.5kHz)
+    const p1 = s1Sq * invN + 1e-10;
+    const p2 = s2Sq * invN + 1e-10;
+    const p3 = s3Sq * invN + 1e-10;
+    const p4 = s4Sq * invN + 1e-10;
+    const geoMid = Math.pow(p1 * p2 * p3 * p4, 0.25);
+    const arithMid = (p1 + p2 + p3 + p4) * 0.25;
+    const midSfm = clamp(geoMid / Math.max(1e-10, arithMid), 0, 1);
+    const midTonality = clamp(1 - midSfm, 0, 1);
+
+    // Mid-to-total energy ratio + tonality + sustained occupancy (absolute calibrated 0..1)
+    const midAmpRatio = clamp(vRms / Math.max(1e-5, eRms), 0, 1);
     const sustainedRatio = vocSustainedFrames / Math.max(1, subBlockCount);
-    const vocDensityRaw = vRms * (0.52 + 0.48 * sustainedRatio) * crestFactor;
+    const activeGate = eRms < 0.004 ? 0 : clamp((eRms - 0.004) / 0.02, 0, 1);
+    const vocalDensity = clamp(
+      midAmpRatio * (0.36 + 0.64 * midTonality) * (0.42 + 0.58 * sustainedRatio) * 1.42 * activeGate,
+      0,
+      1
+    );
+
+    // Normalized Spectral Centroid proxy across [Sub 40-140, Mid 300-3500, High >3500]
+    const lowMidRms = Math.sqrt(Math.max(0, fullSq - bassSq - vocSq - hiSq) * invN);
+    const totalBand = bRms + lowMidRms + vRms + hRms + 1e-6;
+    const centroid01 = clamp(
+      (bRms * 0.08 + lowMidRms * 0.28 + vRms * 0.66 + hRms * 1.0) / totalBand,
+      0,
+      1
+    );
 
     barEnergy[bar] = eRms;
     barBass[bar] = bRms;
-    barVocal[bar] = vocDensityRaw;
+    barVocal[bar] = Number(vocalDensity.toFixed(4));
+    barCentroid[bar] = Number(centroid01.toFixed(4));
 
     if (eRms > maxE) maxE = eRms;
     if (bRms > maxB) maxB = bRms;
-    if (vocDensityRaw > maxV) maxV = vocDensityRaw;
   }
 
   for (let bar = 0; bar < numBars; bar++) {
     barEnergy[bar] = clamp(barEnergy[bar] / maxE, 0, 1);
     barBass[bar] = clamp(barBass[bar] / maxB, 0, 1);
-    barVocal[bar] = clamp(barVocal[bar] / maxV, 0, 1);
   }
 
-  // Classify 4-bar blocks into Intro, Build-up, Drop, Breakdown, Outro
-  const blockBars = numBars >= 32 ? 4 : numBars >= 16 ? 2 : 1;
-  const numBlocks = Math.max(1, Math.ceil(numBars / blockBars));
-  const blkE = new Float32Array(numBlocks);
-  const blkB = new Float32Array(numBlocks);
-  const blkV = new Float32Array(numBlocks);
+  // Self-Similarity Matrix (RBF similarity on 1-bar feature vectors) + Foote Checkerboard Novelty
+  const kernelHalf = numBars >= 32 ? 4 : numBars >= 12 ? 2 : 1;
+  const kernelSigma = Math.max(0.85, kernelHalf * 0.6);
+  const invTwoSigSq = 1 / (2 * kernelSigma * kernelSigma);
+  const featSigmaSq = 0.22; // RBF width across [energy, sub-bass, centroid, vocalMidDensity]
 
-  let sumBlkE = 0;
-  for (let k = 0; k < numBlocks; k++) {
-    const b0 = k * blockBars;
-    const b1 = Math.min(numBars, b0 + blockBars);
-    let e = 0, b = 0, v = 0;
-    for (let i = b0; i < b1; i++) {
-      e += barEnergy[i];
-      b += barBass[i];
-      v += barVocal[i];
+  const barSim = (i: number, j: number): number => {
+    const de = (barEnergy[i] - barEnergy[j]) * 1.15;
+    const db = (barBass[i] - barBass[j]) * 1.25;
+    const dc = (barCentroid[i] - barCentroid[j]) * 0.85;
+    const dv = (barVocal[i] - barVocal[j]) * 0.75;
+    const distSq = de * de + db * db + dc * dc + dv * dv;
+    return Math.exp(-distSq / (2 * featSigmaSq));
+  };
+
+  let maxNovelty = 1e-6;
+  for (let b = kernelHalf; b <= numBars - kernelHalf; b++) {
+    let novSum = 0;
+    let wSum = 0;
+    for (let p = -kernelHalf; p < kernelHalf; p++) {
+      for (let q = -kernelHalf; q < kernelHalf; q++) {
+        const i = b + p;
+        const j = b + q;
+        if (i < 0 || i >= numBars || j < 0 || j >= numBars) continue;
+        const sameSide = (p < 0 && q < 0) || (p >= 0 && q >= 0);
+        const sign = sameSide ? 1 : -1;
+        const dist2 = (p + 0.5) * (p + 0.5) + (q + 0.5) * (q + 0.5);
+        const w = Math.exp(-dist2 * invTwoSigSq);
+        novSum += sign * w * barSim(i, j);
+        wSum += w;
+      }
     }
-    const cnt = Math.max(1, b1 - b0);
-    blkE[k] = e / cnt;
-    blkB[k] = b / cnt;
-    blkV[k] = v / cnt;
-    sumBlkE += blkE[k];
-  }
-
-  const meanBlkE = sumBlkE / numBlocks;
-  const dropThreshE = Math.max(0.56, meanBlkE * 1.04);
-  const dropThreshB = 0.46;
-
-  // Locate first and last Drop blocks
-  let firstDropBlk = -1;
-  let lastDropBlk = -1;
-  for (let k = 0; k < numBlocks; k++) {
-    if (blkE[k] >= dropThreshE && blkB[k] >= dropThreshB) {
-      if (firstDropBlk < 0) firstDropBlk = k;
-      lastDropBlk = k;
+    const nov = Math.max(0, novSum / Math.max(1e-6, wSum));
+    if (b < numBars) {
+      barNovelty[b] = nov;
+      if (nov > maxNovelty) maxNovelty = nov;
     }
   }
-  if (firstDropBlk < 0) {
-    // Fallback for ambient / acoustic tracks: peak energy block
-    let maxIdx = Math.floor(numBlocks * 0.3);
-    for (let k = 0; k < numBlocks; k++) {
-      if (blkE[k] > blkE[maxIdx]) maxIdx = k;
-    }
-    firstDropBlk = maxIdx;
-    lastDropBlk = Math.min(numBlocks - 1, Math.max(maxIdx, Math.floor(numBlocks * 0.75)));
+  for (let b = 0; b < numBars; b++) {
+    barNovelty[b] = Number(clamp(barNovelty[b] / maxNovelty, 0, 1).toFixed(4));
   }
 
-  const blkTypes: StructureSectionType[] = new Array(numBlocks);
-  for (let k = 0; k < numBlocks; k++) {
-    const e = blkE[k];
-    const b = blkB[k];
-    const nextE = k + 1 < numBlocks ? blkE[k + 1] : e;
-    const nextB = k + 1 < numBlocks ? blkB[k + 1] : b;
-    const prevE = k > 0 ? blkE[k - 1] : e;
+  // Phrase-Grid Quantized Boundary Detection (snaps SSM novelty peaks strictly to 4-bar phrases)
+  const phraseUnit = numBars >= 24 ? 4 : numBars >= 10 ? 2 : 1;
+  const boundaries: number[] = [0];
 
-    if (k < firstDropBlk) {
-      // Rising tension directly before first drop = build; otherwise clean intro
-      const risingIntoDrop =
-        (firstDropBlk - k <= 2 && (nextE > e + 0.08 || (e > prevE + 0.06 && b < dropThreshB))) ||
-        (k === firstDropBlk - 1 && firstDropBlk >= 2);
-      blkTypes[k] = risingIntoDrop ? 'build' : 'intro';
-    } else if (k > lastDropBlk) {
-      blkTypes[k] = 'outro';
-    } else {
-      if (e >= dropThreshE * 0.92 && b >= dropThreshB * 0.88) {
-        blkTypes[k] = 'drop';
-      } else if (nextE >= dropThreshE && nextB >= dropThreshB && nextE > e + 0.08) {
-        blkTypes[k] = 'build';
+  const pushBoundary = (barIdx: number): void => {
+    const snapped = Math.round(barIdx / phraseUnit) * phraseUnit;
+    if (snapped <= 0 || snapped >= numBars) return;
+    if (snapped - boundaries[boundaries.length - 1] < phraseUnit) return;
+    if (numBars - snapped < Math.min(phraseUnit, 2)) return;
+    boundaries.push(snapped);
+  };
+
+  // Detect peaks in Checkerboard Novelty + strong regime shifts at phrase-grid boundaries
+  for (let b = phraseUnit; b < numBars; b += phraseUnit) {
+    // Peak novelty within ±1 bar of the phrase boundary
+    let localNov = barNovelty[b];
+    if (b - 1 >= 0 && barNovelty[b - 1] > localNov) localNov = barNovelty[b - 1];
+    if (b + 1 < numBars && barNovelty[b + 1] > localNov) localNov = barNovelty[b + 1];
+
+    // Check if it is a local maximum across adjacent phrase steps
+    const prevNov = b - phraseUnit >= 0 ? barNovelty[b - phraseUnit] : 0;
+    const nextNov = b + phraseUnit < numBars ? barNovelty[b + phraseUnit] : 0;
+
+    // Also compute direct pre/post phrase energy & bass step for guaranteed drop/breakdown catch
+    const wLen = Math.min(phraseUnit, b, numBars - b);
+    let preE = 0, postE = 0, preB = 0, postB = 0;
+    for (let k = 0; k < wLen; k++) {
+      preE += barEnergy[b - wLen + k];
+      postE += barEnergy[b + k];
+      preB += barBass[b - wLen + k];
+      postB += barBass[b + k];
+    }
+    const dE = Math.abs(postE - preE) / Math.max(1, wLen);
+    const dB = Math.abs(postB - preB) / Math.max(1, wLen);
+
+    const isNoveltyPeak = localNov >= 0.34 && localNov >= prevNov * 0.92 && localNov >= nextNov * 0.92;
+    const isStrongRegimeStep = dE >= 0.24 || dB >= 0.28;
+    if (isNoveltyPeak || isStrongRegimeStep) {
+      pushBoundary(b);
+    }
+  }
+  if (boundaries[boundaries.length - 1] !== numBars) {
+    boundaries.push(numBars);
+  }
+
+  // Compute segment statistics between SSM phrase boundaries
+  interface RawSegment {
+    startBar: number;
+    endBar: number;
+    energy: number;
+    bass: number;
+    vocal: number;
+    centroid: number;
+    slope: number;
+  }
+
+  const rawSegs: RawSegment[] = [];
+  let sumTrackE = 0;
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const startBar = boundaries[i];
+    const endBar = boundaries[i + 1];
+    const lenBars = Math.max(1, endBar - startBar);
+    let e = 0, b = 0, v = 0, c = 0;
+    const midBar = startBar + Math.floor(lenBars * 0.5);
+    let firstHalfE = 0, firstCnt = 0;
+    let secondHalfE = 0, secondCnt = 0;
+    for (let k = startBar; k < endBar; k++) {
+      e += barEnergy[k];
+      b += barBass[k];
+      v += barVocal[k];
+      c += barCentroid[k];
+      if (k < midBar) {
+        firstHalfE += barEnergy[k];
+        firstCnt++;
       } else {
-        blkTypes[k] = 'breakdown';
+        secondHalfE += barEnergy[k];
+        secondCnt++;
+      }
+    }
+    const meanE = e / lenBars;
+    const slope =
+      firstCnt > 0 && secondCnt > 0 ? secondHalfE / secondCnt - firstHalfE / firstCnt : 0;
+    sumTrackE += meanE * lenBars;
+    rawSegs.push({
+      startBar,
+      endBar,
+      energy: meanE,
+      bass: b / lenBars,
+      vocal: v / lenBars,
+      centroid: c / lenBars,
+      slope,
+    });
+  }
+
+  const meanTrackE = sumTrackE / Math.max(1, numBars);
+  const dropThreshE = Math.max(0.54, meanTrackE * 1.02);
+  const dropThreshB = 0.44;
+  const isDropSegment = (s: RawSegment, relaxed = false): boolean => {
+    const eCut = relaxed ? dropThreshE * 0.90 : dropThreshE;
+    const bCut = relaxed ? dropThreshB * 0.85 : dropThreshB;
+    const fullDrop = s.energy >= eCut && s.bass >= bCut;
+    const peakBassClubDrop =
+      s.bass >= (relaxed ? 0.68 : 0.72) && s.energy >= Math.max(relaxed ? 0.34 : 0.36, meanTrackE * 0.76);
+    return fullDrop || peakBassClubDrop;
+  };
+
+  let firstDropIdx = -1;
+  let lastDropIdx = -1;
+  for (let i = 0; i < rawSegs.length; i++) {
+    if (isDropSegment(rawSegs[i], false)) {
+      if (firstDropIdx < 0) firstDropIdx = i;
+      lastDropIdx = i;
+    }
+  }
+  if (firstDropIdx < 0 && rawSegs.length > 0) {
+    let maxIdx = 0;
+    for (let i = 1; i < rawSegs.length; i++) {
+      if (rawSegs[i].energy > rawSegs[maxIdx].energy) maxIdx = i;
+    }
+    firstDropIdx = maxIdx;
+    lastDropIdx = maxIdx;
+  }
+
+  // Classify each SSM phrase segment into INTRO, BUILD, DROP, BREAKDOWN, OUTRO
+  const segTypes: StructureSectionType[] = new Array(rawSegs.length);
+  for (let i = 0; i < rawSegs.length; i++) {
+    const s = rawSegs[i];
+    const next = i + 1 < rawSegs.length ? rawSegs[i + 1] : null;
+    const prev = i > 0 ? rawSegs[i - 1] : null;
+
+    if (i < firstDropIdx) {
+      const directlyBeforeDrop = i === firstDropIdx - 1;
+      const risingTension =
+        s.slope > 0.08 ||
+        (next !== null && next.energy > s.energy + 0.14 && s.bass < dropThreshB && i > 0) ||
+        (directlyBeforeDrop && firstDropIdx >= 2 && s.energy > (prev?.energy ?? 0) + 0.06);
+      segTypes[i] = risingTension ? 'build' : 'intro';
+    } else if (i > lastDropIdx) {
+      segTypes[i] = 'outro';
+    } else {
+      if (isDropSegment(s, true)) {
+        segTypes[i] = 'drop';
+      } else if (
+        next !== null &&
+        isDropSegment(next, false) &&
+        (s.slope > 0.07 || (s.energy > 0.34 && s.centroid > 0.42))
+      ) {
+        segTypes[i] = 'build';
+      } else {
+        segTypes[i] = 'breakdown';
       }
     }
   }
 
   // Merge adjacent identical section types into clean StructureSegment[]
   const structureSegments: StructureSegment[] = [];
-  for (let k = 0; k < numBlocks; k++) {
-    const startBar = k * blockBars;
-    const endBar = Math.min(numBars, (k + 1) * blockBars);
-    const startSec = Number((firstDownbeatSec + startBar * barSec).toFixed(3));
-    const endSec = Number(Math.min(durationSec, firstDownbeatSec + endBar * barSec).toFixed(3));
-    const type = blkTypes[k];
+  for (let i = 0; i < rawSegs.length; i++) {
+    const s = rawSegs[i];
+    const type = segTypes[i];
+    const startSec = Number((firstDownbeatSec + s.startBar * barSec).toFixed(3));
+    const endSec = Number(Math.min(durationSec, firstDownbeatSec + s.endBar * barSec).toFixed(3));
 
     const last = structureSegments[structureSegments.length - 1];
     if (last && last.type === type) {
       const prevBars = Math.max(1, last.endBar - last.startBar);
-      const addBars = Math.max(1, endBar - startBar);
+      const addBars = Math.max(1, s.endBar - s.startBar);
       const tot = prevBars + addBars;
-      last.endBar = endBar;
+      last.endBar = s.endBar;
       last.endSec = endSec;
-      last.energy = Number(((last.energy * prevBars + blkE[k] * addBars) / tot).toFixed(3));
-      last.vocalDensity = Number(((last.vocalDensity * prevBars + blkV[k] * addBars) / tot).toFixed(3));
-      last.bassDensity = Number(((last.bassDensity * prevBars + blkB[k] * addBars) / tot).toFixed(3));
+      last.energy = Number(((last.energy * prevBars + s.energy * addBars) / tot).toFixed(3));
+      last.vocalDensity = Number(
+        ((last.vocalDensity * prevBars + s.vocal * addBars) / tot).toFixed(3)
+      );
+      last.bassDensity = Number(
+        ((last.bassDensity * prevBars + s.bass * addBars) / tot).toFixed(3)
+      );
     } else {
       structureSegments.push({
         startSec,
         endSec,
-        startBar,
-        endBar,
+        startBar: s.startBar,
+        endBar: s.endBar,
         type,
-        energy: Number(blkE[k].toFixed(3)),
-        vocalDensity: Number(blkV[k].toFixed(3)),
-        bassDensity: Number(blkB[k].toFixed(3)),
+        energy: Number(s.energy.toFixed(3)),
+        vocalDensity: Number(s.vocal.toFixed(3)),
+        bassDensity: Number(s.bass.toFixed(3)),
       });
     }
   }
 
-  // Convert structure segments to normalized PhraseMarkers for waveform UI overlays
   const phraseMarkers: PhraseMarker[] = structureSegments.map((seg) => ({
     pos01: clamp(seg.startSec / Math.max(1, durationSec), 0, 0.98),
     type: seg.type,
@@ -1278,6 +2004,8 @@ function analyzeBarStructureAndVocalsPcm(
     barEnergy,
     barBass,
     barVocal,
+    barCentroid,
+    barNovelty,
     structureSegments,
     phraseMarkers,
   };
@@ -1342,9 +2070,9 @@ function analyzeLoudnessPcm(
   const ha1 = (-2 * cosWh) / hA0;
   const ha2 = (1 - alphah) / hA0;
 
-  const alphaSub = 1 - Math.exp((-2 * Math.PI * 150) / effSr);
+  const alphaSub = 1 - Math.exp((-2 * Math.PI * 140) / effSr);
   const alphaVocLo = 1 - Math.exp((-2 * Math.PI * 300) / effSr);
-  const alphaVocHi = 1 - Math.exp((-2 * Math.PI * 3000) / effSr);
+  const alphaVocHi = 1 - Math.exp((-2 * Math.PI * 3500) / effSr);
 
   let sx1L = 0, sx2L = 0, sy1L = 0, sy2L = 0;
   let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
@@ -1492,9 +2220,6 @@ export function computeBandProfileFromSpectral(data: SpectralWaveformData): Deck
 
 /**
  * Computes EBU R128 LUFS Auto-Gain trim in dB with strict zero-clipping dual-track headroom.
- * - Target: -14 LUFS (gives >= 8 dB trim on hot -6 LUFS club WAV masters).
- * - True-Peak Ceiling: 0.0 dBTP default + clamp [-12, +6] dB so two overlapping tracks
- *   never overload the -0.5 dBFS Master Brickwall Limiter or distort transients.
  */
 export function normalizeLufsGainDb(
   integratedLufs: number,
@@ -1558,15 +2283,18 @@ export function runUnifiedTrackAnalysis(
 
   return {
     version: ANALYSIS_SCHEMA_VERSION,
+    analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
     bpm: Number.isFinite(grid.bpm) ? grid.bpm : 124,
     bpmConfidence: Number.isFinite(grid.confidence) ? grid.confidence : 0,
+    beatPhaseDriftMs: Number.isFinite(grid.beatPhaseDriftMs) ? grid.beatPhaseDriftMs : 0,
     barDurationSec: Number.isFinite(struct.barDurationSec) ? struct.barDurationSec : (60 / 124) * 4,
     firstDownbeatSec: Number.isFinite(grid.firstDownbeatSec) ? grid.firstDownbeatSec : 0,
     fadeOutStartSec: Number.isFinite(fadeOutStartSec) ? fadeOutStartSec : 0,
     durationSec: safeDur,
     musicalKey: key.musicalKey,
     camelotKey: key.camelotKey,
-    keyConfidence: Number.isFinite(key.keyConfidence) ? key.keyConfidence : 0.25,
+    keyConfidence: Number.isFinite(key.keyConfidence) ? key.keyConfidence : 0.15,
+    chromaProfile: key.chromaProfile,
     integratedLufs: loudness.integratedLufs,
     rmsDbfs: loudness.rmsDbfs,
     truePeakDbtp: loudness.truePeakDbtp,
@@ -1580,6 +2308,9 @@ export function runUnifiedTrackAnalysis(
     barEnergy: struct.barEnergy,
     barBass: struct.barBass,
     barVocal: struct.barVocal,
+    vocalMidDensity: struct.barVocal,
+    barCentroid: struct.barCentroid,
+    barNovelty: struct.barNovelty,
     spectral,
   };
 }

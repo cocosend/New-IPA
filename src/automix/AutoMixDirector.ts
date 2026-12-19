@@ -43,10 +43,16 @@ import {
   evaluateTransitionProfileFrame,
   getProfileBaseBars,
   getProfileDisplayName,
+  interpolateVocalPocketDb,
   resolveTempoGlideMode,
   type TempoGlideMode,
   type TransitionControlFrame,
 } from './TransitionProfiles';
+import {
+  computeBeatPhaseErrorMs,
+  PhaseLockServo,
+} from './PhaseLockServo';
+import type { SafetyLoopPlan } from './SafetyPhraseLoop';
 
 const FSM_CODE_MAP: Record<AutoMixFsmState, number> = {
   IDLE: 0,
@@ -152,6 +158,7 @@ export interface AutoMixHostBridge {
   ): boolean;
   pauseDeckAutomated(deckId: DeckId): void;
   engageAutoOutroLoop(deckId: DeckId, beats: number): void;
+  engageSafetyPhraseLoop(deckId: DeckId, plan: SafetyLoopPlan): boolean;
   releaseAutoOutroLoop(deckId: DeckId): void;
   resetDeckTransitionDsp(deckId: DeckId): void;
   onTransitionCompleted(srcId: DeckId, tgtId: DeckId): void;
@@ -197,10 +204,13 @@ export class AutoMixDirector {
   private mixTargetOrigBarSec = 2;
   private lastBarsElapsed = 0;
   private autoOutroLoopActive = false;
+  private safetyLoopPlan: SafetyLoopPlan | null = null;
+  private safetyLoopArmed = false;
 
   // Soft Takeover ownership bitmask (per-parameter, zero jump)
   private userOwnedMask = 0;
   private readonly takeoverLanesCache: SoftTakeoverLane[] = [];
+  private readonly phaseServo = new PhaseLockServo();
 
   // Preallocated zero-GC evaluation frame
   private readonly frame: TransitionControlFrame = {
@@ -210,6 +220,7 @@ export class AutoMixDirector {
     srcMidDb: 0,
     srcHighDb: 0,
     srcFilter01: 0.5,
+    srcPreSwapHpfHz: 20,
     srcVolScale: 1,
     srcDelaySend: 0,
     srcReverbSend: 0,
@@ -423,6 +434,7 @@ export class AutoMixDirector {
     if (this.fsmState === 'IDLE') return false;
 
     this.transitionEpoch++;
+    this.phaseServo.reset();
     this.core.clearTransitionAutomation();
     const prevState = this.fsmState;
     const audioNow = this.core.getCurrentAudioTime();
@@ -435,6 +447,8 @@ export class AutoMixDirector {
       this.host.releaseAutoOutroLoop(this.sourceDeck);
       this.autoOutroLoopActive = false;
     }
+    this.safetyLoopArmed = false;
+    this.safetyLoopPlan = null;
 
     const srcCh = this.core.getDeckChannel(this.sourceDeck);
     const tgtCh = this.core.getDeckChannel(this.targetDeck);
@@ -773,21 +787,33 @@ export class AutoMixDirector {
     this.mixTargetLaunchOffsetSec = exactEntryTrackSec;
     this.mixTargetOrigBarSec = tgtOrigBarSec;
     this.lastBarsElapsed = 0;
+    this.phaseServo.reset();
 
-    // Configure tempo-synced FX rack ahead of entry
+    // Configure tempo-synced Stereo Ping-Pong Tape Dub Delay + HPF-cleaned Reverb Wash ahead of entry
     const fxRack = this.core.getFxRack();
     if (fxRack) {
       fxRack.ensureReverbConnected();
       if (this.activeStyle === 'TENSION_EXIT') {
-        fxRack.setDubDelayProfile(srcBpmNow, this.dubBeatFraction, 0.66, 1750, audioNow);
+        fxRack.setDubDelayProfile(srcBpmNow, this.dubBeatFraction, 0.64, 4500, audioNow);
       } else {
-        fxRack.setDubDelayProfile(srcBpmNow, 0.75, 0.46, 1850, audioNow);
+        fxRack.setDubDelayProfile(srcBpmNow, 0.75, 0.46, 4500, audioNow);
       }
     }
 
-    // Protect outgoing track with quantized 8-beat outro loop if it would hit silence mid-blend
-    if (src.duration - srcTrackNow < this.mixDurationSec + 2.5 && src.loopBeats === 0) {
-      this.host.engageAutoOutroLoop(srcId, 8);
+    // Safety Phrase Loop: if outgoing track has a short/abrupt outro lacking 4–8 bars,
+    // arm a click-free crossfaded 4-bar instrumental loop so outgoing audio never drops into silence early.
+    this.safetyLoopPlan = plan.safetyLoop.required ? plan.safetyLoop : null;
+    this.safetyLoopArmed = false;
+    if (this.safetyLoopPlan && src.loopBeats === 0) {
+      if (srcTrackNow >= this.safetyLoopPlan.loopStartSec - 0.15) {
+        if (this.host.engageSafetyPhraseLoop(srcId, this.safetyLoopPlan)) {
+          this.autoOutroLoopActive = true;
+        }
+      } else {
+        this.safetyLoopArmed = true;
+      }
+    } else if (src.duration - srcTrackNow < this.mixDurationSec + 2.5 && src.loopBeats === 0) {
+      this.host.engageAutoOutroLoop(srcId, 16);
       this.autoOutroLoopActive = true;
     }
 
@@ -1018,12 +1044,44 @@ export class AutoMixDirector {
     planState.progress = p;
     planState.barsRemaining = Math.max(0, this.transitionBars - barsElapsed);
 
-    // Evaluate zero-allocation benchmark profile curves
+    // Latch armed Safety Phrase Loop right as outgoing playhead enters the clean 4-bar instrumental window
+    if (
+      this.safetyLoopArmed &&
+      !this.autoOutroLoopActive &&
+      this.safetyLoopPlan &&
+      srcChNow &&
+      srcDeck.isPlaying
+    ) {
+      const srcPlayPos = srcChNow.getPlayheadTime(win.audioNow);
+      if (
+        srcPlayPos >= this.safetyLoopPlan.loopStartSec + 0.04 ||
+        srcDeck.duration - srcPlayPos <= 1.25
+      ) {
+        this.safetyLoopArmed = false;
+        if (this.host.engageSafetyPhraseLoop(srcId, this.safetyLoopPlan)) {
+          this.autoOutroLoopActive = true;
+        }
+      }
+    }
+
+    // Evaluate zero-allocation benchmark profile curves + bar-accurate dynamic vocal Mid-pocket
     const dualVocalRisk =
       this.activePlan?.dualVocalRisk ??
       this.pairPlan?.avgDualVocalOverlap ??
       srcDeck.vocalPresence * tgtDeck.vocalPresence;
-    evaluateTransitionProfileFrame(this.activeStyle, p, swapFrac, dualVocalRisk, this.frame);
+    const dynamicPocketDb = interpolateVocalPocketDb(
+      this.activePlan?.vocalPocketDb,
+      this.lastBarsElapsed
+    );
+    evaluateTransitionProfileFrame(
+      this.activeStyle,
+      p,
+      swapFrac,
+      dualVocalRisk,
+      this.frame,
+      dynamicPocketDb,
+      this.transitionBars
+    );
     const f = this.frame;
 
     // Hardware lookahead scheduling segment [tStart, tEnd]
@@ -1123,7 +1181,11 @@ export class AutoMixDirector {
       structuralChange = true;
     }
 
-    // 1. C2 S-Curve Web Audio Tempo Glide + Micro-Phase PLL (strictly epoch + Soft Takeover guarded)
+    // 1. C2 S-Curve Web Audio Tempo Glide + Hardware-Clock Micro-Phase Lock Servo
+    // Active across CLUB_SWAP & HARMONIC_FLOW (including same-BPM mixes where tempoGlideMode === 'none')
+    let targetRatePlanned = this.mixTargetStartRate;
+    let sourceRatePlanned = this.mixSourceStartRate;
+
     if (this.tempoGlideMode !== 'none') {
       const nextP = clamp(
         (elapsed + (tEnd - win.audioNow)) / Math.max(1, this.mixDurationSec),
@@ -1132,21 +1194,16 @@ export class AutoMixDirector {
       );
       const glideNext = evaluateTempoGlideCurve(this.tempoGlideMode, nextP);
 
-      const targetRatePlanned = clamp(
+      targetRatePlanned = clamp(
         this.mixTargetStartRate + (this.mixTargetEndRate - this.mixTargetStartRate) * glideNext,
         0.88,
         1.12
       );
-      const sourceRatePlanned = clamp(
+      sourceRatePlanned = clamp(
         this.mixSourceStartRate * (targetRatePlanned / Math.max(0.5, this.mixTargetStartRate)),
         0.88,
         1.12
       );
-
-      let phaseErr = srcDeck.beatPhase - tgtDeck.beatPhase;
-      if (phaseErr > 0.5) phaseErr -= 1;
-      if (phaseErr < -0.5) phaseErr += 1;
-      const pllTrim = this.targetLaunched ? clamp(phaseErr * 0.016, -0.006, 0.006) : 0;
 
       if (!this.hasUserTakenOver('srcPitch')) {
         if (this.host.setDeckRateAutomated(srcId, sourceRatePlanned, tStart, tEnd, epoch)) {
@@ -1155,14 +1212,50 @@ export class AutoMixDirector {
           srcDeck.bpm = Number((srcDeck.originalBpm * sourceRatePlanned).toFixed(1));
         }
       }
+    }
 
-      if (this.targetLaunched && !this.hasUserTakenOver('tgtPitch')) {
-        const tgtWithPll = clamp(targetRatePlanned * (1 + pllTrim), 0.88, 1.12);
-        if (this.host.setDeckRateAutomated(tgtId, tgtWithPll, tStart, tEnd, epoch)) {
-          tgtDeck.rate = targetRatePlanned;
-          tgtDeck.pitchOffsetPercent = Number(((targetRatePlanned - 1) * 100).toFixed(2));
-          tgtDeck.bpm = Number((tgtDeck.originalBpm * targetRatePlanned).toFixed(1));
-        }
+    // Micro-Phase Lock Servo: prevents dual-kick flamming during 16/32-bar beatmatched blends
+    // Measures exact AudioContext-anchored playhead drift (> 3.5 ms deadband) and applies
+    // ultra-gentle ±0.15%–0.30% anti-click linear rate trim.
+    let servoTrim = 0;
+    const allowPhaseLock =
+      this.targetLaunched &&
+      this.activeStyle !== 'TENSION_EXIT' &&
+      srcDeck.isPlaying &&
+      tgtDeck.isPlaying &&
+      srcChNow !== null &&
+      tgtChNow !== null &&
+      !this.hasUserTakenOver('tgtPitch');
+
+    if (allowPhaseLock) {
+      const srcPlaySec = srcChNow.getPlayheadTime(win.audioNow);
+      const tgtPlaySec = tgtChNow.getPlayheadTime(win.audioNow);
+      const effectiveBpm = Math.max(60, srcDeck.originalBpm * sourceRatePlanned);
+      const phaseErrMs = computeBeatPhaseErrorMs(
+        srcPlaySec,
+        srcDeck.beatGridOffsetSec,
+        srcDeck.originalBpm,
+        tgtPlaySec,
+        tgtDeck.beatGridOffsetSec,
+        tgtDeck.originalBpm,
+        effectiveBpm
+      );
+      const servoOut = this.phaseServo.step(phaseErrMs, win.audioDt > 0 ? win.audioDt : 0.022);
+      servoTrim = servoOut.rateTrimRatio;
+    } else {
+      this.phaseServo.reset();
+    }
+
+    if (
+      this.targetLaunched &&
+      !this.hasUserTakenOver('tgtPitch') &&
+      (this.tempoGlideMode !== 'none' || Math.abs(servoTrim) > 1e-5)
+    ) {
+      const tgtWithServo = clamp(targetRatePlanned * (1 + servoTrim), 0.88, 1.12);
+      if (this.host.setDeckRateAutomated(tgtId, tgtWithServo, tStart, tEnd, epoch)) {
+        tgtDeck.rate = targetRatePlanned;
+        tgtDeck.pitchOffsetPercent = Number(((targetRatePlanned - 1) * 100).toFixed(2));
+        tgtDeck.bpm = Number((tgtDeck.originalBpm * targetRatePlanned).toFixed(1));
       }
     }
 
@@ -1206,11 +1299,21 @@ export class AutoMixDirector {
       this.host.setCrossfaderAutomated(xf, tStart, tEnd, epoch);
     }
 
-    // Tempo-synced Dub Delay & Reverb Wash sends
+    // Tempo-synced Stereo Ping-Pong Tape Dub Delay & HPF-cleaned Reverb Wash sends
     srcChNow?.setDelaySend(f.srcDelaySend, tStart);
     srcChNow?.setReverbSend(f.srcReverbSend, tStart);
     tgtChNow?.setDelaySend(f.tgtDelaySend, tStart);
     tgtChNow?.setReverbSend(f.tgtReverbSend, tStart);
+
+    // Sidechain-duck Reverb Wash tail slightly on incoming deck's kick attack so new kick stays crisp
+    const fxRackLive = this.core.getFxRack();
+    if (fxRackLive && this.targetLaunched && (f.srcReverbSend > 0.02 || f.tgtReverbSend > 0.02)) {
+      const kickAttackPulse = tgtDeck.beatPhase < 0.18 ? 1 - tgtDeck.beatPhase / 0.18 : 0;
+      const kickStrength = clamp(kickAttackPulse * 0.65 + tgtDeck.liveBands.low * 0.45, 0, 1);
+      fxRackLive.updateReverbDucking(kickStrength, tStart);
+    } else {
+      fxRackLive?.updateReverbDucking(0, tStart);
+    }
 
     // Release protective auto-outro loop cleanly during exit
     if (p > 0.88 && this.autoOutroLoopActive) {
@@ -1226,6 +1329,8 @@ export class AutoMixDirector {
         this.host.releaseAutoOutroLoop(srcId);
         this.autoOutroLoopActive = false;
       }
+      this.safetyLoopArmed = false;
+      this.safetyLoopPlan = null;
 
       srcDeck.isSync = false;
       tgtDeck.isSync = false;
@@ -1274,6 +1379,8 @@ export class AutoMixDirector {
       planState.barsRemaining = 0;
       planState.statusText = `COMPLETED · Deck ${tgtId} Live`;
       this.clearTakeoverMask(planState);
+      this.phaseServo.reset();
+      this.core.getFxRack()?.resetTransitionSends(win.audioNow);
       this.bassSwapExecuted = false;
       this.bassSwapScheduled = false;
       this.targetLaunched = false;
@@ -1301,5 +1408,7 @@ export class AutoMixDirector {
     this.tensionTargetScheduled = false;
     this.userOwnedMask = 0;
     this.takeoverLanesCache.length = 0;
+    this.safetyLoopArmed = false;
+    this.safetyLoopPlan = null;
   }
 }

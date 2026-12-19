@@ -41,7 +41,7 @@ export type AnalysisWorkerResponse = AnalyzePcmResponse;
 function collectSpectralTransferables(analysis?: UnifiedTrackAnalysis): Transferable[] {
   if (!analysis) return [];
   const s = analysis.spectral;
-  return [
+  const uniqueBuffers = new Set<ArrayBufferLike>([
     s.low.buffer,
     s.mid.buffer,
     s.high.buffer,
@@ -49,7 +49,12 @@ function collectSpectralTransferables(analysis?: UnifiedTrackAnalysis): Transfer
     analysis.barEnergy.buffer,
     analysis.barBass.buffer,
     analysis.barVocal.buffer,
-  ];
+    analysis.vocalMidDensity.buffer,
+    analysis.barCentroid.buffer,
+    analysis.barNovelty.buffer,
+    analysis.chromaProfile.buffer,
+  ]);
+  return Array.from(uniqueBuffers) as Transferable[];
 }
 
 self.onmessage = (event: MessageEvent<AnalysisWorkerRequest>) => {

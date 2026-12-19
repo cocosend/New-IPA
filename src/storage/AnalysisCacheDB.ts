@@ -1,10 +1,11 @@
 /**
- * ARTSS DJ CREATOR — Persistent IndexedDB Track Analysis Cache (Schema v3)
+ * ARTSS DJ CREATOR — Persistent IndexedDB Track Analysis Cache (Schema v6 / Wave 2)
  *
  * Keyed by fast deterministic content signature (size + lastModified +
  * FNV-1a 64-bit-equivalent hash of head/tail 16KB chunks).
- * Persists full Stage-2 Deep DSP Analysis (BPM, Beatgrid/Downbeat, Camelot Key,
- * LUFS/RMS Auto-Gain, Bar Energy/Bass/Vocal curves, Structure Map, Spectral Waveform).
+ * Enforces explicit `analysisSchemaVersion` validation: outdated cached records
+ * from older schemas are automatically invalidated and evicted without errors
+ * so Wave-2 DSP features recalculate cleanly on next access.
  */
 
 import type { DeckBandLevels, PhraseMarker, StructureSegment } from '../types';
@@ -19,12 +20,14 @@ const DB_VERSION = 1;
 const STORE_ANALYSIS = 'analysis';
 const MAX_STORED_RECORDS = 400;
 
-interface StoredAnalysisRecord {
+export interface StoredAnalysisRecord {
   signature: string;
   version: number;
+  analysisSchemaVersion: number;
   updatedAt: number;
   bpm: number;
   bpmConfidence: number;
+  beatPhaseDriftMs: number;
   barDurationSec: number;
   firstDownbeatSec: number;
   fadeOutStartSec: number;
@@ -32,6 +35,7 @@ interface StoredAnalysisRecord {
   musicalKey: string;
   camelotKey: string;
   keyConfidence: number;
+  chromaProfile: ArrayBuffer;
   integratedLufs: number;
   rmsDbfs: number;
   truePeakDbtp: number;
@@ -45,6 +49,8 @@ interface StoredAnalysisRecord {
   barEnergy: ArrayBuffer;
   barBass: ArrayBuffer;
   barVocal: ArrayBuffer;
+  barCentroid: ArrayBuffer;
+  barNovelty: ArrayBuffer;
   spectralBins: number;
   spectralAvgEnergy: number;
   spectralLow: ArrayBuffer;
@@ -88,16 +94,19 @@ function copyToBuffer(arr: Float32Array): ArrayBuffer {
   return out;
 }
 
-function serializeRecord(
+export function serializeAnalysisRecord(
   signature: string,
   analysis: UnifiedTrackAnalysis
 ): StoredAnalysisRecord {
+  const schemaVer = analysis.analysisSchemaVersion ?? ANALYSIS_SCHEMA_VERSION;
   return {
     signature,
-    version: analysis.version,
+    version: schemaVer,
+    analysisSchemaVersion: schemaVer,
     updatedAt: Date.now(),
     bpm: analysis.bpm,
     bpmConfidence: analysis.bpmConfidence,
+    beatPhaseDriftMs: analysis.beatPhaseDriftMs,
     barDurationSec: analysis.barDurationSec,
     firstDownbeatSec: analysis.firstDownbeatSec,
     fadeOutStartSec: analysis.fadeOutStartSec,
@@ -105,6 +114,7 @@ function serializeRecord(
     musicalKey: analysis.musicalKey,
     camelotKey: analysis.camelotKey,
     keyConfidence: analysis.keyConfidence,
+    chromaProfile: copyToBuffer(analysis.chromaProfile),
     integratedLufs: analysis.integratedLufs,
     rmsDbfs: analysis.rmsDbfs,
     truePeakDbtp: analysis.truePeakDbtp,
@@ -118,6 +128,8 @@ function serializeRecord(
     barEnergy: copyToBuffer(analysis.barEnergy),
     barBass: copyToBuffer(analysis.barBass),
     barVocal: copyToBuffer(analysis.barVocal),
+    barCentroid: copyToBuffer(analysis.barCentroid),
+    barNovelty: copyToBuffer(analysis.barNovelty),
     spectralBins: analysis.spectral.bins,
     spectralAvgEnergy: analysis.spectral.avgEnergy,
     spectralLow: copyToBuffer(analysis.spectral.low),
@@ -127,49 +139,70 @@ function serializeRecord(
   };
 }
 
-function deserializeRecord(rec: StoredAnalysisRecord): UnifiedTrackAnalysis | null {
-  if (!rec || rec.version !== ANALYSIS_SCHEMA_VERSION) return null;
+export function deserializeAnalysisRecord(
+  rec: Partial<StoredAnalysisRecord> | null | undefined
+): UnifiedTrackAnalysis | null {
   if (
-    !(rec.spectralLow instanceof ArrayBuffer) ||
-    !(rec.barEnergy instanceof ArrayBuffer) ||
-    !(rec.barBass instanceof ArrayBuffer) ||
-    !(rec.barVocal instanceof ArrayBuffer)
+    !rec ||
+    rec.analysisSchemaVersion !== ANALYSIS_SCHEMA_VERSION ||
+    rec.version !== ANALYSIS_SCHEMA_VERSION
   ) {
     return null;
   }
+  if (
+    !(rec.spectralLow instanceof ArrayBuffer) ||
+    !(rec.spectralMid instanceof ArrayBuffer) ||
+    !(rec.spectralHigh instanceof ArrayBuffer) ||
+    !(rec.spectralPeak instanceof ArrayBuffer) ||
+    !(rec.barEnergy instanceof ArrayBuffer) ||
+    !(rec.barBass instanceof ArrayBuffer) ||
+    !(rec.barVocal instanceof ArrayBuffer) ||
+    !(rec.barCentroid instanceof ArrayBuffer) ||
+    !(rec.barNovelty instanceof ArrayBuffer) ||
+    !(rec.chromaProfile instanceof ArrayBuffer)
+  ) {
+    return null;
+  }
+  const barVocal = new Float32Array(rec.barVocal);
   return {
     version: rec.version,
-    bpm: rec.bpm,
-    bpmConfidence: rec.bpmConfidence,
-    barDurationSec: rec.barDurationSec,
-    firstDownbeatSec: rec.firstDownbeatSec,
-    fadeOutStartSec: rec.fadeOutStartSec,
-    durationSec: rec.durationSec,
-    musicalKey: rec.musicalKey,
-    camelotKey: rec.camelotKey,
-    keyConfidence: rec.keyConfidence,
-    integratedLufs: rec.integratedLufs,
-    rmsDbfs: rec.rmsDbfs,
-    truePeakDbtp: rec.truePeakDbtp,
-    autoGainDb: rec.autoGainDb,
-    vocalPresence: rec.vocalPresence,
-    subEnergy: rec.subEnergy,
-    energyTag: rec.energyTag,
-    bandProfile: rec.bandProfile,
-    phraseMarkers: rec.phraseMarkers,
+    analysisSchemaVersion: rec.analysisSchemaVersion,
+    bpm: rec.bpm ?? 124,
+    bpmConfidence: rec.bpmConfidence ?? 0,
+    beatPhaseDriftMs: rec.beatPhaseDriftMs ?? 0,
+    barDurationSec: rec.barDurationSec ?? (60 / 124) * 4,
+    firstDownbeatSec: rec.firstDownbeatSec ?? 0,
+    fadeOutStartSec: rec.fadeOutStartSec ?? 0,
+    durationSec: rec.durationSec ?? 0,
+    musicalKey: rec.musicalKey ?? 'Am',
+    camelotKey: rec.camelotKey ?? '8A',
+    keyConfidence: rec.keyConfidence ?? 0.15,
+    chromaProfile: new Float32Array(rec.chromaProfile),
+    integratedLufs: rec.integratedLufs ?? -14,
+    rmsDbfs: rec.rmsDbfs ?? -14,
+    truePeakDbtp: rec.truePeakDbtp ?? -1,
+    autoGainDb: rec.autoGainDb ?? 0,
+    vocalPresence: rec.vocalPresence ?? 0.3,
+    subEnergy: rec.subEnergy ?? 0.4,
+    energyTag: rec.energyTag ?? 'MID',
+    bandProfile: rec.bandProfile ?? { low: 0.4, mid: 0.4, high: 0.35, full: 0.45 },
+    phraseMarkers: rec.phraseMarkers ?? [],
     structureSegments: rec.structureSegments ?? [],
     barEnergy: new Float32Array(rec.barEnergy),
     barBass: new Float32Array(rec.barBass),
-    barVocal: new Float32Array(rec.barVocal),
+    barVocal,
+    vocalMidDensity: barVocal,
+    barCentroid: new Float32Array(rec.barCentroid),
+    barNovelty: new Float32Array(rec.barNovelty),
     spectral: {
-      bins: rec.spectralBins,
+      bins: rec.spectralBins ?? 960,
       low: new Float32Array(rec.spectralLow),
       mid: new Float32Array(rec.spectralMid),
       high: new Float32Array(rec.spectralHigh),
       peak: new Float32Array(rec.spectralPeak),
-      duration: rec.durationSec,
-      avgEnergy: rec.spectralAvgEnergy,
-      energyTag: rec.energyTag,
+      duration: rec.durationSec ?? 0,
+      avgEnergy: rec.spectralAvgEnergy ?? 0.4,
+      energyTag: rec.energyTag ?? 'MID',
     },
   };
 }
@@ -220,25 +253,33 @@ export class AnalysisCacheDB {
   public async get(signature: string): Promise<UnifiedTrackAnalysis | null> {
     const hit = this.memCache.get(signature);
     if (hit) {
-      this.memCache.delete(signature);
-      this.memCache.set(signature, hit);
-      return hit;
+      if (hit.analysisSchemaVersion !== ANALYSIS_SCHEMA_VERSION) {
+        this.memCache.delete(signature);
+      } else {
+        this.memCache.delete(signature);
+        this.memCache.set(signature, hit);
+        return hit;
+      }
     }
 
     try {
       const db = await this.openDb();
-      const raw = await new Promise<StoredAnalysisRecord | null>((resolve, reject) => {
+      const raw = await new Promise<Partial<StoredAnalysisRecord> | null>((resolve, reject) => {
         const tx = db.transaction(STORE_ANALYSIS, 'readonly');
         const req = tx.objectStore(STORE_ANALYSIS).get(signature);
-        req.onsuccess = () => resolve((req.result as StoredAnalysisRecord | undefined) ?? null);
+        req.onsuccess = () =>
+          resolve((req.result as Partial<StoredAnalysisRecord> | undefined) ?? null);
         req.onerror = () => reject(req.error);
       });
       if (!raw) return null;
-      const parsed = deserializeRecord(raw);
+      const parsed = deserializeAnalysisRecord(raw);
       if (parsed) {
         this.putMemory(signature, parsed);
+        return parsed;
       }
-      return parsed;
+      // Outdated schema version or corrupt record -> evict cleanly so caller recalculates
+      void this.deleteRecord(db, signature);
+      return null;
     } catch {
       return null;
     }
@@ -248,7 +289,7 @@ export class AnalysisCacheDB {
     this.putMemory(signature, analysis);
     try {
       const db = await this.openDb();
-      const rec = serializeRecord(signature, analysis);
+      const rec = serializeAnalysisRecord(signature, analysis);
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_ANALYSIS, 'readwrite');
         tx.objectStore(STORE_ANALYSIS).put(rec);
@@ -258,6 +299,19 @@ export class AnalysisCacheDB {
       void this.pruneOldest(db);
     } catch {
       // Ignore quota or private-mode IDB failures gracefully
+    }
+  }
+
+  private async deleteRecord(db: IDBDatabase, signature: string): Promise<void> {
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_ANALYSIS, 'readwrite');
+        tx.objectStore(STORE_ANALYSIS).delete(signature);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // ignore
     }
   }
 

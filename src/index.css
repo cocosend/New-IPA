@@ -24,6 +24,8 @@
   --ar-high: 0;
   --ar-mix-blend: 0;
   --ar-swap-pulse: 0;
+  --ar-dominant-mix: 0;
+  --ar-accent-rgb: 59, 228, 245;
 }
 
 [data-skin="pure-white"] {
@@ -4178,14 +4180,14 @@ select {
   color: var(--text-muted);
 }
 
-/* Crossfade blend + Bass Swap pulse atmospheric layer */
+/* Crossfade blend + Bass Swap chromatic pulse + smooth Deck A -> B dominant palette handoff */
 .sc-ar-layer.is-blend {
   inset: 0;
   background:
-    radial-gradient(54% 44% at 32% 52%, color-mix(in srgb, var(--deck-a) 18%, transparent) 0%, transparent 70%),
-    radial-gradient(54% 44% at 68% 52%, color-mix(in srgb, var(--deck-b) 18%, transparent) 0%, transparent 70%),
-    radial-gradient(42% 30% at 50% 48%, rgba(255, 193, 69, 0.22) 0%, transparent 72%);
-  opacity: calc(var(--ar-mix-blend, 0) * 0.52 + var(--ar-swap-pulse, 0) * 0.48);
+    radial-gradient(54% 44% at 32% 52%, color-mix(in srgb, var(--deck-a) calc(22% - var(--ar-dominant-mix, 0) * 14%), transparent) 0%, transparent 70%),
+    radial-gradient(54% 44% at 68% 52%, color-mix(in srgb, var(--deck-b) calc(8% + var(--ar-dominant-mix, 0) * 14%), transparent) 0%, transparent 70%),
+    radial-gradient(40% 28% at 50% 48%, rgba(var(--ar-accent-rgb, 255, 193, 69), 0.24) 0%, transparent 72%);
+  opacity: calc(var(--ar-mix-blend, 0) * 0.50 + var(--ar-swap-pulse, 0) * 0.46);
   transform: translate3d(0, 0, 0);
 }
 
@@ -4201,7 +4203,7 @@ select {
 }
 
 .sc-app[data-mix-phase="swap"] .sc-center-column {
-  border-color: rgba(255, 193, 69, 0.44);
+  border-color: rgba(var(--ar-accent-rgb, 255, 193, 69), calc(0.28 + var(--ar-swap-pulse, 0) * 0.34));
 }
 
 /* PerformanceGuard Automatic Visual Tier Gating */

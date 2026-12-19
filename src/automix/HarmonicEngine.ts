@@ -1,7 +1,8 @@
 /**
- * ARTSS DJ CREATOR — Layer 1/2 Harmonic & Tempo Compatibility Engine (Zero DOM)
+ * ARTSS DJ CREATOR — Layer 1/2 Harmonic & Tempo Compatibility Engine V2 (Zero DOM)
  *
- * Full Camelot Wheel (1A–12B) relationship classifier + Beatmatch ratio solver.
+ * Full Camelot Wheel (1A–12B) relationship classifier with confidence-aware
+ * atonal/percussive neutral handling + Beatmatch ratio solver.
  */
 
 export type HarmonicRelation =
@@ -10,6 +11,7 @@ export type HarmonicRelation =
   | 'NEIGHBOR'
   | 'ENERGY_BOOST'
   | 'MODAL'
+  | 'ATONAL_NEUTRAL'
   | 'CLASH'
   | 'UNKNOWN';
 
@@ -38,6 +40,8 @@ export interface BeatmatchSolution {
   readonly octaveMultiplier: 0.5 | 1 | 2;
 }
 
+export const LOW_KEY_CONFIDENCE_THRESHOLD = 0.35;
+
 const clamp = (v: number, min: number, max: number): number =>
   v < min ? min : v > max ? max : v;
 
@@ -51,10 +55,40 @@ export function parseCamelotKey(code: string | undefined | null): ParsedCamelot 
   return { number: num, mode };
 }
 
+/**
+ * Evaluates harmonic compatibility between two Camelot keys.
+ * V2: Accepts optional `keyConfidenceA` / `keyConfidenceB` (0..1). When either track
+ * has low tonal confidence (< 0.35, e.g. atonal techno/percussion), classifies the pair
+ * as harmonically NEUTRAL instead of a false KEY CLASH.
+ */
 export function evaluateHarmonicPair(
   camA: string | undefined | null,
-  camB: string | undefined | null
+  camB: string | undefined | null,
+  keyConfidenceA?: number,
+  keyConfidenceB?: number
 ): HarmonicEvaluation {
+  const lowConfA =
+    typeof keyConfidenceA === 'number' &&
+    Number.isFinite(keyConfidenceA) &&
+    keyConfidenceA < LOW_KEY_CONFIDENCE_THRESHOLD;
+  const lowConfB =
+    typeof keyConfidenceB === 'number' &&
+    Number.isFinite(keyConfidenceB) &&
+    keyConfidenceB < LOW_KEY_CONFIDENCE_THRESHOLD;
+
+  if (lowConfA || lowConfB) {
+    return {
+      relation: 'ATONAL_NEUTRAL',
+      tag: 'NEUTRAL',
+      score: 0.76,
+      stepDistance: 1,
+      harmonicCost: 2.6,
+      compatible: true,
+      isClash: false,
+      label: 'ATONAL / PERCUSSIVE · NEUTRAL',
+    };
+  }
+
   const a = parseCamelotKey(camA);
   const b = parseCamelotKey(camB);
   if (!a || !b) {
@@ -115,7 +149,7 @@ export function evaluateHarmonicPair(
     };
   }
 
-  // +2 semitones / +2 wheel steps = classic club energy boost (+1 whole tone)
+  // +2 wheel steps = classic club energy lift (+1 whole tone)
   if (wheelDiff === 2 && sameMode) {
     return {
       relation: 'ENERGY_BOOST',
@@ -143,7 +177,6 @@ export function evaluateHarmonicPair(
     };
   }
 
-  // +7 on wheel = semitone lift (dramatic peak boost but harmonically tense in long blends)
   const stepDist = sameMode ? wheelDiff : wheelDiff + 1;
   return {
     relation: 'CLASH',

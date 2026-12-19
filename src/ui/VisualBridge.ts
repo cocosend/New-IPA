@@ -88,15 +88,73 @@ export class VisualBridge {
     return this.telemetry;
   }
 
-  public readDeckFrame(deckId: DeckId): Readonly<DeckVisualFrame> {
+  public getAudioClockTime(): number {
+    return this.engine.getCurrentAudioTime();
+  }
+
+  public get bassSwapDone(): boolean {
+    return this.telemetry[TelemetrySlot.MixAutoBassSwapDone] > 0.5;
+  }
+
+  /**
+   * Audio-Clock Interpolated Layer (60/120fps):
+   * Reads zero-allocation Float32Array telemetry and linearly extrapolates playhead,
+   * beatPhase, and jogAngle directly from `AudioContext.currentTime` between 22ms
+   * LookaheadScheduler ticks for subpixel ProMotion smoothness without jitter.
+   */
+  public readDeckFrame(deckId: DeckId, liveAudioTimeOverride?: number): Readonly<DeckVisualFrame> {
     const t = this.telemetry;
     const b = deckId === 'A' ? TelemetrySlot.DeckACurrentTime : TelemetrySlot.DeckBCurrentTime;
     const out = deckId === 'A' ? this.deckFrameA : this.deckFrameB;
-    out.currentTime = t[b];
-    out.duration = t[b + 1];
-    out.bpm = t[b + 2];
-    out.beatPhase = t[b + 3];
-    out.jogAngle = t[b + 4];
+
+    let currentTime = t[b];
+    const duration = t[b + 1];
+    const bpm = t[b + 2];
+    let beatPhase = t[b + 3];
+    let jogAngle = t[b + 4];
+    const isPlaying = t[b + 14] > 0.5;
+
+    const audioRunning = t[TelemetrySlot.AudioContextRunning] > 0.5;
+    if (isPlaying && audioRunning) {
+      const snapAudioTime = t[TelemetrySlot.AudioContextTime];
+      const liveAudioTime =
+        liveAudioTimeOverride !== undefined
+          ? liveAudioTimeOverride
+          : this.engine.getCurrentAudioTime();
+      const rawDt = liveAudioTime - snapAudioTime;
+      // Clamp extrapolation window to 55ms (~2.5 scheduler ticks) so resume/pause never overshoots
+      if (rawDt > 0.0001 && rawDt < 0.055) {
+        const deckSnap = this.engine.getReadOnlySnapshot().decks[deckId];
+        const effRate = Math.max(0, deckSnap.rate * deckSnap.motorSpeed);
+        if (effRate > 0.001) {
+          currentTime += rawDt * effRate;
+          if (
+            deckSnap.loopBeats > 0 &&
+            deckSnap.loopEndSec > deckSnap.loopStartSec + 0.05 &&
+            currentTime >= deckSnap.loopEndSec
+          ) {
+            const loopLen = deckSnap.loopEndSec - deckSnap.loopStartSec;
+            currentTime = deckSnap.loopStartSec + ((currentTime - deckSnap.loopStartSec) % loopLen);
+          } else if (duration > 0 && currentTime > duration) {
+            currentTime = duration;
+          }
+
+          if (bpm > 20) {
+            beatPhase = (beatPhase + rawDt * (bpm / 60)) % 1;
+            if (beatPhase < 0) beatPhase += 1;
+          }
+          // Standard 33⅓ RPM vinyl angular speed = 200 deg/sec
+          jogAngle = (jogAngle + rawDt * 200 * effRate) % 360;
+          if (jogAngle < 0) jogAngle += 360;
+        }
+      }
+    }
+
+    out.currentTime = currentTime;
+    out.duration = duration;
+    out.bpm = bpm;
+    out.beatPhase = beatPhase;
+    out.jogAngle = jogAngle;
     out.vuLevel = t[b + 5];
     out.bandLow = t[b + 6];
     out.bandMid = t[b + 7];
@@ -106,9 +164,24 @@ export class VisualBridge {
     out.stemBass = t[b + 11];
     out.stemVocals = t[b + 12];
     out.stemMusic = t[b + 13];
-    out.isPlaying = t[b + 14] > 0.5;
+    out.isPlaying = isPlaying;
     out.slipTime = t[b + 15];
     return out;
+  }
+
+  /**
+   * Computes circular beat-phase offset (-0.5..+0.5) from audio-clock interpolated frames
+   * so the Phase Meter glides smoothly at 60/120fps.
+   */
+  public computeInterpolatedSyncPhaseDelta(
+    frameA: Readonly<DeckVisualFrame>,
+    frameB: Readonly<DeckVisualFrame>
+  ): number {
+    if (!frameA.isPlaying || !frameB.isPlaying) return 0;
+    let delta = frameB.beatPhase - frameA.beatPhase;
+    if (delta > 0.5) delta -= 1;
+    else if (delta < -0.5) delta += 1;
+    return delta;
   }
 
   public get crossfader(): number {

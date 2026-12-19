@@ -17,6 +17,11 @@ import {
   initParamSafe,
   rampParamTarget,
 } from './dsp/audioParamRamp';
+import { WEBAUDIO_BUTTERWORTH_Q_DB } from './dsp/lr4IsolatorDsp';
+import {
+  MASTER_CEILING_MINUS_0_5_DBFS,
+  buildSoftClipWaveShaperCurve,
+} from './dsp/masterBusDsp';
 import masterWorkletUrl from './worklets/masterDsp.worklet.ts?worker&url';
 
 export interface MasterMeteringTelemetry {
@@ -47,7 +52,7 @@ interface WorkletPcmMsg {
 
 type WorkletInboundMsg = WorkletMeterMsg | WorkletPcmMsg;
 
-export const MASTER_CEILING_LINEAR = 0.9440608762859234; // Strictly -0.5 dBFS
+export const MASTER_CEILING_LINEAR = MASTER_CEILING_MINUS_0_5_DBFS; // Strictly -0.5 dBFS
 const MASTER_NOMINAL_INPUT_GAIN = 0.86;
 
 const registeredContexts = new WeakSet<AudioContext>();
@@ -63,7 +68,9 @@ export class MasterBusChain {
   private readonly toneLowShelf: BiquadFilterNode;
   private readonly toneHighShelf: BiquadFilterNode;
   private readonly fallbackBusComp: DynamicsCompressorNode;
+  private readonly fallbackSaturator: WaveShaperNode;
   private readonly fallbackLimiter: DynamicsCompressorNode;
+  private readonly fallbackCeilingTrim: GainNode;
   private readonly splitter: ChannelSplitterNode;
 
   private workletNode: AudioWorkletNode | null = null;
@@ -94,11 +101,11 @@ export class MasterBusChain {
     this.input = track(ctx.createGain());
     initParamSafe(this.input.gain, MASTER_NOMINAL_INPUT_GAIN, now);
 
-    // 1. HPF DC & Sub-Sonic Rumble Filter (28 Hz, Butterworth Q = 0.7071)
+    // 1. HPF DC & Sub-Sonic Rumble Filter (28 Hz, exact Butterworth Q_dB = -3.0103 dB)
     this.dcHighpass = track(ctx.createBiquadFilter());
     this.dcHighpass.type = 'highpass';
     initParamSafe(this.dcHighpass.frequency, 28, now);
-    initParamSafe(this.dcHighpass.Q, Math.SQRT1_2, now);
+    initParamSafe(this.dcHighpass.Q, WEBAUDIO_BUTTERWORTH_Q_DB, now);
 
     // Subtle master bus character shelves
     this.toneLowShelf = track(ctx.createBiquadFilter());
@@ -111,20 +118,27 @@ export class MasterBusChain {
     initParamSafe(this.toneHighShelf.frequency, 11500, now);
     initParamSafe(this.toneHighShelf.gain, 0.4, now);
 
-    // Native fallback bus compressor + brickwall limiter (disconnected cleanly when AudioWorklet attaches)
+    // Native fallback chain: Bus Glue Comp -> Analog Soft-Knee WaveShaper -> Brickwall Limiter -> -0.5 dBFS Trim
     this.fallbackBusComp = track(ctx.createDynamicsCompressor());
     initParamSafe(this.fallbackBusComp.threshold, -12, now);
     initParamSafe(this.fallbackBusComp.knee, 8, now);
     initParamSafe(this.fallbackBusComp.ratio, 2.6, now);
     initParamSafe(this.fallbackBusComp.attack, 0.012, now);
-    initParamSafe(this.fallbackBusComp.release, 0.14, now);
+    initParamSafe(this.fallbackBusComp.release, 0.145, now);
+
+    this.fallbackSaturator = track(ctx.createWaveShaper());
+    this.fallbackSaturator.curve = buildSoftClipWaveShaperCurve(2048, 1.15);
+    this.fallbackSaturator.oversample = '2x';
 
     this.fallbackLimiter = track(ctx.createDynamicsCompressor());
     initParamSafe(this.fallbackLimiter.threshold, -1.0, now);
     initParamSafe(this.fallbackLimiter.knee, 0, now);
     initParamSafe(this.fallbackLimiter.ratio, 20, now);
     initParamSafe(this.fallbackLimiter.attack, 0.001, now);
-    initParamSafe(this.fallbackLimiter.release, 0.06, now);
+    initParamSafe(this.fallbackLimiter.release, 0.065, now);
+
+    this.fallbackCeilingTrim = track(ctx.createGain());
+    initParamSafe(this.fallbackCeilingTrim.gain, MASTER_CEILING_LINEAR, now);
 
     // Stereo Master Analysers (L/R)
     this.splitter = track(ctx.createChannelSplitter(2));
@@ -141,12 +155,14 @@ export class MasterBusChain {
       .connect(this.toneLowShelf)
       .connect(this.toneHighShelf)
       .connect(this.fallbackBusComp)
-      .connect(this.fallbackLimiter);
+      .connect(this.fallbackSaturator)
+      .connect(this.fallbackLimiter)
+      .connect(this.fallbackCeilingTrim);
 
-    this.fallbackLimiter.connect(this.splitter);
+    this.fallbackCeilingTrim.connect(this.splitter);
     this.splitter.connect(this.analyserL, 0);
     this.splitter.connect(this.analyserR, 1);
-    this.fallbackLimiter.connect(ctx.destination);
+    this.fallbackCeilingTrim.connect(ctx.destination);
   }
 
   public async attachWorklet(): Promise<boolean> {
@@ -204,7 +220,9 @@ export class MasterBusChain {
       rampParamTarget(this.input.gain, 0.0001, now, now, 0.006);
       this.toneHighShelf.disconnect();
       this.fallbackBusComp.disconnect();
+      this.fallbackSaturator.disconnect();
       this.fallbackLimiter.disconnect();
+      this.fallbackCeilingTrim.disconnect();
       this.toneHighShelf.connect(node);
       node.connect(this.splitter);
       node.connect(this.ctx.destination);
@@ -224,10 +242,10 @@ export class MasterBusChain {
     const now = this.ctx.currentTime;
     const cfg =
       profile === 'warm'
-        ? { lowDb: 1.4, highDb: -0.3, thresh: -12.0, ratio: 2.8, makeup: 0.9 }
+        ? { lowDb: 1.4, highDb: -0.3, thresh: -12.0, ratio: 2.8, makeup: 0.9, satDrive: 1.4 }
         : profile === 'flat'
-          ? { lowDb: 0.0, highDb: 0.0, thresh: -10.0, ratio: 1.9, makeup: 0.3 }
-          : { lowDb: 0.9, highDb: 0.5, thresh: -11.5, ratio: 2.6, makeup: 0.8 };
+          ? { lowDb: 0.0, highDb: 0.0, thresh: -10.0, ratio: 1.9, makeup: 0.3, satDrive: 0.55 }
+          : { lowDb: 0.9, highDb: 0.5, thresh: -11.5, ratio: 2.6, makeup: 0.8, satDrive: 1.15 };
 
     rampParamTarget(this.toneLowShelf.gain, cfg.lowDb, now, now, 0.025);
     rampParamTarget(this.toneHighShelf.gain, cfg.highDb, now, now, 0.025);
@@ -237,14 +255,17 @@ export class MasterBusChain {
       const pThresh = p.get('compThresholdDb');
       const pRatio = p.get('compRatio');
       const pMakeup = p.get('compMakeupDb');
+      const pSat = p.get('satDrive');
       const pCeil = p.get('ceiling');
       if (pThresh) rampParamTarget(pThresh, cfg.thresh, now, now, 0.025);
       if (pRatio) rampParamTarget(pRatio, cfg.ratio, now, now, 0.025);
       if (pMakeup) rampParamTarget(pMakeup, cfg.makeup, now, now, 0.025);
+      if (pSat) rampParamTarget(pSat, cfg.satDrive, now, now, 0.025);
       if (pCeil) rampParamTarget(pCeil, MASTER_CEILING_LINEAR, now, now, 0.015);
     } else {
       rampParamTarget(this.fallbackBusComp.threshold, cfg.thresh, now, now, 0.025);
       rampParamTarget(this.fallbackBusComp.ratio, cfg.ratio, now, now, 0.025);
+      this.fallbackSaturator.curve = buildSoftClipWaveShaperCurve(2048, cfg.satDrive);
     }
   }
 

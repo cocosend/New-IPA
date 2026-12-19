@@ -43,6 +43,8 @@ export class PerformanceGuard {
   private slowStreak = 0;
   private smoothStreak = 0;
   private waveformSurfaceCount = 0;
+  private visibleSurfaceCountVal = 0;
+  private domWritesPerSecVal = 0;
 
   constructor(forceMobile?: boolean) {
     this.isMobileDevice = forceMobile ?? detectIsMobileOrIos();
@@ -53,21 +55,52 @@ export class PerformanceGuard {
     return this.currentTier;
   }
 
+  /**
+   * Step 8 Hard DPR Caps:
+   * - ultra: <= 2.0 (1.75 on mobile/iOS to avoid 3x Retina GPU overdraw)
+   * - balanced: <= 1.5
+   * - eco: <= 1.0
+   */
   public get maxDpr(): number {
     if (this.currentTier === 'eco') {
-      return this.isMobileDevice ? 1.15 : 1.25;
+      return 1.0;
     }
     if (this.currentTier === 'balanced') {
-      return this.isMobileDevice ? 1.5 : 1.75;
+      return 1.5;
     }
-    // Ultra: crisp Retina clarity without wasteful 3x overdraw fillrate
     return this.isMobileDevice ? 1.75 : 2.0;
+  }
+
+  public get activeDpr(): number {
+    const rawDpr =
+      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    return Number(Math.min(rawDpr, this.maxDpr).toFixed(2));
   }
 
   public get enableBloom(): boolean {
     return this.currentTier !== 'eco';
   }
 
+  /**
+   * Physics / Spectral layer cadence (30–60fps adapted by PerformanceGuard):
+   * - ultra: ~60fps (16ms)
+   * - balanced: ~45fps (22ms)
+   * - eco: ~30fps (33ms)
+   */
+  public get physicsIntervalMs(): number {
+    if (this.currentTier === 'eco') return 33;
+    if (this.currentTier === 'balanced') return 22;
+    return 16;
+  }
+
+  /**
+   * DOM Telemetry Layer cadence (strictly <= 15 Hz):
+   * - ultra: 68ms (~14.7 Hz)
+   * - balanced: 88ms (~11.4 Hz)
+   * - eco: 115ms (~8.7 Hz)
+   */
   public get uiSyncIntervalMs(): number {
     if (this.currentTier === 'eco') return 115;
     if (this.currentTier === 'balanced') return 88;
@@ -83,6 +116,10 @@ export class PerformanceGuard {
   }
 
   public get avgRenderWorkMs(): number {
+    return this.ewmaWorkMs;
+  }
+
+  public get renderWorkMs(): number {
     return this.ewmaWorkMs;
   }
 
@@ -102,6 +139,22 @@ export class PerformanceGuard {
 
   public setActiveWaveformSurfaceCount(count: number): void {
     this.waveformSurfaceCount = Math.max(0, count | 0);
+  }
+
+  public get domWritesPerSec(): number {
+    return this.domWritesPerSecVal;
+  }
+
+  public setDomWritesPerSec(writesPerSec: number): void {
+    this.domWritesPerSecVal = Math.max(0, Math.round(writesPerSec));
+  }
+
+  public get visibleSurfaceCount(): number {
+    return this.visibleSurfaceCountVal;
+  }
+
+  public setVisibleSurfaceCount(count: number): void {
+    this.visibleSurfaceCountVal = Math.max(0, count | 0);
   }
 
   public shouldDrawJogRing(): boolean {

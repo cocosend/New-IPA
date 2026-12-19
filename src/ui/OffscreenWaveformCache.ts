@@ -400,7 +400,8 @@ export class DeckRgbWaveformRenderer {
   public draw(
     deck: DeckRuntimeState,
     spec: SpectralWaveformData | null,
-    mixAuto?: MixAutoPlanState
+    mixAuto?: MixAutoPlanState,
+    liveCurrentTimeSec?: number
   ): void {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -411,9 +412,10 @@ export class DeckRgbWaveformRenderer {
     this.ensureCache(deck.hasTrack ? spec : null, deck.phraseMarkers);
 
     const dur = deck.duration > 0.01 ? deck.duration : 1;
-    const progress01 = deck.hasTrack ? Math.max(0, Math.min(1, deck.currentTime / dur)) : 0;
-    // Quantize to half-pixel resolution so paused tracks skip redundant repaints completely
-    const progressBin = Math.round(progress01 * this.cssW * 2);
+    const playTimeSec = liveCurrentTimeSec !== undefined ? liveCurrentTimeSec : deck.currentTime;
+    const progress01 = deck.hasTrack ? Math.max(0, Math.min(1, playTimeSec / dur)) : 0;
+    // Quantize to device-pixel subpixel resolution for 60/120fps glass-smooth scrolling (0 work when paused)
+    const progressBin = Math.round(progress01 * this.cssW * Math.max(2, this.dpr * 2));
     const loopHash =
       deck.loopBeats > 0
         ? (Math.round(deck.loopStartSec * 20) * 131 + Math.round(deck.loopEndSec * 20)) | 0

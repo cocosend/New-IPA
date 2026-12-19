@@ -32,8 +32,16 @@ import {
   scheduleLinearSegment,
 } from './dsp/audioParamRamp';
 
-const CROSSOVER_LOW_MID_HZ = 250;
-const CROSSOVER_MID_HIGH_HZ = 2500;
+import {
+  ISOLATOR_CROSSOVER_LOW_MID_HZ,
+  ISOLATOR_CROSSOVER_MID_HIGH_HZ,
+  WEBAUDIO_ALLPASS_BUTTERWORTH_Q,
+  WEBAUDIO_BUTTERWORTH_Q_DB,
+} from './dsp/lr4IsolatorDsp';
+import { buildCrossfadedLoopBuffer } from '../automix/SafetyPhraseLoop';
+
+const CROSSOVER_LOW_MID_HZ = ISOLATOR_CROSSOVER_LOW_MID_HZ;
+const CROSSOVER_MID_HIGH_HZ = ISOLATOR_CROSSOVER_MID_HIGH_HZ;
 const STEM_NAMES: readonly StemName[] = ['drums', 'bass', 'vocals', 'music'];
 
 export type DeckAutomatableParam = 'low' | 'mid' | 'high' | 'filter' | 'volume' | 'rate';
@@ -105,6 +113,8 @@ export class DeckAudioChannel {
   private loopEnabled = false;
   private loopStartSec = 0;
   private loopEndSec = 0;
+  private safetyLoopBuf: AudioBuffer | null = null;
+  private safetyLoopActive = false;
 
   // Real-time Vinyl Jog & Waveform Scratch Engine (low-RAM 2.0s reverse window, 0-click de-click crossfades)
   private readonly scratchAuditionGain: GainNode;
@@ -134,9 +144,9 @@ export class DeckAudioChannel {
     high: 1,
   };
   private lastLpfHz = 20000;
-  private lastLpfQ = Math.SQRT1_2;
+  private lastLpfQ = WEBAUDIO_BUTTERWORTH_Q_DB;
   private lastHpfHz = 20;
-  private lastHpfQ = Math.SQRT1_2;
+  private lastHpfQ = WEBAUDIO_BUTTERWORTH_Q_DB;
   private automationEpoch = 0;
   private userTakeoverMask = 0;
   private readonly meterOut: DeckMeterSnapshot = {
@@ -176,7 +186,7 @@ export class DeckAudioChannel {
     const makeBiquad = (
       type: BiquadFilterType,
       freq: number,
-      q = Math.SQRT1_2,
+      q = WEBAUDIO_BUTTERWORTH_Q_DB,
       gainDb = 0
     ): BiquadFilterNode => {
       const f = trackNode(ctx.createBiquadFilter());
@@ -193,21 +203,23 @@ export class DeckAudioChannel {
     this.trimGain = makeGain(1.0);
     this.input.connect(this.trimGain);
 
-    // 2. Phase-Coherent 4th-Order Linkwitz-Riley (LR24) 3-Band Isolator EQ
-    const lowLp1 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ);
-    const lowLp2 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ);
-    const lowPhaseAlign = makeBiquad('allpass', CROSSOVER_MID_HIGH_HZ);
+    // 2. Phase-Coherent 4th-Order Linkwitz-Riley (LR4, 24 dB/oct) 3-Band Isolator EQ
+    // Web Audio LP/HP interpret Q in dB -> WEBAUDIO_BUTTERWORTH_Q_DB (-3.0103 dB = linear 1/sqrt(2));
+    // Web Audio Allpass interprets Q linearly -> WEBAUDIO_ALLPASS_BUTTERWORTH_Q (0.7071).
+    const lowLp1 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const lowLp2 = makeBiquad('lowpass', CROSSOVER_LOW_MID_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const lowPhaseAlign = makeBiquad('allpass', CROSSOVER_MID_HIGH_HZ, WEBAUDIO_ALLPASS_BUTTERWORTH_Q);
     this.isoLowGain = makeGain(1.0);
 
-    const midHighHp1 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ);
-    const midHighHp2 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ);
+    const midHighHp1 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const midHighHp2 = makeBiquad('highpass', CROSSOVER_LOW_MID_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
 
-    const midLp1 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ);
-    const midLp2 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ);
+    const midLp1 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const midLp2 = makeBiquad('lowpass', CROSSOVER_MID_HIGH_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
     this.isoMidGain = makeGain(1.0);
 
-    const highHp1 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ);
-    const highHp2 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ);
+    const highHp1 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const highHp2 = makeBiquad('highpass', CROSSOVER_MID_HIGH_HZ, WEBAUDIO_BUTTERWORTH_Q_DB);
     this.isoHighGain = makeGain(1.0);
 
     this.isoSum = makeGain(1.0);
@@ -238,8 +250,8 @@ export class DeckAudioChannel {
     this.isoSum.connect(this.stemBypassGain).connect(this.stemPostMerge);
 
     // 4. Smooth Dual-Filter Bipolar Color Filter (series LPF + HPF — never switches filter type!)
-    this.colorLpf = makeBiquad('lowpass', 20000, Math.SQRT1_2);
-    this.colorHpf = makeBiquad('highpass', 20, Math.SQRT1_2);
+    this.colorLpf = makeBiquad('lowpass', 20000, WEBAUDIO_BUTTERWORTH_Q_DB);
+    this.colorHpf = makeBiquad('highpass', 20, WEBAUDIO_BUTTERWORTH_Q_DB);
 
     // 5. Send FX (Pre-fader Dub Delay & Reverb Wash)
     this.delaySend = makeGain(0);
@@ -294,9 +306,9 @@ export class DeckAudioChannel {
       return g;
     };
 
-    // Bass stem (LR24 <= 195 Hz)
-    const bassLp1 = addF('lowpass', 195, Math.SQRT1_2);
-    const bassLp2 = addF('lowpass', 195, Math.SQRT1_2);
+    // Bass stem (LR4 <= 195 Hz, exact Butterworth Q_dB)
+    const bassLp1 = addF('lowpass', 195, WEBAUDIO_BUTTERWORTH_Q_DB);
+    const bassLp2 = addF('lowpass', 195, WEBAUDIO_BUTTERWORTH_Q_DB);
     this.isoSum.connect(bassLp1).connect(bassLp2).connect(this.stemBandGains.bass).connect(this.stemSumGain);
 
     // Drums stem (kick punch + snare snap + hi-hat air)
@@ -304,22 +316,22 @@ export class DeckAudioChannel {
     const drumsKickTrim = addG(0.92);
     const drumsSnapBp = addF('bandpass', 2350, 1.35);
     const drumsSnapTrim = addG(0.45);
-    const drumsHiHp = addF('highpass', 6200, Math.SQRT1_2);
+    const drumsHiHp = addF('highpass', 6200, WEBAUDIO_BUTTERWORTH_Q_DB);
     this.isoSum.connect(drumsLowBp).connect(drumsKickTrim).connect(this.stemBandGains.drums);
     this.isoSum.connect(drumsSnapBp).connect(drumsSnapTrim).connect(this.stemBandGains.drums);
     this.isoSum.connect(drumsHiHp).connect(this.stemBandGains.drums);
     this.stemBandGains.drums.connect(this.stemSumGain);
 
     // Vocals stem
-    const vocHp = addF('highpass', 250, Math.SQRT1_2);
+    const vocHp = addF('highpass', 250, WEBAUDIO_BUTTERWORTH_Q_DB);
     const vocBp = addF('bandpass', 1520, 0.68);
     const vocFocus = addF('peaking', 2750, 1.1, 2.0);
     this.isoSum.connect(vocHp).connect(vocBp).connect(vocFocus).connect(this.stemBandGains.vocals).connect(this.stemSumGain);
 
     // Music stem
-    const musHp = addF('highpass', 210, Math.SQRT1_2);
+    const musHp = addF('highpass', 210, WEBAUDIO_BUTTERWORTH_Q_DB);
     const musDip = addF('peaking', 1420, 0.78, -5.0);
-    const musLp = addF('lowpass', 8200, Math.SQRT1_2);
+    const musLp = addF('lowpass', 8200, WEBAUDIO_BUTTERWORTH_Q_DB);
     this.isoSum.connect(musHp).connect(musDip).connect(musLp).connect(this.stemBandGains.music).connect(this.stemSumGain);
 
     this.stemSumGain.connect(this.stemPostMerge);
@@ -341,6 +353,8 @@ export class DeckAudioChannel {
     this.loopEnabled = false;
     this.loopStartSec = 0;
     this.loopEndSec = buffer ? buffer.duration : 0;
+    this.safetyLoopBuf = null;
+    this.safetyLoopActive = false;
   }
 
   /**
@@ -507,13 +521,13 @@ export class DeckAudioChannel {
     this.lastIsoLinear.high = 1.0;
 
     cancelAndRampTo(this.colorLpf.frequency, 20000, now, dur, t, this.lastLpfHz);
-    cancelAndRampTo(this.colorLpf.Q, Math.SQRT1_2, now, dur, t, this.lastLpfQ);
+    cancelAndRampTo(this.colorLpf.Q, WEBAUDIO_BUTTERWORTH_Q_DB, now, dur, t, this.lastLpfQ);
     cancelAndRampTo(this.colorHpf.frequency, 20, now, dur, t, this.lastHpfHz);
-    cancelAndRampTo(this.colorHpf.Q, Math.SQRT1_2, now, dur, t, this.lastHpfQ);
+    cancelAndRampTo(this.colorHpf.Q, WEBAUDIO_BUTTERWORTH_Q_DB, now, dur, t, this.lastHpfQ);
     this.lastLpfHz = 20000;
-    this.lastLpfQ = Math.SQRT1_2;
+    this.lastLpfQ = WEBAUDIO_BUTTERWORTH_Q_DB;
     this.lastHpfHz = 20;
-    this.lastHpfQ = Math.SQRT1_2;
+    this.lastHpfQ = WEBAUDIO_BUTTERWORTH_Q_DB;
 
     cancelAndRampTo(this.delaySend.gain, 0, now, dur, t, this.lastDelaySend);
     cancelAndRampTo(this.reverbSend.gain, 0, now, dur, t, this.lastReverbSend);
@@ -884,10 +898,132 @@ export class DeckAudioChannel {
     this.loopStartSec = this.loopEnabled ? Math.max(0, loopStartSec) : 0;
     this.loopEndSec = this.loopEnabled ? Math.min(dur, loopEndSec) : dur;
 
-    if (this.activeSource && this.buffer) {
+    if (!this.loopEnabled && this.safetyLoopActive) {
+      this.releaseSeamlessSafetyLoop();
+      return;
+    }
+
+    if (this.activeSource && this.buffer && !this.safetyLoopActive) {
       this.activeSource.loop = true;
       this.activeSource.loopStart = this.loopStartSec;
       this.activeSource.loopEnd = this.loopEndSec;
+    }
+  }
+
+  /**
+   * Engages a click-free crossfaded Safety Phrase Loop over [loopStartSec, loopEndSec).
+   * Pre-bakes a compact equal-power seam-crossfaded AudioBuffer slice so every loop wrap
+   * is completely free of clicks/pops while keeping sample-anchored playhead phase locked.
+   */
+  public engageSeamlessSafetyLoop(
+    loopStartSec: number,
+    loopEndSec: number,
+    crossfadeMs = 18,
+    exactSwitchAudioTime?: number
+  ): boolean {
+    const buf = this.buffer;
+    if (!buf || buf.duration <= 0.5) return false;
+
+    const dur = buf.duration;
+    const safeStart = Math.max(0, Math.min(dur - 0.5, loopStartSec));
+    const safeEnd = Math.max(safeStart + 0.4, Math.min(dur, loopEndSec));
+    const loopLen = safeEnd - safeStart;
+    if (loopLen < 0.4) return false;
+
+    const chCount = Math.min(2, buf.numberOfChannels);
+    const srcChannels: Float32Array[] = [];
+    for (let c = 0; c < chCount; c++) {
+      srcChannels.push(buf.getChannelData(c));
+    }
+
+    const baked = buildCrossfadedLoopBuffer(
+      srcChannels,
+      buf.sampleRate,
+      safeStart,
+      safeEnd,
+      crossfadeMs
+    );
+    const frameCount = baked.channels[0]?.length ?? 0;
+    if (frameCount < 64) return false;
+
+    const loopBuf = this.ctx.createBuffer(chCount, frameCount, buf.sampleRate);
+    for (let c = 0; c < chCount; c++) {
+      loopBuf.copyToChannel(
+        new Float32Array(
+          baked.channels[c].buffer as ArrayBuffer,
+          baked.channels[c].byteOffset,
+          baked.channels[c].length
+        ),
+        c
+      );
+    }
+
+    this.safetyLoopBuf = loopBuf;
+    this.safetyLoopActive = true;
+    this.loopEnabled = true;
+    this.loopStartSec = safeStart;
+    this.loopEndSec = safeEnd;
+
+    if (!this.isPlaying) {
+      return true;
+    }
+
+    const now = this.ctx.currentTime;
+    const switchAt = Math.max(now, exactSwitchAudioTime ?? now);
+    const liveTrackPos = this.getPlayheadTime(switchAt);
+    const liveRate = this.getInstantPlaybackRate(switchAt);
+
+    // Phase-match entry offset inside the baked crossfaded loop slice
+    const rawRel = liveTrackPos - safeStart;
+    const wrappedRel = ((rawRel % loopLen) + loopLen) % loopLen;
+    const safeOffset = Math.max(0, Math.min(Math.max(0, loopBuf.duration - 0.01), wrappedRel));
+
+    const prevSrc = this.activeSource;
+    const prevGain = this.activeSourceGain;
+
+    const nextSrc = this.ctx.createBufferSource();
+    nextSrc.buffer = loopBuf;
+    nextSrc.loop = true;
+    nextSrc.loopStart = 0;
+    nextSrc.loopEnd = loopBuf.duration;
+    initParamSafe(nextSrc.playbackRate, liveRate, switchAt);
+
+    const nextGain = this.ctx.createGain();
+    const xfadeSec = 0.012;
+    scheduleLinearSegment(nextGain.gain, 0.0001, 1.0, now, switchAt, switchAt + xfadeSec);
+
+    nextSrc.connect(nextGain).connect(this.input);
+    nextSrc.start(switchAt, safeOffset);
+
+    // De-click crossfade out the previous voice seamlessly across the same 12ms window
+    declickStopAndDisconnectVoice(prevSrc, prevGain, now, switchAt, xfadeSec);
+
+    this.activeSource = nextSrc;
+    this.activeSourceGain = nextGain;
+    this.anchorTrackSec = safeStart + wrappedRel;
+    this.anchorCtxTime = switchAt;
+    this.rampStartCtxTime = 0;
+    this.rampEndCtxTime = 0;
+    this.currentPlaybackRate = liveRate;
+    return true;
+  }
+
+  /**
+   * Releases the temporary click-free Safety Phrase Loop buffer and restores normal loop bounds.
+   */
+  public releaseSeamlessSafetyLoop(): void {
+    const wasActive = this.safetyLoopActive;
+    this.safetyLoopActive = false;
+    this.safetyLoopBuf = null;
+    this.loopEnabled = false;
+    this.loopStartSec = 0;
+    this.loopEndSec = this.buffer ? this.buffer.duration : 0;
+
+    if (wasActive && this.isPlaying && this.buffer) {
+      const now = this.ctx.currentTime;
+      const resumePos = this.getPlayheadTime(now);
+      const rate = this.getInstantPlaybackRate(now);
+      this.startPlayback(resumePos, rate, false, 0, this.buffer.duration, now);
     }
   }
 
@@ -983,20 +1119,26 @@ export class DeckAudioChannel {
     const pos = Math.max(0, Math.min(1, sliderPos01));
     const deadband = 0.025;
     if (Math.abs(pos - 0.5) <= deadband) {
-      return { lpHz: 20000, lpQ: Math.SQRT1_2, hpHz: 20, hpQ: Math.SQRT1_2 };
+      return {
+        lpHz: 20000,
+        lpQ: WEBAUDIO_BUTTERWORTH_Q_DB,
+        hpHz: 20,
+        hpQ: WEBAUDIO_BUTTERWORTH_Q_DB,
+      };
     }
     if (pos < 0.5) {
       const norm = Math.max(0, Math.min(1, pos / (0.5 - deadband)));
       const qCurve = Math.pow(Math.sin(norm * Math.PI), 0.85);
-      const q = 0.78 + 1.55 * qCurve;
+      // Smooth Web Audio LP resonance in dB: flat Butterworth (-3.01 dB) -> musical club sweep (+5.4 dB)
+      const qDb = WEBAUDIO_BUTTERWORTH_Q_DB + 8.4 * qCurve;
       const lpHz = normalizedToLogHz(norm, 38, 19000);
-      return { lpHz, lpQ: q, hpHz: 20, hpQ: Math.SQRT1_2 };
+      return { lpHz, lpQ: qDb, hpHz: 20, hpQ: WEBAUDIO_BUTTERWORTH_Q_DB };
     }
     const norm = Math.max(0, Math.min(1, (pos - (0.5 + deadband)) / (0.5 - deadband)));
     const qCurve = Math.pow(Math.sin(norm * Math.PI), 0.85);
-    const q = 0.78 + 1.55 * qCurve;
+    const qDb = WEBAUDIO_BUTTERWORTH_Q_DB + 8.4 * qCurve;
     const hpHz = normalizedToLogHz(norm, 24, 13500);
-    return { lpHz: 20000, lpQ: Math.SQRT1_2, hpHz, hpQ: q };
+    return { lpHz: 20000, lpQ: WEBAUDIO_BUTTERWORTH_Q_DB, hpHz, hpQ: qDb };
   }
 
   /**
@@ -1230,6 +1372,8 @@ export class DeckAudioChannel {
     this.stopScratch();
     this.buffer = null;
     this.revScratchBuf = null;
+    this.safetyLoopBuf = null;
+    this.safetyLoopActive = false;
     this.isPlaying = false;
     disconnectNodesSafe(this.ownedNodes);
     this.ownedNodes.length = 0;

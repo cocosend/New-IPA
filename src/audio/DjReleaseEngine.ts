@@ -51,10 +51,15 @@ export interface EngineDiagnostics {
   readonly transitionEpoch: number;
   readonly autoMixFsmState: string;
   readonly performanceTier: PerformanceTier;
+  readonly currentTier: PerformanceTier;
+  readonly activeDpr: number;
+  readonly renderWorkMs: number;
+  readonly domWritesPerSec: number;
   readonly avgFrameIntervalMs: number;
   readonly avgRenderWorkMs: number;
   readonly estimatedFps: number;
   readonly waveformCacheSurfaces: number;
+  readonly visibleSurfaceCount: number;
 }
 
 const STEM_NAMES: readonly StemName[] = ['drums', 'bass', 'vocals', 'music'];
@@ -70,6 +75,7 @@ interface QueueEntry {
   bpm?: number;
   energy?: number;
   camelotKey?: string;
+  keyConfidence?: number;
 }
 
 interface MacroSavedSnapshot {
@@ -228,9 +234,24 @@ export class DjReleaseEngine {
         deck.loopBeats = beats;
         this.syncLoopBoundsToCore(deckId);
       },
+      engageSafetyPhraseLoop: (deckId, plan) => {
+        const deck = this._state.decks[deckId];
+        const ch = this.core.getDeckChannel(deckId);
+        if (!ch || !deck.hasTrack) return false;
+        this.loopOriginSec[deckId] = plan.loopStartSec;
+        deck.loopBeats = plan.loopBeats;
+        deck.loopStartSec = plan.loopStartSec;
+        deck.loopEndSec = plan.loopEndSec;
+        return ch.engageSeamlessSafetyLoop(
+          plan.loopStartSec,
+          plan.loopEndSec,
+          plan.crossfadeMs
+        );
+      },
       releaseAutoOutroLoop: (deckId) => {
         const deck = this._state.decks[deckId];
         deck.loopBeats = 0;
+        this.core.getDeckChannel(deckId)?.releaseSeamlessSafetyLoop();
         this.syncLoopBoundsToCore(deckId);
       },
       resetDeckTransitionDsp: (deckId) => {
@@ -288,20 +309,33 @@ export class DjReleaseEngine {
   }
 
   /**
+   * Read-only live AudioContext.currentTime for 60/120fps subpixel visual interpolation.
+   */
+  public getCurrentAudioTime(): number {
+    return this.core.getCurrentAudioTime();
+  }
+
+  /**
    * Lightweight hidden read-only diagnostics getter (zero UI clutter):
    * exposes scheduler jitter, active WAV RAM buffers, transitionEpoch, AudioContext state,
-   * EMA frame time, and automatic PerformanceGuard tier.
+   * EMA frame time, renderWorkMs, domWritesPerSec, activeDpr, and automatic PerformanceGuard tier.
    */
   public getDiagnostics(): Readonly<EngineDiagnostics> {
+    const workMs = Number(performanceGuard.renderWorkMs.toFixed(2));
     return {
       audioCore: this.core.getDiagnostics(),
       transitionEpoch: this.director.getTransitionEpoch(),
       autoMixFsmState: this.director.getFsmState(),
       performanceTier: performanceGuard.tier,
+      currentTier: performanceGuard.tier,
+      activeDpr: performanceGuard.activeDpr,
+      renderWorkMs: workMs,
+      domWritesPerSec: performanceGuard.domWritesPerSec,
       avgFrameIntervalMs: Number(performanceGuard.avgFrameIntervalMs.toFixed(2)),
-      avgRenderWorkMs: Number(performanceGuard.avgRenderWorkMs.toFixed(2)),
+      avgRenderWorkMs: workMs,
       estimatedFps: performanceGuard.estimatedFps,
       waveformCacheSurfaces: performanceGuard.activeWaveformSurfaces,
+      visibleSurfaceCount: performanceGuard.visibleSurfaceCount,
     };
   }
 
@@ -1393,7 +1427,12 @@ export class DjReleaseEngine {
       return;
     }
 
-    const match = evaluateHarmonicPair(dA.camelotKey, dB.camelotKey);
+    const match = evaluateHarmonicPair(
+      dA.camelotKey,
+      dB.camelotKey,
+      this.analysisCache.A?.keyConfidence,
+      this.analysisCache.B?.keyConfidence
+    );
     sc.harmonyScore = Math.round(match.score * 100);
     this.director.refreshRecommendation(ma);
 
@@ -1532,6 +1571,7 @@ export class DjReleaseEngine {
         entry.bpm = analysis.bpm;
         entry.energy = analysis.bandProfile.full;
         entry.camelotKey = analysis.camelotKey;
+        entry.keyConfidence = analysis.keyConfidence;
         const ext = entry.file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
         this.emitTrackAnalyzed(entry.file, {
           format: ext,
@@ -1736,10 +1776,16 @@ export class DjReleaseEngine {
         ? this._state.decks[standbyDeck].camelotKey
         : this._state.decks[activeDeck].camelotKey) || '8A';
 
+    const anchorDeckKeyConf =
+      this._state.decks[standbyDeck].camelotKey && this._state.decks[standbyDeck].camelotKey !== '--'
+        ? this.analysisCache[standbyDeck]?.keyConfidence
+        : this.analysisCache[activeDeck]?.keyConfidence;
+
     const ordered = sortQueueSmartOrder(tail, {
       bpm: anchorBpm,
       energy: anchorEnergy,
       camelotKey: anchorKey,
+      keyConfidence: anchorDeckKeyConf,
     });
     this.liveQueueFiles = [...head, ...ordered];
   }
@@ -1764,7 +1810,13 @@ export class DjReleaseEngine {
       (this._state.decks[standbyDeck].hasTrack ? this._state.decks[standbyDeck].camelotKey : undefined);
     const liveKey = this._state.decks[activeDeck].camelotKey;
     if (liveKey && liveKey !== '--' && as.nextCamelotKey && as.nextCamelotKey !== '--') {
-      as.nextCompatibilityTag = evaluateHarmonicPair(liveKey, as.nextCamelotKey).tag;
+      const nextConf = nextEntry?.keyConfidence ?? this.analysisCache[standbyDeck]?.keyConfidence;
+      as.nextCompatibilityTag = evaluateHarmonicPair(
+        liveKey,
+        as.nextCamelotKey,
+        this.analysisCache[activeDeck]?.keyConfidence,
+        nextConf
+      ).tag;
     } else {
       as.nextCompatibilityTag = undefined;
     }

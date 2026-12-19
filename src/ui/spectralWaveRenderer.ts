@@ -16,6 +16,10 @@ import {
 // Reusable main-thread scratch typed arrays (ZERO per-frame heap allocations)
 const WAVE_BANDS_SCRATCH = new Float32Array(4);
 const WAVE_RGB_SCRATCH = new Uint8ClampedArray(3);
+const LIVE_BLEND_LABELS: readonly string[] = Array.from(
+  { length: 101 },
+  (_, pct) => `LIVE BLEND · ${pct}%`
+);
 
 class SizedCanvas {
   protected canvas: HTMLCanvasElement;
@@ -93,6 +97,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
   private lastActive = false;
   private lastProgressQ = -1;
   private lastPhaseQ = 9999;
+  private lastSwapPulseQ = 0;
 
   public override invalidate(): void {
     super.invalidate();
@@ -369,22 +374,28 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     state: DjEngineState,
     specA: SpectralWaveformData | null,
     specB: SpectralWaveformData | null,
-    skin: HardwareSkinSpec
+    skin: HardwareSkinSpec,
+    bassSwapImpulse = 0,
+    interpolatedPhaseDelta?: number
   ): void {
-    if (!this.ctx || this.w < 40 || this.h < 30) return;
+    if (!this.ctx || this.w < 20 || this.h < 20) return;
 
     this.ensureStaticLayer(state, specA, specB, skin);
 
     const ma = state.mixAuto;
     const bothPlaying = state.decks.A.isPlaying && state.decks.B.isPlaying;
-    const progressQ = Math.round(ma.progress * 240);
-    const phaseQ = bothPlaying ? Math.round(state.syncPhaseDelta * 40) : 9999;
+    const phaseDelta =
+      interpolatedPhaseDelta !== undefined ? interpolatedPhaseDelta : state.syncPhaseDelta;
+    const progressQ = Math.round(ma.progress * 320);
+    const phaseQ = bothPlaying ? Math.round(phaseDelta * 64) : 9999;
+    const swapPulseQ = Math.round(Math.max(0, Math.min(1, bassSwapImpulse)) * 32);
 
     if (
       !this.dirty &&
       ma.active === this.lastActive &&
       progressQ === this.lastProgressQ &&
-      phaseQ === this.lastPhaseQ
+      phaseQ === this.lastPhaseQ &&
+      swapPulseQ === this.lastSwapPulseQ
     ) {
       return;
     }
@@ -393,6 +404,7 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     this.lastActive = ma.active;
     this.lastProgressQ = progressQ;
     this.lastPhaseQ = phaseQ;
+    this.lastSwapPulseQ = swapPulseQ;
 
     const ctx = this.ctx;
     const w = this.w;
@@ -420,14 +432,14 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
       ctx.globalAlpha = 1;
     }
 
-    // 3. Dual-deck beat-phase convergence micro-gauge
+    // 3. Dual-deck beat-phase convergence micro-gauge (60/120fps audio-clock interpolated)
     if (bothPlaying) {
       const midX = w * 0.5;
       const gaugeW = Math.min(84, blendW * 0.44);
       const halfG = gaugeW * 0.5;
       const gaugeY = 8.5;
-      const isLocked = Math.abs(state.syncPhaseDelta) < 0.06;
-      const shiftPx = state.syncPhaseDelta * gaugeW;
+      const isLocked = Math.abs(phaseDelta) < 0.06;
+      const shiftPx = phaseDelta * gaugeW;
 
       ctx.strokeStyle = skin.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)';
       ctx.lineWidth = 1.5;
@@ -453,17 +465,37 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
       ctx.fillRect(pipBx - 1.5, gaugeY - 3, 3, 6);
     }
 
-    // 4. Bass-Swap / Release diamond marker at computed swap bar
+    // 4. Bass-Swap / Release diamond marker + restrained chromatic swap impulse
     const swapFrac = Math.max(0.25, Math.min(0.8, ma.bassSwapBar / Math.max(8, ma.transitionBars)));
     const midX = blendStart + blendW * swapFrac;
     const midY = (curveTop + curveBot) * 0.5;
-    ctx.fillStyle = skin.mixAutoColor;
-    ctx.globalAlpha = ma.active ? 0.92 : 0.45;
+    if (bassSwapImpulse > 0.02 && performanceGuard.enableBloom) {
+      const pulseRadius = 7 + (1 - bassSwapImpulse) * 14;
+      ctx.strokeStyle = '#FFD166';
+      ctx.globalAlpha = bassSwapImpulse * 0.72;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(midX, midY, pulseRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Subtle vertical chromatic hairline flash at the exact Bar-1 swap boundary
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.globalAlpha = bassSwapImpulse * 0.32;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(midX, 12);
+      ctx.lineTo(midX, h - 22);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = bassSwapImpulse > 0.25 ? '#FFE599' : skin.mixAutoColor;
+    ctx.globalAlpha = ma.active ? 0.94 : 0.45;
+    const dSize = 4.5 + bassSwapImpulse * 1.8;
     ctx.beginPath();
-    ctx.moveTo(midX, midY - 4.5);
-    ctx.lineTo(midX + 4.5, midY);
-    ctx.lineTo(midX, midY + 4.5);
-    ctx.lineTo(midX - 4.5, midY);
+    ctx.moveTo(midX, midY - dSize);
+    ctx.lineTo(midX + dSize, midY);
+    ctx.lineTo(midX, midY + dSize);
+    ctx.lineTo(midX - dSize, midY);
     ctx.closePath();
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -488,15 +520,16 @@ export class MixAutoPlanCanvasRenderer extends SizedCanvas {
     ctx.lineTo(cursorX, h - 22);
     ctx.stroke();
 
-    // 6. Dynamic center footer label
+    // 6. Dynamic center footer label (zero-alloc lookup during live blend)
     ctx.globalAlpha = 1;
     ctx.font = '700 9px "JetBrains Mono", monospace';
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = skin.mixAutoColor;
     ctx.textAlign = 'center';
+    const pctIdx = Math.max(0, Math.min(100, Math.round(ma.progress * 100)));
     ctx.fillText(
       ma.active
-        ? `LIVE BLEND · ${Math.round(ma.progress * 100)}%`
+        ? LIVE_BLEND_LABELS[pctIdx]
         : `${ma.activeProfileName} · ${ma.transitionBars} BARS`,
       w * 0.5,
       h - 6
