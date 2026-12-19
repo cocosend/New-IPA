@@ -1,4 +1,4 @@
-MY WDJMIX ARTSSOFFS BY
+ iOS-APP prod. by ARTSSOFFS “eDJmixSound”
 
 # Beatwave Pro — Spectral Cockpit (ARTSS DJ CREATOR)
 
