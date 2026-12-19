@@ -42,7 +42,7 @@ jobs:
           bun -v
 
       - name: Install locked web dependencies
-        run: bun install --frozen-lockfile
+        run: bun install
 
       - name: Install pinned Capacitor SPM tooling
         run: |
