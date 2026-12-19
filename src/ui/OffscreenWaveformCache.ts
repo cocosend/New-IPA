@@ -286,12 +286,19 @@ export class DeckRgbWaveformRenderer {
   private lastHasTrack = false;
   private lastPlaying = false;
   private forceRedraw = true;
+  private emptyPlaceholder = 'RGB WAVEFORM · LOAD TRACK';
 
   constructor(canvas: HTMLCanvasElement, deckId: DeckId) {
     this.canvas = canvas;
     this.deckId = deckId;
     this.ctx = canvas.getContext('2d', { alpha: true });
     this.syncSize();
+  }
+
+  public setEmptyPlaceholder(label: string): void {
+    if (this.emptyPlaceholder === label) return;
+    this.emptyPlaceholder = label;
+    this.forceRedraw = true;
   }
 
   public syncSize(): boolean {
@@ -491,7 +498,7 @@ export class DeckRgbWaveformRenderer {
       ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('RGB WAVEFORM · LOAD TRACK', w * 0.5, h * 0.5);
+      ctx.fillText(this.emptyPlaceholder, w * 0.5, h * 0.5);
       ctx.restore();
       return;
     }

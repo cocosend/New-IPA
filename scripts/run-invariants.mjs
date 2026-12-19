@@ -19,6 +19,7 @@ const SUITES = [
   'step16',
   'step17',
   'step18',
+  'step19',
 ];
 
 const root = process.cwd();

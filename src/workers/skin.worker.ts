@@ -14,16 +14,17 @@
  */
 
 import {
-  PRESET_ACCENT_RGB,
   SKIN_BG_HEX,
   SKIN_JPEG_MIME,
   SKIN_JPEG_QUALITY,
   computeCenterSquareCrop,
   extractRestrainedAccentRgb,
   getDefaultAccentForDeck,
+  getPresetAccentRgb,
 } from '../ui/skins/jogSkinFormat';
 import type {
   JogSkinAccentRgb,
+  JogSkinDeckId,
   JogSkinPresetId,
   SkinWorkerRequest,
   SkinWorkerResponse,
@@ -108,7 +109,8 @@ export interface SkinCanvasRuntime {
 export function renderProceduralPresetToCanvas(
   ctx: SkinCanvas2DContextLike,
   size: number,
-  presetId: JogSkinPresetId
+  presetId: JogSkinPresetId,
+  deckId: JogSkinDeckId = 'A'
 ): void {
   const cx = size * 0.5;
   const cy = size * 0.5;
@@ -119,7 +121,126 @@ export function renderProceduralPresetToCanvas(
   ctx.fillStyle = SKIN_BG_HEX;
   ctx.fillRect(0, 0, size, size);
 
-  if (presetId === 'BRUSHED_GUNMETAL') {
+  if (presetId === 'CREATOR_PRINT') {
+    // Dual built-in silk author print:
+    // Deck A = Crimson Silk (#2b050d -> #8e1429 -> #d83d54)
+    // Deck B = Purple Silk  (#1b0426 -> #68107a -> #b826bd)
+    const isA = deckId === 'A';
+    const baseDeep = isA ? '#2b050d' : '#1b0426';
+    const baseMid = isA ? '#5c0b1b' : '#400852';
+    const silkMain = isA ? '#8e1429' : '#68107a';
+    const silkBright = isA ? '#d83d54' : '#b826bd';
+    const sheenColor = isA ? 'rgba(255, 164, 180, 0.28)' : 'rgba(236, 168, 255, 0.28)';
+    const rimCrest = isA ? 'rgba(255, 198, 210, 0.44)' : 'rgba(244, 200, 255, 0.42)';
+    const shadowFold = isA ? 'rgba(20, 2, 7, 0.52)' : 'rgba(13, 2, 22, 0.54)';
+
+    // Smooth diagonal silk base gradient
+    const baseGrad = ctx.createLinearGradient(0, size * 0.1, size, size * 0.9);
+    baseGrad.addColorStop(0, baseDeep);
+    baseGrad.addColorStop(0.38, baseMid);
+    baseGrad.addColorStop(0.72, silkMain);
+    baseGrad.addColorStop(1, baseDeep);
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle luminous diagonal core glow
+    const coreGlow = ctx.createRadialGradient(
+      cx * (isA ? 0.86 : 1.14),
+      cy * 0.82,
+      maxR * 0.05,
+      cx,
+      cy,
+      maxR * 1.05
+    );
+    coreGlow.addColorStop(0, silkBright);
+    coreGlow.addColorStop(0.42, silkMain);
+    coreGlow.addColorStop(0.82, baseMid);
+    coreGlow.addColorStop(1, baseDeep);
+    ctx.globalAlpha = 0.62;
+    ctx.fillStyle = coreGlow;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalAlpha = 1;
+
+    // Multi-layered flowing silk wave ribbons across platter
+    const waveCount = 7;
+    const sampleSteps = 36;
+    const phaseSign = isA ? 1 : -1;
+    for (let w = 0; w < waveCount; w++) {
+      const t = w / (waveCount - 1);
+      const baseY = size * (0.06 + t * 0.88);
+      const amp1 = size * (0.075 + 0.028 * Math.sin(w * 1.3 + 0.4));
+      const amp2 = size * 0.032;
+      const freq1 = (Math.PI * (1.35 + (w % 3) * 0.22)) / size;
+      const freq2 = (Math.PI * 2.6) / size;
+      const ph1 = (w * 0.95 + (isA ? 0.3 : 1.7)) * phaseSign;
+      const ph2 = w * 1.65;
+      const tilt = (isA ? -0.14 : 0.14) * size;
+      const ribbonHeight = size * (0.16 + 0.04 * (w % 2));
+
+      // Silk ribbon body (gradient from deep fold shadow to illuminated silk crest)
+      const foldGrad = ctx.createLinearGradient(0, baseY - amp1, 0, baseY + ribbonHeight);
+      foldGrad.addColorStop(0, shadowFold);
+      foldGrad.addColorStop(0.28, silkMain);
+      foldGrad.addColorStop(0.56, silkBright);
+      foldGrad.addColorStop(0.84, baseMid);
+      foldGrad.addColorStop(1, 'rgba(11, 13, 16, 0)');
+
+      ctx.beginPath();
+      for (let s = 0; s <= sampleSteps; s++) {
+        const u = s / sampleSteps;
+        const x = u * size;
+        const y =
+          baseY +
+          (u - 0.5) * tilt +
+          Math.sin(x * freq1 + ph1) * amp1 +
+          Math.cos(x * freq2 + ph2) * amp2;
+        if (s === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.lineTo(size, baseY + ribbonHeight + amp1);
+      ctx.lineTo(0, baseY + ribbonHeight + amp1);
+      ctx.globalAlpha = 0.44 + (w % 2) * 0.12;
+      ctx.fillStyle = foldGrad;
+      ctx.fill();
+
+      // Delicate specular silk ridge highlight tracing the wave fold crest
+      ctx.beginPath();
+      for (let s = 0; s <= sampleSteps; s++) {
+        const u = s / sampleSteps;
+        const x = u * size;
+        const y =
+          baseY +
+          (u - 0.5) * tilt +
+          Math.sin(x * freq1 + ph1) * amp1 +
+          Math.cos(x * freq2 + ph2) * amp2;
+        if (s === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = w % 2 === 0 ? rimCrest : sheenColor;
+      ctx.lineWidth = Math.max(1.0, size / (w % 2 === 0 ? 220 : 310));
+      ctx.stroke();
+    }
+
+    // Ultra-fine vinyl tracking micro-grooves over silk so platter spin reads crisply
+    const grooveStep = Math.max(3.6, size / 78);
+    for (let r = maxR * 0.42; r < maxR * 0.94; r += grooveStep) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.032)';
+      ctx.lineWidth = 0.65;
+      ctx.stroke();
+    }
+
+    // Obsidian studio perimeter vignette for seamless integration with matte dark deck bezel
+    const vig = ctx.createRadialGradient(cx, cy, maxR * 0.32, cx, cy, maxR * 1.02);
+    vig.addColorStop(0, 'rgba(11,13,16,0.06)');
+    vig.addColorStop(0.68, 'rgba(11,13,16,0.22)');
+    vig.addColorStop(0.92, 'rgba(11,13,16,0.62)');
+    vig.addColorStop(1, 'rgba(7,8,10,0.88)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, size, size);
+  } else if (presetId === 'BRUSHED_GUNMETAL') {
     const baseGrad = ctx.createRadialGradient(
       cx * 0.72,
       cy * 0.64,
@@ -304,8 +425,8 @@ export async function processSkinDecodeJob(
     let accentRgb: JogSkinAccentRgb = getDefaultAccentForDeck(job.deckId);
 
     if (job.kind === 'preset') {
-      renderProceduralPresetToCanvas(ctx, size, job.presetId);
-      accentRgb = PRESET_ACCENT_RGB[job.presetId];
+      renderProceduralPresetToCanvas(ctx, size, job.presetId, job.deckId);
+      accentRgb = getPresetAccentRgb(job.presetId, job.deckId);
     } else {
       const sourceBlob =
         job.kind === 'decode_blob' && job.blob

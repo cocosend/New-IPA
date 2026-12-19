@@ -42,7 +42,7 @@ import {
 import { RenderScheduler } from './RenderScheduler';
 import { VisualPhysicsEngine, type VisualPhysicsInput } from './VisualPhysics';
 import { JogSkinManager } from './skins/JogSkinManager';
-import { SKIN_PRESET_IDS, SKIN_PRESET_LABELS } from './skins/jogSkinFormat';
+import { SKIN_PRESET_IDS } from './skins/jogSkinFormat';
 import type { JogSkinPresetId, JogSkinTarget } from './skins/jogSkinTypes';
 import {
   JOG_FEEL_PRESET_IDS,
@@ -66,14 +66,25 @@ import {
 import { JogTouchController } from './jog/JogTouchController';
 import {
   applyPlatformClasses,
-  computeAmbientDpr,
   detectPlatformProfile,
-  estimateDoubleBufferedVramMb,
   type PlatformProfile,
 } from './platform/platformProfile';
 import { HapticsService } from './platform/HapticsService';
 import { ProMotionTouchBoost, acquireJogCanvasContext } from './platform/ProMotionTouchBoost';
 import { NativeBridgeBootstrap } from '../platform/NativeBridgeBootstrap';
+import {
+  detectDefaultLocale,
+  t,
+  type AppLocale,
+  type TranslationKey,
+} from './i18n/translations';
+import {
+  extractSmartHooks,
+  formatSmartHookLabel,
+  selectActiveSmartHook,
+  type SmartHookPoint,
+} from '../automix/AutoHookSuggester';
+import type { UnifiedTrackAnalysis } from '../audio/dsp/trackAnalysisCore';
 
 type MobileTab = 'DECKS' | 'MIX' | 'STEMS' | 'AUTO';
 type DesktopCenterTab = 'MIX' | 'STEMS' | 'FX' | 'AUTO';
@@ -266,18 +277,25 @@ export class DjReleaseUI {
   private lastSentRimBend: Record<DeckId, number> = { A: 0, B: 0 };
   private deckWaveRenderers: Record<DeckId, DeckRgbWaveformRenderer[]> = { A: [], B: [] };
 
-  // Step 15: Platform Profile, Native Taptic Engine, Ambient DPR <= 1.0 & 120 Hz ProMotion Touch-Boost
+  // Step 15 & 19: Platform Profile, Native Taptic Engine, 0 MB Ambient Diet & 120 Hz ProMotion Touch-Boost
   private readonly platformProfile: PlatformProfile;
   private readonly haptics: HapticsService;
   private readonly proMotionBoost: ProMotionTouchBoost;
-  private ambientCanvas: HTMLCanvasElement | null = null;
-  private ambientDprVal = 1.0;
-  private ambientVramMbVal = 0;
+  private readonly ambientDprVal = 0;
+  private readonly ambientVramMbVal = 0;
   private offscreenJogActive = false;
   private lastBassSwapHapticState = false;
   private lastXfCentered = false;
   private lastPitchZeroed: Record<DeckId, boolean> = { A: false, B: false };
   private readonly nativeBridge: NativeBridgeBootstrap;
+
+  // Step 19: Instant RU / EN Localization & Deterministic Smart Vocal/Phrase Hooks
+  private locale: AppLocale = detectDefaultLocale();
+  private smartHooks: Record<DeckId, readonly SmartHookPoint[]> = { A: [], B: [] };
+  private smartHooksAnalysisRef: Record<DeckId, UnifiedTrackAnalysis | null> = { A: null, B: null };
+  private smartHooksRenderedSig: Record<DeckId, string> = { A: '', B: '' };
+  private smartHooksHighlightSig: Record<DeckId, string> = { A: '', B: '' };
+  private activeLoopedHookId: Record<DeckId, string | null> = { A: null, B: null };
 
   // Step 8: Centralized Single-rAF RenderScheduler + Critically Damped Visual Physics Engine
   private readonly scheduler: RenderScheduler;
@@ -333,13 +351,7 @@ export class DjReleaseUI {
     B: { isPlaying: false, isSync: false, loopBeats: 0, hasTrack: false, hotCues: [] },
   };
   private arAppEl: HTMLElement | null = null;
-  private arSubQ = -1;
-  private arMidQ = -1;
-  private arHighQ = -1;
-  private arBlendQ = -1;
-  private arSwapPulseQ = -1;
-  private arDominantQ = -1;
-  private arAccentHash = -1;
+
   private lastPerfTier = '';
   private lastMixPhase = '';
   private hudPhasePipA: HTMLElement | null = null;
@@ -566,11 +578,16 @@ export class DjReleaseUI {
     this.jogSkinManager = new JogSkinManager({
       initialTier: performanceGuard.tier,
       onSkinUpdated: (deckId, st) => {
-        if (st.sourceType === 'track_artwork' || st.sourceType === 'custom_image') {
+        if (
+          st.sourceType === 'track_artwork' ||
+          st.sourceType === 'custom_image' ||
+          (st.sourceType === 'preset' && st.presetId === 'CREATOR_PRINT')
+        ) {
           this.visualPhysics.setPaletteRgb(deckId, st.accentRgb.r, st.accentRgb.g, st.accentRgb.b);
         } else {
           this.visualPhysics.setPaletteColors(this.skin.deckAColor, this.skin.deckBColor);
         }
+        this.syncJogHubAccentCssVar(deckId, st.accentRgb.r, st.accentRgb.g, st.accentRgb.b);
         if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
           this.syncJogSkinMetaDom();
         }
@@ -815,15 +832,7 @@ export class DjReleaseUI {
     const dB = s.decks.B;
 
     this.root.innerHTML = `
-      <div class="sc-app" data-mob-tab="${this.mobileTab}" data-center-tab="${this.desktopCenterTab}" data-mix-mode="${this.mixSubMode}" data-deck-view="${this.deckView}" data-carousel-open="${this.carouselOpen ? '1' : '0'}" data-perf-tier="${performanceGuard.tier}" data-mix-phase="idle">
-        <!-- Stage 4 GPU-Composited Audio-Reactive Spectral Field (zero layout thrash, PerformanceGuard gated) -->
-        <div class="sc-ambient-field" aria-hidden="true">
-          <canvas class="sc-ambient-canvas" id="scAmbientCanvas" aria-hidden="true"></canvas>
-          <div class="sc-ar-layer is-sub"></div>
-          <div class="sc-ar-layer is-mid"></div>
-          <div class="sc-ar-layer is-high"></div>
-          <div class="sc-ar-layer is-blend"></div>
-        </div>
+      <div class="sc-app lang-${this.locale}" data-mob-tab="${this.mobileTab}" data-center-tab="${this.desktopCenterTab}" data-mix-mode="${this.mixSubMode}" data-deck-view="${this.deckView}" data-carousel-open="${this.carouselOpen ? '1' : '0'}" data-perf-tier="${performanceGuard.tier}" data-mix-phase="idle">
         <!-- Whisper-Quiet Hardware Top Bar (Mathematically Centered 3-Column Grid) -->
         <header class="sc-topbar">
           <div class="sc-brand">
@@ -848,14 +857,14 @@ export class DjReleaseUI {
           </div>
 
           <div class="sc-top-actions">
-            <button class="sc-icon-btn sc-pwa-install-btn" id="btnInstallApp" data-action="pwa-install" title="Install App" hidden>INSTALL</button>
-            <button class="sc-icon-btn sc-pwa-update-btn" id="btnPwaUpdate" data-action="pwa-update" title="Apply App Update" hidden>UPDATE</button>
-            <button class="sc-icon-btn" id="btnRec" data-action="rec" title="Record Lossless WAV">
+            <button class="sc-icon-btn sc-pwa-install-btn" id="btnInstallApp" data-action="pwa-install" title="${this.tr('tooltipInstall')}" hidden>${this.tr('install')}</button>
+            <button class="sc-icon-btn sc-pwa-update-btn" id="btnPwaUpdate" data-action="pwa-update" title="${this.tr('tooltipUpdate')}" hidden>${this.tr('update')}</button>
+            <button class="sc-icon-btn" id="btnRec" data-action="rec" title="${this.tr('tooltipRec')}">
               <span class="sc-rec-dot"></span>
-              <span id="recLabel">REC</span>
+              <span id="recLabel">${this.tr('rec')}</span>
             </button>
-            <button class="sc-icon-btn" id="btnCrate" data-action="drawer" data-drawer="crate" title="Import & Library">CRATE</button>
-            <button class="sc-icon-btn" id="btnSetup" data-action="drawer" data-drawer="setup" title="Finish & USB MIDI">SETUP</button>
+            <button class="sc-icon-btn" id="btnCrate" data-action="drawer" data-drawer="crate" title="${this.tr('tooltipCrate')}">${this.tr('crate')}</button>
+            <button class="sc-icon-btn" id="btnSetup" data-action="drawer" data-drawer="setup" title="${this.tr('tooltipSetup')}">${this.tr('setup')}</button>
           </div>
         </header>
 
@@ -866,7 +875,7 @@ export class DjReleaseUI {
               <span class="sc-dot-a"></span>
               <span class="sc-mob-title" id="mobTitleA">${escapeHtml(dA.title)}</span>
             </button>
-            <button class="sc-mob-bpm-sync" id="mobSubA" data-action="sync" data-deck="A" title="Tap to Sync Deck A">${dA.hasTrack ? `${dA.bpm.toFixed(1)} · ${dA.camelotKey} · -${fmtTime(Math.max(0, dA.duration - dA.currentTime))}` : '+ Load Track A'}</button>
+            <button class="sc-mob-bpm-sync" id="mobSubA" data-action="sync" data-deck="A" title="Sync A">${dA.hasTrack ? `${dA.bpm.toFixed(1)} · ${dA.camelotKey} · -${fmtTime(Math.max(0, dA.duration - dA.currentTime))}` : this.tr('loadTrackA')}</button>
           </div>
 
           <div class="sc-mob-deck-col is-b">
@@ -874,7 +883,7 @@ export class DjReleaseUI {
               <span class="sc-mob-title" id="mobTitleB">${escapeHtml(dB.title)}</span>
               <span class="sc-dot-b"></span>
             </button>
-            <button class="sc-mob-bpm-sync is-b" id="mobSubB" data-action="sync" data-deck="B" title="Tap to Sync Deck B">${dB.hasTrack ? `-${fmtTime(Math.max(0, dB.duration - dB.currentTime))} · ${dB.camelotKey} · ${dB.bpm.toFixed(1)}` : '+ Load Track B'}</button>
+            <button class="sc-mob-bpm-sync is-b" id="mobSubB" data-action="sync" data-deck="B" title="Sync B">${dB.hasTrack ? `-${fmtTime(Math.max(0, dB.duration - dB.currentTime))} · ${dB.camelotKey} · ${dB.bpm.toFixed(1)}` : this.tr('loadTrackB')}</button>
           </div>
         </section>
 
@@ -892,15 +901,15 @@ export class DjReleaseUI {
               ${(['MIX', 'STEMS', 'FX', 'AUTO'] as DesktopCenterTab[])
                 .map(
                   (t) =>
-                    `<button class="sc-utab ${this.desktopCenterTab === t ? 'is-active' : ''}" data-action="center-tab" data-tab="${t}">${t === 'AUTO' ? 'MIXAUTO' : t}</button>`
+                    `<button class="sc-utab ${this.desktopCenterTab === t ? 'is-active' : ''}" data-action="center-tab" data-tab="${t}">${this.localizedCenterTabLabel(t)}</button>`
                 )
                 .join('')}
             </nav>
 
             <!-- Compact Live AutoMix Strip (visible across desktop tabs while Armed/Blending) -->
-            <div class="sc-global-auto-strip" id="scGlobalAutoStrip" data-action="center-tab" data-tab="AUTO" title="Open MixAuto Telemetry">
-              <span class="sc-global-auto-main" id="scGlobalAutoMain">AUTOMIX READY</span>
-              <span class="sc-global-auto-sub" id="scGlobalAutoSub">PHASE LOCK</span>
+            <div class="sc-global-auto-strip" id="scGlobalAutoStrip" data-action="center-tab" data-tab="AUTO" title="${this.tr('drawerAutoMix')}">
+              <span class="sc-global-auto-main" id="scGlobalAutoMain">${this.tr('autoMixReady')}</span>
+              <span class="sc-global-auto-sub" id="scGlobalAutoSub">${this.tr('phaseLock')}</span>
             </div>
 
             <div class="sc-surface-host">
@@ -978,7 +987,7 @@ export class DjReleaseUI {
                   </div>
 
                   <div class="sc-mix-mid-actions">
-                    <button class="sc-hw-mini-btn" id="btnBassSwap" data-action="bass-swap">BASS<br/>SWAP</button>
+                    <button class="sc-hw-mini-btn" id="btnBassSwap" data-action="bass-swap">${this.tr('bassSwapMultiline')}</button>
                   </div>
 
                   <div class="sc-ch-fader-unit is-b">
@@ -997,10 +1006,10 @@ export class DjReleaseUI {
               <div class="sc-surface sc-surface-stems" data-surface="STEMS">
                 <div class="sc-surface-head">
                   <div class="sc-deck-pill-switch">
-                    <button class="sc-seg-btn is-a ${this.stemDeck === 'A' ? 'is-active' : ''}" data-action="stem-deck" data-deck="A">DECK A</button>
-                    <button class="sc-seg-btn is-b ${this.stemDeck === 'B' ? 'is-active' : ''}" data-action="stem-deck" data-deck="B">DECK B</button>
+                    <button class="sc-seg-btn is-a ${this.stemDeck === 'A' ? 'is-active' : ''}" data-action="stem-deck" data-deck="A" id="stemDeckBtnA">${this.tr('deckALabel')}</button>
+                    <button class="sc-seg-btn is-b ${this.stemDeck === 'B' ? 'is-active' : ''}" data-action="stem-deck" data-deck="B" id="stemDeckBtnB">${this.tr('deckBLabel')}</button>
                   </div>
-                  <button class="sc-text-action" data-action="stem-reset">RESET</button>
+                  <button class="sc-text-action" id="stemResetBtn" data-action="stem-reset">${this.tr('reset')}</button>
                 </div>
 
                 <div class="sc-stems-list">
@@ -1032,7 +1041,7 @@ export class DjReleaseUI {
               <!-- 4. FX (Minimal 4-FX Strip + Large Luminous XY Pad) -->
               <div class="sc-surface sc-surface-fx" data-surface="FX">
                 <div class="sc-fx-header-mob">
-                  <span class="sc-master-label">TOUCH FX</span>
+                  <span class="sc-master-label" id="fxHeaderMobLabel">${this.tr('touchFx')}</span>
                   <div class="sc-mob-mix-subswitch">
                     <button class="sc-seg-btn ${this.mixSubMode === 'EQ' ? 'is-active' : ''}" data-action="mix-mode" data-mode="EQ">EQ</button>
                     <button class="sc-seg-btn ${this.mixSubMode === 'FX' ? 'is-active' : ''}" data-action="mix-mode" data-mode="FX">FX</button>
@@ -1047,32 +1056,32 @@ export class DjReleaseUI {
 
                 <div class="sc-xy-wrap" id="fxXyPadWrap">
                   <canvas id="fxXyCanvas" class="sc-xy-canvas"></canvas>
-                  <div class="sc-xy-hint" id="fxXyHint">TOUCH + DRAG</div>
+                  <div class="sc-xy-hint" id="fxXyHint">${this.tr('touchDrag')}</div>
                 </div>
               </div>
 
               <!-- 5. MIXAUTO (Telemetry HUD + 4-Button Tactile Mode Selector + Dual-Waveform Blend) -->
               <div class="sc-surface sc-surface-auto" data-surface="AUTO">
                 <div class="sc-auto-head">
-                  <div class="sc-auto-countdown" id="autoCountdown">IDLE · 16B</div>
+                  <div class="sc-auto-countdown" id="autoCountdown">${this.tr('fsmIdle')} · 16${this.tr('hudPhraseUnit')}</div>
                   <div class="sc-auto-head-actions">
-                    <span class="sc-soft-takeover-tag" id="hudSoftTakeover" title="Manual control active — AutoMix respects your hand">
+                    <span class="sc-soft-takeover-tag" id="hudSoftTakeover" title="${this.tr('softTakeoverTitle')}">
                       <span class="sc-soft-takeover-dot"></span>
-                      <span id="hudSoftTakeoverText">SOFT</span>
+                      <span id="hudSoftTakeoverText">${this.tr('softTakeover')}</span>
                     </span>
-                    <button class="sc-auto-profile-chip" id="autoProfileChip" data-action="open-automix-tune" title="Transition details & Diagnostics">
-                      <span id="autoProfileChipLabel">${s.mixAuto.activeProfileName} · ${s.mixAuto.transitionBars}B</span>
+                    <button class="sc-auto-profile-chip" id="autoProfileChip" data-action="open-automix-tune" title="${this.tr('drawerSetup')}">
+                      <span id="autoProfileChipLabel">${this.localizedAutoModeFull(s.mixAuto.style)} · ${s.mixAuto.transitionBars}${this.tr('hudPhraseUnit')}</span>
                     </button>
                   </div>
                 </div>
 
                 <!-- Stage 4: Exactly 4 Tactile AutoMix Mode Buttons (AUTO | CLUB | FLOW | EXIT) -->
-                <div class="sc-auto-mode-bar" role="group" aria-label="AutoMix transition mode">
+                <div class="sc-auto-mode-bar" role="group" aria-label="${this.tr('setupAutoMixModeTitle')}">
                   ${MIXAUTO_MODES.map(
                     (m) => `
-                    <button class="sc-mode-btn ${m.id === s.mixAuto.selectedMode ? 'is-active' : ''}" data-action="auto-mode" data-mode="${m.id}" title="${escapeHtml(m.desc)}">
-                      <span>${m.shortLabel}</span>
-                      <span class="sc-mode-btn-sub">${m.sub}</span>
+                    <button class="sc-mode-btn ${m.id === s.mixAuto.selectedMode ? 'is-active' : ''}" data-action="auto-mode" data-mode="${m.id}" title="${escapeHtml(this.localizedAutoModeDesc(m.id))}">
+                      <span class="sc-mode-btn-lbl">${this.localizedAutoModeLabel(m.id)}</span>
+                      <span class="sc-mode-btn-sub">${this.localizedAutoModeSub(m.id)}</span>
                     </button>`
                   ).join('')}
                 </div>
@@ -1080,13 +1089,13 @@ export class DjReleaseUI {
                 <!-- Stage 4 Automix Telemetry HUD: Swap Countdown · Live Phase Meter · Camelot Match -->
                 <div class="sc-automix-hud" id="scAutomixHud">
                   <div class="sc-hud-cell">
-                    <span class="sc-hud-k" id="hudSwapLabel">BASS SWAP</span>
-                    <span class="sc-hud-val" id="hudSwapVal">READY · BAR ${s.mixAuto.bassSwapBar + 1}</span>
+                    <span class="sc-hud-k" id="hudSwapLabel">${this.tr('bassSwap')}</span>
+                    <span class="sc-hud-val" id="hudSwapVal">${this.tr('ready')} · ${this.tr('hudBarPrefix')} ${s.mixAuto.bassSwapBar + 1}</span>
                   </div>
                   <div class="sc-hud-cell is-phase">
                     <div class="sc-hud-phase-head">
-                      <span class="sc-hud-k">PHASE</span>
-                      <span class="sc-hud-phase-readout" id="hudPhaseText">WAIT</span>
+                      <span class="sc-hud-k" id="hudPhaseLabel">${this.tr('phase')}</span>
+                      <span class="sc-hud-phase-readout" id="hudPhaseText">${this.tr('wait')}</span>
                     </div>
                     <div class="sc-hud-phase-track" id="hudPhaseTrack">
                       <div class="sc-hud-phase-center"></div>
@@ -1095,7 +1104,7 @@ export class DjReleaseUI {
                     </div>
                   </div>
                   <div class="sc-hud-cell">
-                    <span class="sc-hud-k">CAMELOT</span>
+                    <span class="sc-hud-k" id="hudCamelotLabel">${this.tr('camelot')}</span>
                     <span class="sc-hud-camelot-val" id="hudCamelotVal">${s.mixAuto.keyMatchLabel}</span>
                   </div>
                 </div>
@@ -1103,14 +1112,14 @@ export class DjReleaseUI {
                 <!-- Live Multi-Track Set Status Strip -->
                 <div class="sc-autoset-bar" id="autoSetBar">
                   <div class="sc-autoset-info">
-                    <button class="sc-autoset-badge" id="autoSetBadge" data-action="drawer" data-drawer="queue" title="View Live Set Queue">AUTO-SET</button>
-                    <span class="sc-autoset-next" id="autoSetNext">Load 2–10+ WAV tracks for live AutoMix</span>
+                    <button class="sc-autoset-badge" id="autoSetBadge" data-action="drawer" data-drawer="queue" title="${this.tr('drawerQueue')}">${this.tr('autoSetBadge')}</button>
+                    <span class="sc-autoset-next" id="autoSetNext">${this.tr('autoSetPlaceholder')}</span>
                   </div>
                   <div class="sc-autoset-actions">
-                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetListBtn" data-action="drawer" data-drawer="queue" title="Open Live Set Tracklist">LIST</button>
-                    <button class="sc-autoset-micro-btn is-live-only is-smart" id="autoSetOrderBtn" data-action="autoset-order-toggle" title="Toggle Smart BPM/Energy Order vs Upload Order">SMART</button>
-                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetSkipBtn" data-action="autoset-skip-next" title="Hard Next — skip cleanly to next track">NEXT</button>
-                    <button class="sc-autoset-load-btn" data-action="autoset-load">+ WAV</button>
+                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetListBtn" data-action="drawer" data-drawer="queue" title="${this.tr('drawerQueue')}">${this.tr('autoSetList')}</button>
+                    <button class="sc-autoset-micro-btn is-live-only is-smart" id="autoSetOrderBtn" data-action="autoset-order-toggle" title="${this.tr('setupQueueOrderTitle')}">${this.tr('autoSetSmart')}</button>
+                    <button class="sc-autoset-micro-btn is-live-only" id="autoSetSkipBtn" data-action="autoset-skip-next" title="${this.tr('autoSetNext')}">${this.tr('autoSetNext')}</button>
+                    <button class="sc-autoset-load-btn" id="autoSetLoadBtn" data-action="autoset-load">${this.tr('autoSetAddWav')}</button>
                   </div>
                 </div>
 
@@ -1121,8 +1130,8 @@ export class DjReleaseUI {
                 </div>
 
                 <div class="sc-auto-cta-row">
-                  <button class="sc-auto-primary-btn" id="btnAutoStart" data-action="mixauto-toggle">START MIXAUTO</button>
-                  <button class="sc-auto-sec-btn" id="btnAutoTakeover" data-action="mixauto-takeover">TAKEOVER</button>
+                  <button class="sc-auto-primary-btn" id="btnAutoStart" data-action="mixauto-toggle">${this.tr('startMixAuto')}</button>
+                  <button class="sc-auto-sec-btn" id="btnAutoTakeover" data-action="mixauto-takeover">${this.tr('takeover')}</button>
                 </div>
 
                 <div class="sc-auto-meta-line" id="autoMetaLine">${s.mixAuto.keyMatchDetail} · ${s.mixAuto.selectionReason}</div>
@@ -1132,7 +1141,7 @@ export class DjReleaseUI {
             <!-- Desktop Anchored Sculpted Crossfader + Direct 1-Click MixAuto Trigger -->
             <div class="sc-desk-xfader-dock">
               <div class="sc-desk-dock-actions">
-                <button class="sc-desk-mixauto-btn" id="deskMixAutoBtn" data-action="mixauto-toggle">MIXAUTO</button>
+                <button class="sc-desk-mixauto-btn" id="deskMixAutoBtn" data-action="mixauto-toggle">${this.tr('tabAuto')}</button>
               </div>
               ${this.renderCrossfaderHtml('desk')}
             </div>
@@ -1150,7 +1159,7 @@ export class DjReleaseUI {
             ${(['DECKS', 'MIX', 'STEMS', 'AUTO'] as MobileTab[])
               .map(
                 (t) =>
-                  `<button class="sc-utab ${this.mobileTab === t ? 'is-active' : ''}" data-action="mob-tab" data-tab="${t}">${t === 'AUTO' ? 'MIXAUTO' : t}</button>`
+                  `<button class="sc-utab ${this.mobileTab === t ? 'is-active' : ''}" data-action="mob-tab" data-tab="${t}">${this.localizedMobileTabLabel(t)}</button>`
               )
               .join('')}
           </nav>
@@ -1172,8 +1181,14 @@ export class DjReleaseUI {
         <div class="sc-drawer-backdrop" id="scDrawerBackdrop" data-action="close-drawer"></div>
         <aside class="sc-drawer" id="scDrawer" aria-hidden="true">
           <div class="sc-drawer-head">
-            <h2 class="sc-drawer-title" id="scDrawerTitle">CRATE</h2>
-            <button class="sc-icon-btn" data-action="close-drawer">CLOSE</button>
+            <h2 class="sc-drawer-title" id="scDrawerTitle">${this.tr('drawerCrate')}</h2>
+            <div class="sc-drawer-head-actions">
+              <div class="sc-lang-toggle" role="group" aria-label="${this.tr('langLabel')}">
+                <button class="sc-lang-btn ${this.locale === 'ru' ? 'is-active' : ''}" id="scLangRu" data-action="set-locale" data-locale="ru">RU</button>
+                <button class="sc-lang-btn ${this.locale === 'en' ? 'is-active' : ''}" id="scLangEn" data-action="set-locale" data-locale="en">EN</button>
+              </div>
+              <button class="sc-icon-btn" id="scDrawerCloseBtn" data-action="close-drawer">${this.tr('close')}</button>
+            </div>
           </div>
           <div class="sc-drawer-body" id="scDrawerBody"></div>
         </aside>
@@ -1184,21 +1199,18 @@ export class DjReleaseUI {
         <!-- Non-Intrusive Offline Status Indicator -->
         <div class="sc-offline-badge" id="scOfflineBadge" role="status" aria-live="polite" hidden>
           <span class="sc-offline-dot"></span>
-          <span>OFFLINE · LOCAL ENGINE</span>
+          <span id="scOfflineBadgeText">${this.tr('offlineBadge')}</span>
         </div>
 
         <!-- iOS Safari Guided Install Sheet -->
         <div class="sc-pwa-modal-backdrop" id="scIosInstallModal" data-action="pwa-close-ios" hidden>
           <div class="sc-pwa-modal" role="dialog" aria-modal="true" aria-labelledby="scIosModalTitle">
             <div class="sc-pwa-modal-head">
-              <h3 class="sc-pwa-modal-title" id="scIosModalTitle">INSTALL ON IPHONE / IPAD</h3>
-              <button class="sc-icon-btn" data-action="pwa-close-ios">CLOSE</button>
+              <h3 class="sc-pwa-modal-title" id="scIosModalTitle">${this.tr('iosInstallTitle')}</h3>
+              <button class="sc-icon-btn" id="scIosModalCloseBtn" data-action="pwa-close-ios">${this.tr('close')}</button>
             </div>
-            <p class="sc-pwa-modal-copy">
-              1. Нажми кнопку <strong>Поделиться</strong> (Share) в нижней панели Safari.<br />
-              2. Прокрути вниз и выбери <strong>На экран «Домой»</strong> (Add to Home Screen).
-            </p>
-            <button class="sc-bounce-btn is-a sc-pwa-modal-ok" data-action="pwa-close-ios">ПОНЯТНО</button>
+            <p class="sc-pwa-modal-copy" id="scIosModalCopy">${this.tr('iosInstallBody')}</p>
+            <button class="sc-bounce-btn is-a sc-pwa-modal-ok" id="scIosModalOkBtn" data-action="pwa-close-ios">${this.tr('iosInstallOk')}</button>
           </div>
         </div>
 
@@ -1219,7 +1231,7 @@ export class DjReleaseUI {
 
     const pitchUnit = `
       <div class="sc-tempo-col">
-        <span class="sc-tempo-cap">TEMPO</span>
+        <span class="sc-tempo-cap" data-i18n-tempo>${this.tr('tempo')}</span>
         <div class="sc-vfader sc-vfader-pitch ${cls}" data-vfader="pitch-${deckId}" role="slider" aria-label="Deck ${deckId} Tempo">
           <div class="sc-vfader-track">
             <div class="sc-vfader-center-mark"></div>
@@ -1236,7 +1248,7 @@ export class DjReleaseUI {
           <canvas class="sc-jog-3layer-canvas" data-jog-canvas="${deckId}"></canvas>
           <div class="sc-jog-hub ${cls}" data-jog-hub="${deckId}">
             <span class="sc-jog-emblem">${deckId}</span>
-            <span class="sc-jog-bpm" id="deskJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : '+ LOAD'}</span>
+            <span class="sc-jog-bpm" id="deskJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : this.tr('loadShort')}</span>
             <span class="sc-jog-loop-chip" id="deskJogLoop${deckId}"></span>
           </div>
         </div>
@@ -1246,7 +1258,7 @@ export class DjReleaseUI {
 
     return `
       <div class="sc-deck-head ${cls}">
-        <button class="sc-deck-title-btn" data-action="load-deck" data-deck="${deckId}" title="Load track onto Deck ${deckId}">
+        <button class="sc-deck-title-btn" data-action="load-deck" data-deck="${deckId}" title="${deckId === 'A' ? this.tr('loadTrackA') : this.tr('loadTrackB')}">
           <span class="sc-deck-badge ${cls}">${deckId}</span>
           <div class="sc-deck-title-stack">
             <span class="sc-deck-title" id="deskTitle${deckId}">${escapeHtml(d.title)}</span>
@@ -1255,13 +1267,14 @@ export class DjReleaseUI {
         </button>
         <div class="sc-deck-readout">
           <span class="sc-deck-bpm ${cls}" id="deskBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : '--.-'}</span>
-          <span class="sc-deck-key-time" id="deskMeta${deckId}">${d.hasTrack ? `${d.camelotKey} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}` : 'DROP / LOAD'}</span>
+          <span class="sc-deck-key-time" id="deskMeta${deckId}">${d.hasTrack ? `${d.camelotKey} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}` : this.tr('dropOrLoad')}</span>
         </div>
       </div>
 
-      <div class="sc-deck-wave-wrap ${cls}" title="Click or drag to seek">
+      <div class="sc-deck-wave-wrap ${cls}" title="${this.tr('tooltipWaveSeek')}">
         <canvas class="sc-deck-wave-canvas" data-deck-wave="${deckId}"></canvas>
       </div>
+      <div class="sc-smart-hooks-row" data-smart-hooks="${deckId}" role="group" aria-label="${this.tr('smartHooksAria')}" hidden></div>
 
       <div class="sc-deck-body ${isLeft ? 'is-left' : 'is-right'}">
         ${isLeft ? pitchUnit + jogUnit : jogUnit + pitchUnit}
@@ -1270,15 +1283,15 @@ export class DjReleaseUI {
       <div class="sc-desk-pad-shell ${cls}" data-desk-pad-shell="${deckId}" data-open-mode="${padOpen ?? ''}">
         <div class="sc-desk-pad-bar">
           <button class="sc-pad-pill ${cls} ${padOpen === 'LOOPS' ? 'is-active' : ''}" data-action="desk-pad-toggle" data-deck="${deckId}" data-mode="LOOPS">
-            <span>LOOPS</span>
+            <span data-i18n-pad="LOOPS">${this.tr('loops')}</span>
             <span class="sc-pad-pill-dot" data-loop-indicator="${deckId}"></span>
           </button>
           <button class="sc-pad-pill ${cls} ${padOpen === 'CUES' ? 'is-active' : ''}" data-action="desk-pad-toggle" data-deck="${deckId}" data-mode="CUES">
-            <span>HOT CUES</span>
+            <span data-i18n-pad="CUES">${this.tr('hotCues')}</span>
             <span class="sc-pad-pill-dot" data-cue-indicator="${deckId}"></span>
           </button>
           <button class="sc-pad-pill ${cls} ${padOpen === 'MACROS' ? 'is-active' : ''}" data-action="desk-pad-toggle" data-deck="${deckId}" data-mode="MACROS">
-            <span>MACROS</span>
+            <span data-i18n-pad="MACROS">${this.tr('macros')}</span>
             <span class="sc-pad-pill-dot" data-macro-indicator="${deckId}"></span>
           </button>
         </div>
@@ -1344,16 +1357,17 @@ export class DjReleaseUI {
     const d = this.engineState.decks[deckId];
     return `
       <div class="sc-mob-jog-col ${cls}" data-mob-deck="${deckId}">
-        <div class="sc-deck-wave-wrap is-mob ${cls}" title="Tap or drag to seek">
+        <div class="sc-deck-wave-wrap is-mob ${cls}" title="${this.tr('tooltipWaveSeek')}">
           <canvas class="sc-deck-wave-canvas" data-deck-wave="${deckId}"></canvas>
         </div>
+        <div class="sc-smart-hooks-row is-mob" data-smart-hooks="${deckId}" role="group" aria-label="${this.tr('smartHooksAria')}" hidden></div>
         <div class="sc-mob-jog-stage-row ${cls}">
           <div class="sc-mob-jog-fit">
             <div class="sc-jog-shell sc-jog-shell-mob ${cls} ${d.hasTrack ? '' : 'is-empty'}" data-jog="${deckId}">
               <canvas class="sc-jog-3layer-canvas" data-jog-canvas="${deckId}"></canvas>
               <div class="sc-jog-hub ${cls}" data-jog-hub="${deckId}">
                 <span class="sc-jog-emblem">${deckId}</span>
-                <span class="sc-jog-bpm" id="mobJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : '+ LOAD'}</span>
+                <span class="sc-jog-bpm" id="mobJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : this.tr('loadShort')}</span>
                 <span class="sc-jog-loop-chip" id="mobJogLoop${deckId}"></span>
               </div>
             </div>
@@ -1447,15 +1461,15 @@ export class DjReleaseUI {
 
         <div class="sc-carousel-launcher" role="tablist" aria-label="Performance pads">
           <button class="sc-launcher-btn ${this.carouselOpen && this.carouselMode === 'LOOPS' ? 'is-active' : ''}" data-action="carousel-open" data-mode="LOOPS">
-            <span>LOOPS</span>
+            <span data-i18n-pad="LOOPS">${this.tr('loops')}</span>
             <span class="sc-pad-pill-dot" id="mobLoopDot"></span>
           </button>
           <button class="sc-launcher-btn ${this.carouselOpen && this.carouselMode === 'CUES' ? 'is-active' : ''}" data-action="carousel-open" data-mode="CUES">
-            <span>HOT CUES</span>
+            <span data-i18n-pad="CUES">${this.tr('hotCues')}</span>
             <span class="sc-pad-pill-dot" id="mobCueDot"></span>
           </button>
           <button class="sc-launcher-btn ${this.carouselOpen && this.carouselMode === 'FX' ? 'is-active' : ''}" data-action="carousel-open" data-mode="FX">
-            <span>MACROS</span>
+            <span data-i18n-pad="MACROS">${this.tr('macros')}</span>
             <span class="sc-pad-pill-dot" id="mobFxDot"></span>
           </button>
         </div>
@@ -1563,8 +1577,6 @@ export class DjReleaseUI {
       const id = shell.dataset.jog as DeckId;
       this.jogShells[id].push(shell);
     });
-    this.ambientCanvas = document.getElementById('scAmbientCanvas') as HTMLCanvasElement | null;
-    this.syncAmbientCanvasSize();
 
     this.offscreenJogActive = false;
     const allowOffscreenJog =
@@ -1596,19 +1608,19 @@ export class DjReleaseUI {
     this.root.querySelectorAll<HTMLCanvasElement>('[data-deck-wave]').forEach((c) => {
       const id = c.dataset.deckWave as DeckId;
       const idx = this.deckWaveRenderers[id].length;
-      this.deckWaveRenderers[id].push(new DeckRgbWaveformRenderer(c, id));
+      const renderer = new DeckRgbWaveformRenderer(c, id);
+      renderer.setEmptyPlaceholder(this.tr('waveEmptyPlaceholder'));
+      this.deckWaveRenderers[id].push(renderer);
       this.scheduler.observeSurface(`wave_${id}_${idx}`, c);
       this.bindDeckWaveformSeek(c, id);
     });
 
     this.arAppEl = this.root.querySelector<HTMLElement>('.sc-app');
-    this.arSubQ = -1;
-    this.arMidQ = -1;
-    this.arHighQ = -1;
-    this.arBlendQ = -1;
-    this.arSwapPulseQ = -1;
-    this.arDominantQ = -1;
-    this.arAccentHash = -1;
+    const stA = this.jogSkinManager.getDeckSkinState('A');
+    const stB = this.jogSkinManager.getDeckSkinState('B');
+    this.syncJogHubAccentCssVar('A', stA.accentRgb.r, stA.accentRgb.g, stA.accentRgb.b);
+    this.syncJogHubAccentCssVar('B', stB.accentRgb.r, stB.accentRgb.g, stB.accentRgb.b);
+
     this.lastPerfTier = '';
     this.lastMixPhase = '';
     this.lastPhaseQ = -9999;
@@ -1773,12 +1785,6 @@ export class DjReleaseUI {
     this.scheduler.clearObservedSurfaces();
     this.mixAutoCanvasRenderer?.dispose();
     this.fxXyRenderer?.dispose();
-    if (this.ambientCanvas) {
-      this.ambientCanvas.width = 0;
-      this.ambientCanvas.height = 0;
-      this.ambientCanvas = null;
-      this.ambientVramMbVal = 0;
-    }
     for (const entry of [...this.jogCanvases.A, ...this.jogCanvases.B]) {
       entry.ro?.disconnect();
       entry.ro = null;
@@ -1993,35 +1999,6 @@ export class DjReleaseUI {
     );
   }
 
-  private syncAmbientCanvasSize(): void {
-    const c = this.ambientCanvas;
-    if (!c) {
-      this.ambientVramMbVal = 0;
-      return;
-    }
-    const tier = performanceGuard.tier;
-    const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const dpr = computeAmbientDpr(this.platformProfile, tier, rawDpr);
-    this.ambientDprVal = dpr;
-    if (tier === 'eco') {
-      if (c.width !== 0 || c.height !== 0) {
-        c.width = 0;
-        c.height = 0;
-      }
-      this.ambientVramMbVal = 0;
-      return;
-    }
-    const cssW = Math.max(1, Math.round(window.innerWidth || 390));
-    const cssH = Math.max(1, Math.round(window.innerHeight || 844));
-    const pxW = Math.max(1, Math.round(cssW * dpr));
-    const pxH = Math.max(1, Math.round(cssH * dpr));
-    if (c.width !== pxW || c.height !== pxH) {
-      c.width = pxW;
-      c.height = pxH;
-    }
-    this.ambientVramMbVal = estimateDoubleBufferedVramMb(cssW, cssH, dpr);
-  }
-
   private syncSingleJogCanvasSize(entry: {
     canvas: HTMLCanvasElement;
     ctx: Overlay2DContextLike | null;
@@ -2050,7 +2027,6 @@ export class DjReleaseUI {
   }
 
   private resizeAllCanvases(): void {
-    this.syncAmbientCanvasSize();
     this.mixAutoCanvasRenderer?.syncSize();
     this.fxXyRenderer?.syncSize();
     for (const entry of this.jogCanvases.A) this.syncSingleJogCanvasSize(entry);
@@ -2577,15 +2553,62 @@ export class DjReleaseUI {
         }
         break;
       }
+      case 'set-locale': {
+        const nextLoc = el.dataset.locale === 'ru' ? 'ru' : el.dataset.locale === 'en' ? 'en' : null;
+        if (nextLoc && nextLoc !== this.locale) {
+          this.locale = nextLoc;
+          this.haptics.impact('soft');
+          this.applyLocaleToDom();
+          this.syncSessionSnapshotNow();
+          this.showToast(this.tr('toastLocaleSwitched'));
+        }
+        break;
+      }
+      case 'smart-hook': {
+        const deckId = el.dataset.deck === 'B' ? 'B' : 'A';
+        const hookId = el.dataset.hookId ?? '';
+        const deck = this.engineState.decks[deckId];
+        if (!deck.hasTrack || !hookId) break;
+        if (this.activeLoopedHookId[deckId] === hookId && deck.loopBeats > 0) {
+          this.engine.clearSmartHookLoop(deckId);
+          this.activeLoopedHookId[deckId] = null;
+          this.haptics.impact('light');
+          this.syncSmartHooksDom();
+          this.showToast(`${deckId} · ${this.tr('hookLoopReleasedToast')}`);
+          break;
+        }
+        const hook = this.smartHooks[deckId].find((h) => h.id === hookId);
+        if (hook) {
+          this.engine.unlockAudioForMobileGesture();
+          void this.engine.initAudio();
+          const ok = this.engine.triggerSmartHookLoop(deckId, hook.startSec, hook.endSec, hook.bars);
+          if (ok) {
+            this.activeLoopedHookId[deckId] = hook.id;
+            this.haptics.impact('medium');
+            this.syncSmartHooksDom();
+            this.showToast(
+              `${deckId} · ${formatSmartHookLabel(hook, this.locale)} · ${this.tr('hookLoopArmedToast')}`
+            );
+          }
+        }
+        break;
+      }
       case 'jog-skin-preset': {
         const pid = el.dataset.preset as JogSkinPresetId;
-        if (pid === 'BRUSHED_GUNMETAL' || pid === 'OBSIDIAN_VINYL' || pid === 'CARBON_MATTE') {
+        if (
+          pid === 'CREATOR_PRINT' ||
+          pid === 'BRUSHED_GUNMETAL' ||
+          pid === 'OBSIDIAN_VINYL' ||
+          pid === 'CARBON_MATTE'
+        ) {
           void this.jogSkinManager.setPreset(this.jogSkinTarget, pid).then(() => {
             this.haptics.impact('soft');
             if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
               this.renderDrawerBody();
             }
-            this.showToast(`Jog skin: ${SKIN_PRESET_LABELS[pid]} (${this.jogSkinTarget})`);
+            this.showToast(
+              `${this.tr('toastSkinUpdated')}: ${this.localizedSkinPresetLabel(pid)} (${this.jogSkinTarget})`
+            );
           });
         }
         break;
@@ -2596,7 +2619,7 @@ export class DjReleaseUI {
           if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
             this.renderDrawerBody();
           }
-          this.showToast(`Jog skin: Artwork (${this.jogSkinTarget})`);
+          this.showToast(`${this.tr('toastSkinUpdated')}: ${this.tr('skinTrackArtwork')} (${this.jogSkinTarget})`);
         });
         break;
       }
@@ -2604,7 +2627,7 @@ export class DjReleaseUI {
         this.jogSkinManager.setMinimalRing(this.jogSkinTarget);
         this.haptics.impact('soft');
         this.renderDrawerBody();
-        this.showToast(`Jog skin: Minimal (${this.jogSkinTarget})`);
+        this.showToast(`${this.tr('toastSkinUpdated')}: ${this.tr('skinMinimalRing')} (${this.jogSkinTarget})`);
         break;
       }
       case 'jog-skin-photo': {
@@ -2617,7 +2640,7 @@ export class DjReleaseUI {
           if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
             this.renderDrawerBody();
           }
-          this.showToast(`Jog skin reset (${this.jogSkinTarget})`);
+          this.showToast(`${this.tr('toastSkinReset')} (${this.jogSkinTarget})`);
         });
         break;
       }
@@ -2629,7 +2652,7 @@ export class DjReleaseUI {
           this.engine.setJogFeelPreset(feel);
           this.haptics.impact('light');
           this.renderDrawerBody();
-          this.showToast(`Jog Feel: ${feel}`);
+          this.showToast(`${this.tr('skinFeelTitle')}: ${this.localizedFeelLabel(feel)}`);
         }
         break;
       }
@@ -2642,7 +2665,7 @@ export class DjReleaseUI {
           this.haptics.impact('light');
         }
         this.renderDrawerBody();
-        this.showToast(`Haptics: ${next ? 'ON' : 'OFF'}`);
+        this.showToast(next ? this.tr('toastHapticsOn') : this.tr('toastHapticsOff'));
         break;
       }
       case 'midi-connect': {
@@ -3489,22 +3512,22 @@ export class DjReleaseUI {
     this.lastDrawerRenderKey = drawerKey;
 
     if (this.activeDrawer === 'crate') {
-      titleEl.textContent = 'YOUR CRATE';
+      titleEl.textContent = this.tr('drawerCrate');
       const trackCount = this.crateState.items.filter((i) => i.kind === 'track').length;
       const showSearch = this.crateState.items.length >= 4;
       bodyEl.innerHTML = `
         <div class="sc-drawer-section">
           <button class="sc-auto-primary-btn sc-crate-live-btn" data-action="autoset-load">
-            + LOAD 10+ TRACKS · START LIVE SET
+            ${this.tr('crateAddMany')}
           </button>
           ${
             trackCount >= 2
-              ? `<button class="sc-auto-sec-btn sc-crate-playall-btn" data-action="crate-play-set">PLAY ALL CRATE AS LIVE SET (${trackCount})</button>`
+              ? `<button class="sc-auto-sec-btn sc-crate-playall-btn" data-action="crate-play-set">${this.tr('cratePlayAll')} (${trackCount})</button>`
               : ''
           }
           <div class="sc-drawer-import-row">
-            <button class="sc-bounce-btn is-a" data-action="crate-import" data-deck="A">IMPORT DECK A</button>
-            <button class="sc-bounce-btn is-b" data-action="crate-import" data-deck="B">IMPORT DECK B</button>
+            <button class="sc-bounce-btn is-a" data-action="crate-import" data-deck="A">${this.tr('crateImportA')}</button>
+            <button class="sc-bounce-btn is-b" data-action="crate-import" data-deck="B">${this.tr('crateImportB')}</button>
           </div>
         </div>
         <div class="sc-drawer-section">
@@ -3513,10 +3536,10 @@ export class DjReleaseUI {
               ? `<div class="sc-empty-note" style="color:#ff5a5f;margin-bottom:8px">${escapeHtml(this.crateState.errorMessage)}</div>`
               : ''
           }
-          <div class="sc-drawer-sec-title">SAVED TRACKS & MIXES (${this.crateState.items.length})</div>
+          <div class="sc-drawer-sec-title">${this.tr('crateSavedTitle')} (${this.crateState.items.length})</div>
           ${
             showSearch
-              ? `<input type="search" class="sc-crate-search" id="scCrateSearch" value="${escapeHtml(this.crateSearchQuery)}" placeholder="Filter title, BPM, or Camelot key..." autocomplete="off" />`
+              ? `<input type="search" class="sc-crate-search" id="scCrateSearch" value="${escapeHtml(this.crateSearchQuery)}" placeholder="${escapeHtml(this.tr('crateSearchPlaceholder'))}" autocomplete="off" />`
               : ''
           }
           <div id="scCrateList" class="sc-drawer-section"></div>
@@ -3524,12 +3547,12 @@ export class DjReleaseUI {
       `;
       this.updateCrateListHtml();
     } else if (this.activeDrawer === 'setup') {
-      titleEl.textContent = 'SYSTEM & TUNING';
+      titleEl.textContent = this.tr('drawerSetup');
       const tabsHtml = `
         <div class="sc-setup-tabs">
-          <button class="sc-utab ${this.setupTab === 'skins' ? 'is-active' : ''}" data-action="setup-tab" data-tab="skins">SKINS · DSP</button>
-          <button class="sc-utab ${this.setupTab === 'automix' ? 'is-active' : ''}" data-action="setup-tab" data-tab="automix">AUTOMIX</button>
-          <button class="sc-utab ${this.setupTab === 'midi' ? 'is-active' : ''}" data-action="setup-tab" data-tab="midi">MIDI</button>
+          <button class="sc-utab ${this.setupTab === 'skins' ? 'is-active' : ''}" data-action="setup-tab" data-tab="skins">${this.tr('drawerTabSkins')}</button>
+          <button class="sc-utab ${this.setupTab === 'automix' ? 'is-active' : ''}" data-action="setup-tab" data-tab="automix">${this.tr('drawerTabAutoMix')}</button>
+          <button class="sc-utab ${this.setupTab === 'midi' ? 'is-active' : ''}" data-action="setup-tab" data-tab="midi">${this.tr('drawerTabMidi')}</button>
         </div>
       `;
 
@@ -3540,7 +3563,7 @@ export class DjReleaseUI {
         bodyEl.innerHTML = `
           ${tabsHtml}
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">SKINS &amp; JOG COVERS · ${HARDWARE_SKINS.length} EDITIONS</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupSkinsChasisTitle')} · ${HARDWARE_SKINS.length}</div>
             <div class="sc-skin-grid">
               ${HARDWARE_SKINS.map(
                 (sk) => `
@@ -3558,39 +3581,42 @@ export class DjReleaseUI {
             </div>
           </div>
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">MASTER SOUND · -14 LUFS</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupMasterSoundTitle')}</div>
             <div class="sc-sound-grid">
-              ${MASTER_SOUND_PROFILE_DEFS.map(
-                (prof) => `
+              ${MASTER_SOUND_PROFILE_DEFS.map((prof) => {
+                const loc = this.localizedSoundProfile(prof.id);
+                return `
                 <button class="sc-sound-card ${prof.id === activeProf ? 'is-active' : ''}" data-action="select-sound-profile" data-sound-profile="${prof.id}">
-                  <span class="sc-sound-label">${prof.label}</span>
-                  <span class="sc-sound-sub">${prof.sub}</span>
-                </button>`
-              ).join('')}
+                  <span class="sc-sound-label">${loc.label}</span>
+                  <span class="sc-sound-sub">${loc.sub}</span>
+                </button>`;
+              }).join('')}
             </div>
           </div>
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">CROSSFADER CURVE</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupCrossfaderTitle')}</div>
             <div class="sc-sound-grid">
-              ${CROSSFADER_CURVE_DEFS.map(
-                (c) => `
+              ${CROSSFADER_CURVE_DEFS.map((c) => {
+                const loc = this.localizedXfadeCurve(c.id);
+                return `
                 <button class="sc-sound-card ${c.id === activeCurve ? 'is-active' : ''}" data-action="select-xfader-curve" data-xfader-curve="${c.id}">
-                  <span class="sc-sound-label">${c.label}</span>
-                  <span class="sc-sound-sub">${c.sub}</span>
-                </button>`
-              ).join('')}
+                  <span class="sc-sound-label">${loc.label}</span>
+                  <span class="sc-sound-sub">${loc.sub}</span>
+                </button>`;
+              }).join('')}
             </div>
           </div>
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">KEY LOCK</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupKeyLockTitle')}</div>
             <div class="sc-sound-grid is-pair">
-              ${KEY_LOCK_MODE_DEFS.map(
-                (m) => `
+              ${KEY_LOCK_MODE_DEFS.map((m) => {
+                const loc = this.localizedKeyLock(m.id);
+                return `
                 <button class="sc-sound-card ${m.id === activeKeyLock ? 'is-active' : ''}" data-action="select-key-lock" data-key-lock="${m.id}">
-                  <span class="sc-sound-label">${m.label}</span>
-                  <span class="sc-sound-sub">${m.sub}</span>
-                </button>`
-              ).join('')}
+                  <span class="sc-sound-label">${loc.label}</span>
+                  <span class="sc-sound-sub">${loc.sub}</span>
+                </button>`;
+              }).join('')}
             </div>
           </div>
           ${this.renderJogSkinDrawerSectionHtml()}
@@ -3601,31 +3627,32 @@ export class DjReleaseUI {
       } else if (this.setupTab === 'automix') {
         const ma = this.engineState.mixAuto;
         const as = this.engineState.autoSet;
+        const activeName = this.localizedAutoModeFull(ma.style);
         bodyEl.innerHTML = `
           ${tabsHtml}
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">AUTOMIX MODE · ${ma.profileAutoSelected ? `AUTO → ${ma.activeProfileName}` : ma.activeProfileName} (${ma.transitionBars}B)</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupAutoMixModeTitle')} · ${ma.profileAutoSelected ? `${this.tr('modeAutoLabel')} → ${activeName}` : activeName} (${ma.transitionBars}${this.tr('hudPhraseUnit')})</div>
             <div class="sc-tune-profile-list">
               ${MIXAUTO_MODES.map(
                 (m) => `
                 <button class="sc-tune-profile-card ${m.id === ma.selectedMode ? 'is-active' : ''}" data-action="auto-mode" data-mode="${m.id}">
                   <div class="sc-tune-profile-top">
-                    <span class="sc-tune-profile-name">${m.label}</span>
-                    <span class="sc-tune-profile-tag">${m.tag}</span>
+                    <span class="sc-tune-profile-name">${this.localizedAutoModeFull(m.id)}</span>
+                    <span class="sc-tune-profile-tag">${this.localizedAutoModeTag(m.id)}</span>
                   </div>
-                  <span class="sc-tune-profile-desc">${m.desc}</span>
+                  <span class="sc-tune-profile-desc">${this.localizedAutoModeDesc(m.id)}</span>
                 </button>`
               ).join('')}
             </div>
-            <div class="sc-auto-meta-line">${escapeHtml(ma.selectionReason)} · SWAP BAR ${ma.bassSwapBar + 1}</div>
+            <div class="sc-auto-meta-line">${escapeHtml(ma.selectionReason)} · ${this.tr('hudBarPrefix')} ${ma.bassSwapBar + 1}</div>
           </div>
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">QUEUE ORDERING</div>
+            <div class="sc-drawer-sec-title">${this.tr('setupQueueOrderTitle')}</div>
             <div class="sc-drawer-import-row">
               <button class="sc-auto-sec-btn ${as.orderMode === 'SMART' ? 'is-active' : ''}" data-action="autoset-order-toggle">
-                ${as.orderMode === 'SMART' ? 'SMART HARMONIC' : 'UPLOAD ORDER'}
+                ${as.orderMode === 'SMART' ? this.tr('queueOrderSmart') : this.tr('queueOrderUpload')}
               </button>
-              <button class="sc-bounce-btn is-a" data-action="drawer" data-drawer="queue">OPEN QUEUE</button>
+              <button class="sc-bounce-btn is-a" data-action="drawer" data-drawer="queue">${this.tr('queueOpenBtn')}</button>
             </div>
           </div>
           ${this.renderDiagnosticsDetailsHtml()}
@@ -3637,8 +3664,8 @@ export class DjReleaseUI {
           <div class="sc-drawer-section">
             <div class="sc-midi-status">${escapeHtml(ms.lastMessageLabel)}</div>
             <div class="sc-drawer-import-row">
-              <button class="sc-bounce-btn is-a" data-action="midi-connect">${ms.connected ? 'RECONNECT USB' : 'CONNECT USB MIDI'}</button>
-              <button class="sc-auto-sec-btn" data-action="midi-reset">RESET MAP</button>
+              <button class="sc-bounce-btn is-a" data-action="midi-connect">${ms.connected ? this.tr('midiReconnect') : this.tr('midiConnect')}</button>
+              <button class="sc-auto-sec-btn" data-action="midi-reset">${this.tr('midiResetMap')}</button>
             </div>
             <select class="sc-select sc-midi-profile-sel" id="midiProfileSel">
               ${MIDI_PROFILES.map(
@@ -3647,7 +3674,7 @@ export class DjReleaseUI {
             </select>
           </div>
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">MIDI LEARN</div>
+            <div class="sc-drawer-sec-title">${this.tr('midiLearnTitle')}</div>
             ${MIDI_LEARN_TARGETS.map((def) => {
               const m = this.midi.getMappingForTarget(def.id);
               const learning = ms.learnTarget === def.id;
@@ -3655,10 +3682,10 @@ export class DjReleaseUI {
                 <div class="sc-crate-item">
                   <div class="sc-crate-info">
                     <div class="sc-crate-name">${def.label}</div>
-                    <div class="sc-crate-meta">${m ? `${m.type.toUpperCase()} CH${m.channel + 1} #${m.number}` : 'Unmapped'}</div>
+                    <div class="sc-crate-meta">${m ? `${m.type.toUpperCase()} CH${m.channel + 1} #${m.number}` : this.tr('midiUnmapped')}</div>
                   </div>
                   <button class="sc-tiny-btn ${learning ? 'is-active' : ''}" data-action="midi-learn" data-target="${def.id}">
-                    ${learning ? 'MOVE...' : 'LEARN'}
+                    ${learning ? this.tr('midiMoveBtn') : this.tr('midiLearnBtn')}
                   </button>
                 </div>`;
             }).join('')}
@@ -3668,22 +3695,22 @@ export class DjReleaseUI {
     } else if (this.activeDrawer === 'queue') {
       const as = this.engineState.autoSet;
       titleEl.textContent = as.active
-        ? `LIVE SET · ${as.currentIndex}/${as.totalCount}`
-        : 'LIVE SET QUEUE';
+        ? `${this.tr('drawerQueue')} · ${as.currentIndex}/${as.totalCount}`
+        : this.tr('drawerQueue');
 
       const listHtml =
         as.items.length === 0
-          ? `<div class="sc-empty-note">Load 2–10+ tracks to start an autonomous Live Set.</div>`
+          ? `<div class="sc-empty-note">${this.tr('queueEmpty')}</div>`
           : as.items
               .map((it, idx) => {
                 const statusLabel =
                   it.status === 'active'
-                    ? 'ON AIR'
+                    ? this.tr('queueStatusOnAir')
                     : it.status === 'next'
-                      ? 'UP NEXT'
+                      ? this.tr('queueStatusNext')
                       : it.status === 'played'
-                        ? 'PLAYED'
-                        : 'QUEUED';
+                        ? this.tr('queueStatusPlayed')
+                        : this.tr('queueStatusQueued');
                 const statusCls =
                   it.status === 'active'
                     ? 'is-active-track'
@@ -3691,7 +3718,7 @@ export class DjReleaseUI {
                       ? 'is-next-track'
                       : '';
                 const metaParts = [
-                  it.bpm ? `${Math.round(it.bpm)} BPM` : 'ANALYZING',
+                  it.bpm ? `${Math.round(it.bpm)} BPM` : this.tr('queueAnalyzing'),
                   it.camelotKey && it.camelotKey !== '--' ? it.camelotKey : '',
                   statusLabel,
                 ].filter(Boolean);
@@ -3705,8 +3732,8 @@ export class DjReleaseUI {
                     <div class="sc-crate-btns">
                       ${
                         canControl
-                          ? `<button class="sc-tiny-btn is-a" data-action="queue-promote" data-id="${it.id}" title="Play this track next">NEXT</button>
-                             <button class="sc-tiny-btn" data-action="queue-remove" data-id="${it.id}" title="Remove from queue">×</button>`
+                          ? `<button class="sc-tiny-btn is-a" data-action="queue-promote" data-id="${it.id}" title="${this.tr('queueNextBtn')}">${this.tr('queueNextBtn')}</button>
+                             <button class="sc-tiny-btn" data-action="queue-remove" data-id="${it.id}" title="×">×</button>`
                           : ''
                       }
                     </div>
@@ -3717,22 +3744,22 @@ export class DjReleaseUI {
       bodyEl.innerHTML = `
         <div class="sc-drawer-section">
           <div class="sc-drawer-import-row">
-            <button class="sc-bounce-btn is-a" data-action="autoset-load">+ ADD TRACKS</button>
+            <button class="sc-bounce-btn is-a" data-action="autoset-load">${this.tr('queueAddTracks')}</button>
             ${
               this.nativeBridge.isNativeIos
-                ? '<button class="sc-auto-sec-btn" data-action="native-crate-folder">FOLDER</button>'
+                ? `<button class="sc-auto-sec-btn" data-action="native-crate-folder">${this.tr('queueFolder')}</button>`
                 : ''
             }
-            <button class="sc-auto-sec-btn" data-action="autoset-order-toggle">ORDER: ${as.orderMode}</button>
+            <button class="sc-auto-sec-btn" data-action="autoset-order-toggle">${this.tr('queueOrderPrefix')} ${as.orderMode === 'SMART' ? this.tr('autoSetSmart') : this.tr('autoSetOrder')}</button>
           </div>
           ${
             as.active
-              ? `<button class="sc-auto-primary-btn sc-crate-live-btn" data-action="mixauto-toggle">${this.engineState.mixAuto.active ? 'BLENDING...' : 'MIX NEXT NOW'}</button>`
+              ? `<button class="sc-auto-primary-btn sc-crate-live-btn" data-action="mixauto-toggle">${this.engineState.mixAuto.active ? this.tr('blending') : this.tr('mixNextNow')}</button>`
               : ''
           }
         </div>
         <div class="sc-drawer-section">
-          <div class="sc-drawer-sec-title">SET ORDER (${as.items.length} TRACKS)</div>
+          <div class="sc-drawer-sec-title">${this.tr('queueSectionTitle')} (${as.items.length})</div>
           ${listHtml}
         </div>
       `;
@@ -3749,7 +3776,7 @@ export class DjReleaseUI {
       <div class="sc-drawer-section">
         <details class="sc-diag-details" id="scDiagDetails" ${this.diagnosticsOpen ? 'open' : ''}>
           <summary class="sc-diag-summary">
-            <span>ENGINE DIAGNOSTICS</span>
+            <span>${this.tr('diagTitle')}</span>
             <span class="sc-diag-tier-tag" id="diagTierTag">${diag.performanceTier.toUpperCase()} · ${diag.estimatedFps} FPS</span>
           </summary>
           <div class="sc-diag-grid">
@@ -3791,7 +3818,7 @@ export class DjReleaseUI {
             </div>
             <div class="sc-diag-cell">
               <span class="sc-diag-k">GPU PROFILE</span>
-              <span class="sc-diag-v" id="diagGpuProfile">${diag.gpuProfile.platformClass.toUpperCase()} · AMB ${diag.gpuProfile.ambientDpr}x/${diag.gpuProfile.ambientVramMb.toFixed(2)}MB · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}</span>
+              <span class="sc-diag-v" id="diagGpuProfile">${diag.gpuProfile.platformClass.toUpperCase()} · AMB OFF (${diag.gpuProfile.ambientVramMb.toFixed(2)}MB) · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}</span>
             </div>
             <div class="sc-diag-cell">
               <span class="sc-diag-k">NATIVE IO</span>
@@ -3848,7 +3875,7 @@ export class DjReleaseUI {
     );
     setDiag(
       'diagGpuProfile',
-      `${diag.gpuProfile.platformClass.toUpperCase()} · AMB ${diag.gpuProfile.ambientDpr}x/${diag.gpuProfile.ambientVramMb.toFixed(2)}MB · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}`
+      `${diag.gpuProfile.platformClass.toUpperCase()} · AMB OFF (${diag.gpuProfile.ambientVramMb.toFixed(2)}MB) · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}`
     );
     setDiag(
       'diagNativeIo',
@@ -3875,12 +3902,12 @@ export class DjReleaseUI {
       : this.crateState.items;
 
     if (this.crateState.items.length === 0) {
-      listEl.innerHTML = `<div class="sc-empty-note">Drop WAV, MP3, FLAC, or M4A anywhere, or tap Import above.</div>`;
+      listEl.innerHTML = `<div class="sc-empty-note">${this.tr('crateEmpty')}</div>`;
       return;
     }
 
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="sc-empty-note">No saved tracks match "${escapeHtml(this.crateSearchQuery.trim())}".</div>`;
+      listEl.innerHTML = `<div class="sc-empty-note">${this.tr('crateNoMatch')} "${escapeHtml(this.crateSearchQuery.trim())}".</div>`;
       return;
     }
 
@@ -4255,49 +4282,9 @@ export class DjReleaseUI {
     pin.targetDeckIsB = s.mixAuto.targetDeck === 'B';
     pin.tierGain = perfTier === 'balanced' ? 0.65 : 1.0;
 
-    const phys = this.visualPhysics.step(pin as VisualPhysicsInput, dtSec);
-    const subQ = Math.round(phys.sub * 32);
-    const midQ = Math.round(phys.mid * 32);
-    const highQ = Math.round(phys.high * 32);
-    const blendQ = Math.round(phys.mixBlend * 32);
-    const swapQ = Math.round(phys.bassSwapImpulse * 32);
-    const domQ = Math.round(phys.dominantDeckMix01 * 32);
-    const accentHash = ((phys.accentR & 0xff) << 16) | ((phys.accentG & 0xff) << 8) | (phys.accentB & 0xff);
-
-    const diff = this.scheduler.domDiff;
-    if (subQ !== this.arSubQ) {
-      this.arSubQ = subQ;
-      diff.setStyleProperty('ar:sub', arApp, '--ar-sub', CSS_Q32_STRINGS[subQ]);
-    }
-    if (midQ !== this.arMidQ) {
-      this.arMidQ = midQ;
-      diff.setStyleProperty('ar:mid', arApp, '--ar-mid', CSS_Q32_STRINGS[midQ]);
-    }
-    if (highQ !== this.arHighQ) {
-      this.arHighQ = highQ;
-      diff.setStyleProperty('ar:high', arApp, '--ar-high', CSS_Q32_STRINGS[highQ]);
-    }
-    if (blendQ !== this.arBlendQ) {
-      this.arBlendQ = blendQ;
-      diff.setStyleProperty('ar:blend', arApp, '--ar-mix-blend', CSS_Q32_STRINGS[blendQ]);
-    }
-    if (swapQ !== this.arSwapPulseQ) {
-      this.arSwapPulseQ = swapQ;
-      diff.setStyleProperty('ar:swap', arApp, '--ar-swap-pulse', CSS_Q32_STRINGS[swapQ]);
-    }
-    if (domQ !== this.arDominantQ) {
-      this.arDominantQ = domQ;
-      diff.setStyleProperty('ar:dom', arApp, '--ar-dominant-mix', CSS_Q32_STRINGS[domQ]);
-    }
-    if (accentHash !== this.arAccentHash) {
-      this.arAccentHash = accentHash;
-      diff.setStyleProperty(
-        'ar:accent',
-        arApp,
-        '--ar-accent-rgb',
-        `${phys.accentR}, ${phys.accentG}, ${phys.accentB}`
-      );
-    }
+    // Step 19 Fast Render Diet: keep physics state stepped for JogWheel LED & crossfader,
+    // with ZERO per-frame ambient CSS variable writes (ambient layers completely removed).
+    this.visualPhysics.step(pin as VisualPhysicsInput, dtSec);
   }
 
   /**
@@ -4356,11 +4343,30 @@ export class DjReleaseUI {
       anyPlaying
     );
 
-    // Step 17: Change-only debounced atomic session persistence (0 writes when unchanged)
+    // Step 17 & 19: Change-only debounced atomic session persistence (0 writes when unchanged)
+    this.syncSessionSnapshotNow();
+  }
+
+  private syncSessionSnapshotNow(): void {
+    const dA = this.engineState.decks.A;
+    const dB = this.engineState.decks.B;
+    const focusDeck =
+      dB.isPlaying && !dA.isPlaying
+        ? dB
+        : dA.isPlaying && !dB.isPlaying
+          ? dA
+          : this.engineState.crossfader >= 0.55 && dB.hasTrack
+            ? dB
+            : dA.hasTrack
+              ? dA
+              : dB.hasTrack
+                ? dB
+                : null;
     const skA = this.jogSkinManager.getDeckSkinState('A');
     const skB = this.jogSkinManager.getDeckSkinState('B');
     const activeDeckId: DeckId = focusDeck?.id === 'B' ? 'B' : 'A';
     this.nativeBridge.session.scheduleSave({
+      locale: this.locale,
       automixMode: this.engineState.mixAuto.selectedMode,
       jogFeel: this.engineState.jogFeel,
       keyLockMode: this.engineState.keyLockMode,
@@ -4380,6 +4386,10 @@ export class DjReleaseUI {
   private async hydrateNativeSessionAndCrate(): Promise<void> {
     const snap = await this.nativeBridge.session.hydrate();
     if (snap) {
+      if (snap.locale !== this.locale) {
+        this.locale = snap.locale;
+        this.applyLocaleToDom();
+      }
       this.engine.setAutoMixMode(snap.automixMode);
       this.engine.setJogFeelPreset(snap.jogFeel);
       this.engine.setKeyLockMode(snap.keyLockMode);
@@ -4511,7 +4521,8 @@ export class DjReleaseUI {
     this.setText('scMasterBpm', leadBpmStr);
     this.setText('scDeskMasterBpm', leadBpmStr);
     this.byId('btnRec')?.classList.toggle('is-recording', s.recorder.isRecording);
-    this.setText('recLabel', s.recorder.isRecording ? fmtTime(s.recorder.durationSec) : 'REC');
+    this.setText('recLabel', s.recorder.isRecording ? fmtTime(s.recorder.durationSec) : this.tr('rec'));
+    this.syncSmartHooksDom();
     const drawerTimer = this.byId('scRecTimer');
     if (drawerTimer) {
       drawerTimer.textContent = fmtTime(s.recorder.durationSec);
@@ -4534,14 +4545,14 @@ export class DjReleaseUI {
       'mobSubA',
       dA.hasTrack
         ? `${dA.bpm.toFixed(1)} · ${dA.camelotKey} · -${fmtTime(Math.max(0, dA.duration - dA.currentTime))}${dA.isSync ? ' · SYNC' : ''}`
-        : '+ Load Track A'
+        : this.tr('loadTrackA')
     );
     this.setText('mobTitleB', dB.title);
     this.setText(
       'mobSubB',
       dB.hasTrack
         ? `${dB.isSync ? 'SYNC · ' : ''}-${fmtTime(Math.max(0, dB.duration - dB.currentTime))} · ${dB.camelotKey} · ${dB.bpm.toFixed(1)}`
-        : '+ Load Track B'
+        : this.tr('loadTrackB')
     );
 
     for (const id of ['A', 'B'] as DeckId[]) {
@@ -4552,7 +4563,7 @@ export class DjReleaseUI {
       this.byId(`deskBpm${id}`)?.classList.toggle('is-sync', d.isSync);
       this.setText(
         `deskMeta${id}`,
-        d.hasTrack ? `${d.camelotKey} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}` : 'DROP / LOAD'
+        d.hasTrack ? `${d.camelotKey} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}` : this.tr('dropOrLoad')
       );
       const pitchStr = `${d.pitchOffsetPercent >= 0 ? '+' : ''}${d.pitchOffsetPercent.toFixed(1)}%`;
       const pVals = this.pitchVals[id];
@@ -4583,11 +4594,11 @@ export class DjReleaseUI {
       const deskLoop = this.byId(`deskLoop${id}`);
       if (deskLoop) {
         deskLoop.classList.toggle('is-active', loopActive);
-        const lbl = loopActive ? `${d.loopBeats}B` : 'LOOP';
+        const lbl = loopActive ? `${d.loopBeats}${this.tr('hudPhraseUnit')}` : 'LOOP';
         if (deskLoop.textContent !== lbl) deskLoop.textContent = lbl;
       }
 
-      const hubBpmStr = d.hasTrack ? d.bpm.toFixed(1) : '+ LOAD';
+      const hubBpmStr = d.hasTrack ? d.bpm.toFixed(1) : this.tr('loadShort');
       this.setText(`deskJogBpm${id}`, hubBpmStr);
       this.setText(`mobJogBpm${id}`, hubBpmStr);
       const shells = this.jogShells[id];
@@ -4604,7 +4615,7 @@ export class DjReleaseUI {
             : d.transitionMacro === 'vinyl_brake'
               ? 'BRAKE'
               : '';
-      const hubChipText = loopActive ? `${d.loopBeats}B` : macroChip;
+      const hubChipText = loopActive ? `${d.loopBeats}${this.tr('hudPhraseUnit')}` : macroChip;
       const hubChipOn = Boolean(hubChipText);
       const deskJogLoop = this.byId(`deskJogLoop${id}`);
       const mobJogLoop = this.byId(`mobJogLoop${id}`);
@@ -4671,11 +4682,12 @@ export class DjReleaseUI {
 
     const ma = s.mixAuto;
     const as = s.autoSet;
+    const unitB = this.tr('hudPhraseUnit');
     const pillTxt = as.active
-      ? `LIVE ${as.currentIndex}/${as.totalCount}`
+      ? `${this.tr('autoSetLive')} ${as.currentIndex}/${as.totalCount}`
       : ma.active
-        ? 'BLENDING'
-        : 'MixAuto';
+        ? this.tr('blendingShort')
+        : this.tr('tabAuto');
     const mobMixBtn = this.byId('mobMixAutoBtn');
     if (mobMixBtn) {
       mobMixBtn.classList.toggle('is-active', ma.active || as.active);
@@ -4685,10 +4697,10 @@ export class DjReleaseUI {
     if (deskMixBtn) {
       deskMixBtn.classList.toggle('is-active', ma.active || as.active);
       const deskTxt = as.active
-        ? `LIVE SET ${as.currentIndex}/${as.totalCount} · NEXT`
+        ? `${this.tr('autoSetLive')} ${as.currentIndex}/${as.totalCount} · ${this.tr('autoSetNext')}`
         : ma.active
-          ? `BLENDING ${ma.sourceDeck} → ${ma.targetDeck}`
-          : 'MIXAUTO';
+          ? `${this.tr('blending')} ${ma.sourceDeck} → ${ma.targetDeck}`
+          : this.tr('tabAuto');
       if (deskMixBtn.textContent !== deskTxt) deskMixBtn.textContent = deskTxt;
     }
 
@@ -4696,28 +4708,28 @@ export class DjReleaseUI {
     if (startBtn) {
       startBtn.classList.toggle('is-active', ma.active || as.active);
       const lbl = ma.active
-        ? 'STOP BLEND'
+        ? this.tr('stopMixAuto')
         : as.active
-          ? 'MIX NEXT NOW'
-          : 'START MIXAUTO';
+          ? this.tr('mixNextNow')
+          : this.tr('startMixAuto');
       if (startBtn.textContent !== lbl) startBtn.textContent = lbl;
     }
     const takeoverBtn = this.byId('btnAutoTakeover');
     if (takeoverBtn) {
-      const lbl = as.active ? 'STOP SET' : 'TAKEOVER';
+      const lbl = as.active ? this.tr('stopSet') : this.tr('takeover');
       if (takeoverBtn.textContent !== lbl) takeoverBtn.textContent = lbl;
     }
 
     this.byId('autoSetBar')?.classList.toggle('is-live', as.active);
     const orderBtn = this.byId('autoSetOrderBtn');
     if (orderBtn) {
-      const lbl = as.orderMode === 'SMART' ? 'SMART' : 'ORDER';
+      const lbl = as.orderMode === 'SMART' ? this.tr('autoSetSmart') : this.tr('autoSetOrder');
       if (orderBtn.textContent !== lbl) orderBtn.textContent = lbl;
       orderBtn.classList.toggle('is-smart', as.orderMode === 'SMART');
     }
     this.setText(
       'autoSetBadge',
-      as.active ? `LIVE ${as.currentIndex}/${as.totalCount}` : 'AUTO-SET'
+      as.active ? `${this.tr('autoSetLive')} ${as.currentIndex}/${as.totalCount}` : this.tr('autoSetBadge')
     );
     const nextMeta = [
       as.nextCamelotKey && as.nextCamelotKey !== '--' ? as.nextCamelotKey : '',
@@ -4731,11 +4743,11 @@ export class DjReleaseUI {
       'autoSetNext',
       as.active
         ? as.nextTitle
-          ? `NEXT: ${as.nextTitle}${nextMeta ? ` · ${nextMeta}` : ''}`
-          : 'Playing live set'
+          ? `${this.tr('autoSetNextPrefix')} ${as.nextTitle}${nextMeta ? ` · ${nextMeta}` : ''}`
+          : this.tr('autoSetPlaying')
         : cachedCount > 0
-          ? `${cachedCount} local track${cachedCount === 1 ? '' : 's'} cached · drop WAV or tap + WAV`
-          : 'Drop 2+ WAV files or tap + WAV for AutoMix'
+          ? `${cachedCount} · ${this.tr('autoSetCachedPrompt')}`
+          : this.tr('autoSetPlaceholder')
     );
 
     // Stage 4: Sync 4-button tactile AutoMix mode selector + AUTO-picked profile highlight
@@ -4770,28 +4782,34 @@ export class DjReleaseUI {
                     : 'MAN';
         this.setText(
           'hudSoftTakeoverText',
-          softCount === 1 ? `SOFT · ${shortLane}` : `SOFT · ${softCount}`
+          softCount === 1
+            ? `${this.tr('softTakeover')} · ${shortLane}`
+            : `${this.tr('softTakeover')} · ${softCount}`
         );
+      } else {
+        this.setText('hudSoftTakeoverText', this.tr('softTakeover'));
       }
     }
 
     const softTag =
-      softCount > 0 ? ` · SOFT(${softCount})` : '';
+      softCount > 0 ? ` · ${this.tr('softTakeover')}(${softCount})` : '';
     const refBpm = s.decks[ma.sourceDeck].bpm > 50 ? s.decks[ma.sourceDeck].bpm : 126;
     const barSec = (60 / refBpm) * 4;
     const mixInBarsLeft = as.countdownSec > 0 ? Math.max(1, Math.ceil(as.countdownSec / barSec)) : 0;
+    const locFsm = this.localizedFsmState(ma.fsmState);
+    const locProfile = this.localizedAutoModeFull(ma.style);
 
     this.setText(
       'autoCountdown',
       ma.active
-        ? `${ma.fsmState} ${ma.sourceDeck}→${ma.targetDeck} · ${Math.max(1, Math.ceil(ma.barsRemaining))}B${softTag}`
+        ? `${locFsm} ${ma.sourceDeck}→${ma.targetDeck} · ${Math.max(1, Math.ceil(ma.barsRemaining))}${unitB}${softTag}`
         : as.active && mixInBarsLeft > 0
-          ? `MIX-IN IN ${mixInBarsLeft}B · ${fmtTime(as.countdownSec)}`
-          : `${ma.fsmState} · ${ma.transitionBars}B PHRASE`
+          ? `${this.tr('hudMixInIn')} ${mixInBarsLeft}${unitB} · ${fmtTime(as.countdownSec)}`
+          : `${locFsm} · ${ma.transitionBars}${unitB}`
     );
     this.setText(
       'autoProfileChipLabel',
-      `${ma.activeProfileName}${ma.profileAutoSelected ? ' · AUTO' : ''} · ${ma.transitionBars}B`
+      `${locProfile}${ma.profileAutoSelected ? ` · ${this.tr('modeAutoLabel')}` : ''} · ${ma.transitionBars}${unitB}`
     );
     this.setText(
       'autoMetaLine',
@@ -4818,26 +4836,26 @@ export class DjReleaseUI {
     const barsToSwap = Math.max(0, Math.ceil(ma.bassSwapBar - elapsedBars));
     const swapBarDisplay = ma.bassSwapBar + 1;
     const swapValEl = this.byId('hudSwapVal');
-    let swapLabel = ma.style === 'TENSION_EXIT' ? 'BAR-1 DROP' : 'BASS SWAP';
-    let swapText = `READY · BAR ${swapBarDisplay}`;
+    let swapLabel = ma.style === 'TENSION_EXIT' ? this.tr('hudDropBar1') : this.tr('bassSwap');
+    let swapText = `${this.tr('ready')} · ${this.tr('hudBarPrefix')} ${swapBarDisplay}`;
     let swapCls: '' | 'is-swap' | 'is-active' | 'is-lock' = '';
     if (ma.active) {
       if (ma.fsmState === 'BASS_SWAP') {
-        swapLabel = ma.style === 'TENSION_EXIT' ? 'BAR-1 DROP' : 'BASS SWAP';
-        swapText = `SWAPPING → ${ma.targetDeck}`;
+        swapLabel = ma.style === 'TENSION_EXIT' ? this.tr('hudDropBar1') : this.tr('bassSwap');
+        swapText = `${this.tr('hudSwapNow')} → ${ma.targetDeck}`;
         swapCls = 'is-swap';
       } else if (barsToSwap > 0) {
-        swapLabel = ma.style === 'TENSION_EXIT' ? 'TO DROP IN' : 'TO BASS SWAP';
-        swapText = `IN ${barsToSwap}B · BAR ${swapBarDisplay}`;
+        swapLabel = ma.style === 'TENSION_EXIT' ? this.tr('hudToDrop') : this.tr('hudToSwap');
+        swapText = `${this.tr('hudSwapIn')} ${barsToSwap}${unitB} · ${this.tr('hudBarPrefix')} ${swapBarDisplay}`;
         swapCls = 'is-active';
       } else {
-        swapLabel = 'SUB BASS';
-        swapText = `LOCKED ON ${ma.targetDeck}`;
+        swapLabel = this.tr('hudSubBass');
+        swapText = `${this.tr('hudLockedOn')} ${ma.targetDeck}`;
         swapCls = 'is-lock';
       }
     } else if (as.active && mixInBarsLeft > 0) {
-      swapLabel = 'TO MIX-IN';
-      swapText = `${mixInBarsLeft}B · BAR ${swapBarDisplay}`;
+      swapLabel = this.tr('hudToMixIn');
+      swapText = `${mixInBarsLeft}${unitB} · ${this.tr('hudBarPrefix')} ${swapBarDisplay}`;
       swapCls = 'is-active';
     }
     this.setText('hudSwapLabel', swapLabel);
@@ -4854,9 +4872,9 @@ export class DjReleaseUI {
     const phaseTxtEl = this.byId('hudPhaseText');
     if (phaseTxtEl) {
       const pTxt = !bothPlaying
-        ? 'IDLE'
+        ? this.tr('phaseIdle')
         : phaseLocked
-          ? 'LOCK'
+          ? this.tr('phaseLockedShort')
           : `${s.syncPhaseDelta > 0 ? '+' : ''}${Math.round(s.syncPhaseDelta * 100)}%`;
       if (phaseTxtEl.textContent !== pTxt) phaseTxtEl.textContent = pTxt;
       phaseTxtEl.classList.toggle('is-locked', phaseLocked);
@@ -4888,13 +4906,13 @@ export class DjReleaseUI {
       gStrip.classList.toggle('is-visible', showStrip);
       if (showStrip) {
         const gMain = ma.active
-          ? `${ma.fsmState} ${ma.sourceDeck}→${ma.targetDeck} · ${Math.max(1, Math.ceil(ma.barsRemaining))}B · ${ma.activeProfileName}`
-          : `AUTO-SET ${as.currentIndex}/${as.totalCount} · MIX-IN ${mixInBarsLeft}B`;
+          ? `${locFsm} ${ma.sourceDeck}→${ma.targetDeck} · ${Math.max(1, Math.ceil(ma.barsRemaining))}${unitB} · ${locProfile}`
+          : `${this.tr('autoSetBadge')} ${as.currentIndex}/${as.totalCount} · ${this.tr('fsmMixIn')} ${mixInBarsLeft}${unitB}`;
         const gSub = ma.active
           ? barsToSwap > 0
-            ? `SWAP ${barsToSwap}B`
+            ? `${this.tr('bassSwap')} ${barsToSwap}${unitB}`
             : phaseLocked
-              ? 'PHASE LOCK'
+              ? this.tr('phaseLock')
               : ma.keyMatchLabel
           : ma.keyMatchLabel;
         this.setText('scGlobalAutoMain', gMain);
@@ -5054,7 +5072,7 @@ export class DjReleaseUI {
     }
     const hint = this.byId('fxXyHint');
     if (hint) {
-      let label = 'TOUCH + DRAG · 2×TAP OFF';
+      let label = this.tr('touchDragHint');
       if (fx.active) {
         const pct = Math.round(fx.intensity * 100);
         if (fx.active === 'echo') {
@@ -5091,7 +5109,7 @@ export class DjReleaseUI {
     if (installBtn) {
       const canShow = !p.isInstalled && (p.isInstallable || p.isIOS);
       installBtn.hidden = !canShow;
-      installBtn.textContent = p.isInstallable ? 'INSTALL' : 'iOS APP';
+      installBtn.textContent = p.isInstallable ? this.tr('install') : this.tr('installIos');
     }
     const updateBtn = this.byId('btnPwaUpdate');
     if (updateBtn) {
@@ -5112,34 +5130,34 @@ export class DjReleaseUI {
     const backendLabel =
       r.backend === 'native' ? 'NATIVE' : r.backend === 'blob-fallback' ? 'RAM' : 'OPFS';
     const note = r.hasRecoveredFile
-      ? 'RECOVERED'
+      ? this.tr('recRecovered')
       : r.limitReason === 'riff-4gb'
-        ? '4GB LIMIT'
+        ? '4GB'
         : r.limitReason === 'quota'
-          ? 'QUOTA SAVED'
+          ? 'QUOTA'
           : r.limitReason === 'ram-limit'
-            ? 'RAM LIMIT'
+            ? 'RAM'
             : backendLabel;
 
     return `
       <div class="sc-drawer-section">
-        <div class="sc-drawer-sec-title">LIVE RECORDER · ${note}</div>
+        <div class="sc-drawer-sec-title">${this.tr('recTitle')} · ${note}</div>
         <div class="sc-rec-panel">
           <div class="sc-rec-top-row">
             <button class="sc-rec-toggle-btn ${isRec ? 'is-recording' : ''}" data-action="rec">
               <span class="sc-rec-dot"></span>
-              <span>${isRec ? 'STOP' : 'REC'}</span>
+              <span>${isRec ? this.tr('recStop') : this.tr('recStart')}</span>
             </button>
-            <span class="sc-rec-backend-tag">${r.bitDepth}-BIT PCM</span>
+            <span class="sc-rec-backend-tag">${r.bitDepth === 24 ? this.tr('recBit24') : this.tr('recBit16')} PCM</span>
           </div>
           <div class="sc-rec-bit-seg">
             <button class="sc-sound-card ${r.bitDepth === 16 ? 'is-active' : ''}" data-action="select-rec-bits" data-rec-bits="16" ${isRec ? 'disabled' : ''}>
-              <span class="sc-sound-label">16-BIT</span>
-              <span class="sc-sound-sub">CD WAV</span>
+              <span class="sc-sound-label">${this.tr('recBit16')}</span>
+              <span class="sc-sound-sub">${this.tr('recBit16Sub')}</span>
             </button>
             <button class="sc-sound-card ${r.bitDepth === 24 ? 'is-active' : ''}" data-action="select-rec-bits" data-rec-bits="24" ${isRec ? 'disabled' : ''}>
-              <span class="sc-sound-label">24-BIT</span>
-              <span class="sc-sound-sub">Studio WAV</span>
+              <span class="sc-sound-label">${this.tr('recBit24')}</span>
+              <span class="sc-sound-sub">${this.tr('recBit24Sub')}</span>
             </button>
           </div>
           <div class="sc-rec-metrics">
@@ -5150,8 +5168,8 @@ export class DjReleaseUI {
           ${
             isReady && !isRec
               ? `<div class="sc-drawer-import-row">
-                  <button class="sc-bounce-btn is-a" data-action="rec-save">SAVE WAV</button>
-                  <button class="sc-auto-sec-btn" data-action="rec-discard">DISCARD</button>
+                  <button class="sc-bounce-btn is-a" data-action="rec-save">${this.tr('recSaveWav')}</button>
+                  <button class="sc-auto-sec-btn" data-action="rec-discard">${this.tr('recDiscard')}</button>
                 </div>`
               : ''
           }
@@ -5165,6 +5183,259 @@ export class DjReleaseUI {
     `;
   }
 
+  private tr(key: TranslationKey): string {
+    return t(this.locale, key);
+  }
+
+  private syncJogHubAccentCssVar(deckId: DeckId, r: number, g: number, b: number): void {
+    const appEl = this.arAppEl ?? this.root.querySelector<HTMLElement>('.sc-app');
+    if (!appEl) return;
+    const varName = deckId === 'A' ? '--jog-accent-a' : '--jog-accent-b';
+    appEl.style.setProperty(varName, `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`);
+  }
+
+  private localizedCenterTabLabel(tab: DesktopCenterTab): string {
+    if (tab === 'MIX') return this.tr('tabMix');
+    if (tab === 'STEMS') return this.tr('tabStems');
+    if (tab === 'FX') return this.tr('tabFx');
+    return this.tr('tabAuto');
+  }
+
+  private localizedMobileTabLabel(tab: MobileTab): string {
+    if (tab === 'DECKS') return this.tr('tabDecks');
+    if (tab === 'MIX') return this.tr('tabMix');
+    if (tab === 'STEMS') return this.tr('tabStems');
+    return this.tr('tabAuto');
+  }
+
+  private localizedAutoModeLabel(mode: AutoMixMode): string {
+    if (mode === 'AUTO') return this.tr('modeAutoLabel');
+    if (mode === 'CLUB_SWAP') return this.tr('modeClubLabel');
+    if (mode === 'HARMONIC_FLOW') return this.tr('modeFlowLabel');
+    return this.tr('modeExitLabel');
+  }
+
+  private localizedAutoModeSub(mode: AutoMixMode): string {
+    if (mode === 'AUTO') return this.tr('modeAutoSub');
+    if (mode === 'CLUB_SWAP') return this.tr('modeClubSub');
+    if (mode === 'HARMONIC_FLOW') return this.tr('modeFlowSub');
+    return this.tr('modeExitSub');
+  }
+
+  private localizedAutoModeFull(mode: AutoMixMode): string {
+    if (mode === 'AUTO') return this.tr('modeAutoFull');
+    if (mode === 'CLUB_SWAP') return this.tr('modeClubFull');
+    if (mode === 'HARMONIC_FLOW') return this.tr('modeFlowFull');
+    return this.tr('modeExitFull');
+  }
+
+  private localizedAutoModeTag(mode: AutoMixMode): string {
+    if (mode === 'AUTO') return this.tr('modeAutoTag');
+    if (mode === 'CLUB_SWAP') return this.tr('modeClubTag');
+    if (mode === 'HARMONIC_FLOW') return this.tr('modeFlowTag');
+    return this.tr('modeExitTag');
+  }
+
+  private localizedAutoModeDesc(mode: AutoMixMode): string {
+    if (mode === 'AUTO') return this.tr('modeAutoDesc');
+    if (mode === 'CLUB_SWAP') return this.tr('modeClubDesc');
+    if (mode === 'HARMONIC_FLOW') return this.tr('modeFlowDesc');
+    return this.tr('modeExitDesc');
+  }
+
+  private localizedFsmState(fsm: string): string {
+    if (fsm === 'MIX_IN' || fsm === 'ARMED') return this.tr('fsmMixIn');
+    if (fsm === 'BASS_SWAP') return this.tr('fsmBassSwap');
+    if (fsm === 'EXITING' || fsm === 'OUTRO_EXIT') return this.tr('fsmExiting');
+    if (fsm === 'CUEING' || fsm === 'PREPARING') return this.tr('fsmCueing');
+    if (fsm === 'BLENDING' || fsm === 'TRANSITION') return this.tr('fsmTransition');
+    return this.tr('fsmIdle');
+  }
+
+  private localizedSoundProfile(id: MasterSoundProfile): { label: string; sub: string } {
+    if (id === 'warm') return { label: this.tr('soundWarm'), sub: this.tr('soundWarmSub') };
+    if (id === 'punch') return { label: this.tr('soundPunch'), sub: this.tr('soundPunchSub') };
+    return { label: this.tr('soundFlat'), sub: this.tr('soundFlatSub') };
+  }
+
+  private localizedXfadeCurve(id: CrossfaderCurve): { label: string; sub: string } {
+    if (id === 'linear') return { label: this.tr('xfadeLinear'), sub: this.tr('xfadeLinearSub') };
+    if (id === 'cut') return { label: this.tr('xfadeCut'), sub: this.tr('xfadeCutSub') };
+    return { label: this.tr('xfadeBlend'), sub: this.tr('xfadeBlendSub') };
+  }
+
+  private localizedKeyLock(id: KeyLockMode): { label: string; sub: string } {
+    if (id === 'OFF') return { label: this.tr('keyLockOff'), sub: this.tr('keyLockOffSub') };
+    return { label: this.tr('keyLockAuto'), sub: this.tr('keyLockAutoSub') };
+  }
+
+  private localizedSkinPresetLabel(pid: JogSkinPresetId): string {
+    if (pid === 'CREATOR_PRINT') return this.tr('skinPresetCreator');
+    if (pid === 'BRUSHED_GUNMETAL') return this.tr('skinPresetGunmetal');
+    if (pid === 'OBSIDIAN_VINYL') return this.tr('skinPresetVinyl');
+    return this.tr('skinPresetCarbon');
+  }
+
+  private localizedFeelLabel(feel: JogFeelPreset): string {
+    if (feel === 'LIGHT') return this.tr('skinFeelLight');
+    if (feel === 'HEAVY') return this.tr('skinFeelHeavy');
+    return this.tr('skinFeelClub');
+  }
+
+  private applyLocaleToDom(): void {
+    const appEl = this.arAppEl ?? this.root.querySelector<HTMLElement>('.sc-app');
+    if (appEl) {
+      appEl.classList.toggle('lang-ru', this.locale === 'ru');
+      appEl.classList.toggle('lang-en', this.locale === 'en');
+    }
+
+    this.byId('scLangRu')?.classList.toggle('is-active', this.locale === 'ru');
+    this.byId('scLangEn')?.classList.toggle('is-active', this.locale === 'en');
+    this.setText('recLabel', this.tr('rec'));
+    this.setText('btnCrate', this.tr('crate'));
+    this.setText('btnSetup', this.tr('setup'));
+    this.setText('btnInstallApp', this.pwaState.isInstallable ? this.tr('install') : this.tr('installIos'));
+    this.setText('btnPwaUpdate', this.tr('update'));
+    this.setText('scDrawerCloseBtn', this.tr('close'));
+    this.setText('scOfflineBadgeText', this.tr('offlineBadge'));
+    this.setText('scIosModalTitle', this.tr('iosInstallTitle'));
+    this.setText('scIosModalCloseBtn', this.tr('close'));
+    this.setText('scIosModalOkBtn', this.tr('iosInstallOk'));
+    const iosCopy = this.byId('scIosModalCopy');
+    if (iosCopy) iosCopy.innerHTML = this.tr('iosInstallBody');
+    this.setText('btnAutoTakeover', this.tr('takeover'));
+    this.setText('autoSetListBtn', this.tr('autoSetList'));
+    this.setText('autoSetSkipBtn', this.tr('autoSetNext'));
+    this.setText('autoSetLoadBtn', this.tr('autoSetAddWav'));
+    this.setText('hudPhaseLabel', this.tr('phase'));
+    this.setText('hudCamelotLabel', this.tr('camelot'));
+    this.setText('hudSoftTakeoverText', this.tr('softTakeover'));
+    this.setText('fxHeaderMobLabel', this.tr('touchFx'));
+    this.setText('stemDeckBtnA', this.tr('deckALabel'));
+    this.setText('stemDeckBtnB', this.tr('deckBLabel'));
+    this.setText('stemResetBtn', this.tr('reset'));
+
+    const bassBtn = this.byId('btnBassSwap');
+    if (bassBtn) bassBtn.innerHTML = this.tr('bassSwapMultiline');
+
+    // Update 4-button AutoMix mode labels, subtitles & tooltips live
+    for (let i = 0; i < this.autoModeBtns.length; i++) {
+      const btn = this.autoModeBtns[i];
+      const mode = btn.dataset.mode as AutoMixMode | undefined;
+      if (!mode) continue;
+      btn.title = this.localizedAutoModeDesc(mode);
+      const lblEl = btn.querySelector<HTMLElement>('.sc-mode-btn-lbl');
+      const subEl = btn.querySelector<HTMLElement>('.sc-mode-btn-sub');
+      if (lblEl) lblEl.textContent = this.localizedAutoModeLabel(mode);
+      if (subEl) subEl.textContent = this.localizedAutoModeSub(mode);
+    }
+
+    // Update desktop center tabs & mobile bottom tabs live
+    this.root.querySelectorAll<HTMLElement>('[data-action="center-tab"]').forEach((el) => {
+      const tab = el.dataset.tab as DesktopCenterTab | undefined;
+      if (tab && el.classList.contains('sc-utab')) {
+        el.textContent = this.localizedCenterTabLabel(tab);
+      }
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-action="mob-tab"]').forEach((el) => {
+      const tab = el.dataset.tab as MobileTab | undefined;
+      if (tab) el.textContent = this.localizedMobileTabLabel(tab);
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-i18n-tempo]').forEach((el) => {
+      el.textContent = this.tr('tempo');
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-i18n-pad]').forEach((el) => {
+      const mode = el.dataset.i18nPad;
+      if (mode === 'LOOPS') el.textContent = this.tr('loops');
+      else if (mode === 'CUES') el.textContent = this.tr('hotCues');
+      else if (mode === 'MACROS') el.textContent = this.tr('macros');
+    });
+
+    // Update empty RGB waveform canvas placeholders immediately (zero reload)
+    const wavePlaceholder = this.tr('waveEmptyPlaceholder');
+    for (const w of this.deckWaveRenderers.A) w.setEmptyPlaceholder(wavePlaceholder);
+    for (const w of this.deckWaveRenderers.B) w.setEmptyPlaceholder(wavePlaceholder);
+
+    const btnRec = this.byId('btnRec');
+    if (btnRec) btnRec.title = this.tr('tooltipRec');
+    const btnCrate = this.byId('btnCrate');
+    if (btnCrate) btnCrate.title = this.tr('tooltipCrate');
+    const btnSetup = this.byId('btnSetup');
+    if (btnSetup) btnSetup.title = this.tr('tooltipSetup');
+
+    // Force-refresh Smart Hook button labels in the new locale
+    this.smartHooksRenderedSig.A = '';
+    this.smartHooksRenderedSig.B = '';
+    this.syncSmartHooksDom();
+
+    if (this.activeDrawer) {
+      this.renderDrawerBody();
+    }
+    this.syncAllUi();
+    this.syncPwaUi();
+  }
+
+  private syncSmartHooksDom(): void {
+    for (const deckId of ['A', 'B'] as const) {
+      const deck = this.engineState.decks[deckId];
+      const analysis = deck.hasTrack ? this.engine.getDeckAnalysis(deckId) : null;
+      if (analysis !== this.smartHooksAnalysisRef[deckId]) {
+        this.smartHooksAnalysisRef[deckId] = analysis;
+        this.smartHooks[deckId] = analysis ? extractSmartHooks(analysis) : [];
+        this.activeLoopedHookId[deckId] = null;
+        this.smartHooksRenderedSig[deckId] = '';
+        this.smartHooksHighlightSig[deckId] = '';
+      }
+
+      const hooks = this.smartHooks[deckId];
+      const hasHooks = deck.hasTrack && hooks.length > 0;
+      const sig = hasHooks
+        ? `${this.locale}:${hooks.map((h) => `${h.id}:${h.startBar}`).join('|')}`
+        : 'empty';
+
+      const containers = this.root.querySelectorAll<HTMLElement>(`[data-smart-hooks="${deckId}"]`);
+      if (sig !== this.smartHooksRenderedSig[deckId]) {
+        this.smartHooksRenderedSig[deckId] = sig;
+        const cls = deckId === 'A' ? 'is-a' : 'is-b';
+        const tip = escapeHtml(this.tr('hookJumpTip'));
+        const html = hasHooks
+          ? hooks
+              .map(
+                (h) =>
+                  `<button class="sc-hook-btn ${cls}" data-action="smart-hook" data-deck="${deckId}" data-hook-id="${h.id}" title="${tip}">${escapeHtml(formatSmartHookLabel(h, this.locale))}</button>`
+              )
+              .join('')
+          : '';
+        containers.forEach((row) => {
+          row.hidden = !hasHooks;
+          row.innerHTML = html;
+        });
+        this.smartHooksHighlightSig[deckId] = '';
+      }
+
+      if (!hasHooks) continue;
+
+      if (deck.loopBeats <= 0 && this.activeLoopedHookId[deckId] !== null) {
+        this.activeLoopedHookId[deckId] = null;
+      }
+
+      const hl = selectActiveSmartHook(hooks, deck.currentTime, deck.duration);
+      const loopedId = deck.loopBeats > 0 ? this.activeLoopedHookId[deckId] : null;
+      const hlSig = `${hl.recommendedHookId ?? ''}|${loopedId ?? ''}`;
+      if (hlSig === this.smartHooksHighlightSig[deckId]) continue;
+      this.smartHooksHighlightSig[deckId] = hlSig;
+
+      containers.forEach((row) => {
+        const btns = row.querySelectorAll<HTMLElement>('[data-hook-id]');
+        btns.forEach((btn) => {
+          const hid = btn.dataset.hookId ?? '';
+          btn.classList.toggle('is-recommended', hid === hl.recommendedHookId);
+          btn.classList.toggle('is-looped', hid === loopedId);
+        });
+      });
+    }
+  }
+
   private renderJogSkinDrawerSectionHtml(): string {
     const diag = this.jogSkinManager.getDiagnostics();
     const tgt = this.jogSkinTarget;
@@ -5175,37 +5446,37 @@ export class DjReleaseUI {
     const activeFeel = this.engineState.jogFeel;
     return `
       <div class="sc-drawer-section" id="scJogSkinSection">
-        <div class="sc-drawer-sec-title">JOG SKIN · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
+        <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
         <div class="sc-jog-skin-panel">
-          <div class="sc-sound-grid" role="group" aria-label="Jog Skin Target">
+          <div class="sc-sound-grid" role="group" aria-label="${this.tr('skinTargetLabel')}">
             ${(['A', 'B', 'BOTH'] as const)
               .map(
-                (t) => `
-                <button class="sc-sound-card sc-jog-skin-btn ${tgt === t ? 'is-active' : ''}" data-action="jog-skin-target" data-target="${t}">
-                  <span class="sc-sound-label">${t}</span>
+                (targetId) => `
+                <button class="sc-sound-card sc-jog-skin-btn ${tgt === targetId ? 'is-active' : ''}" data-action="jog-skin-target" data-target="${targetId}">
+                  <span class="sc-sound-label">${targetId === 'BOTH' ? this.tr('skinBoth') : targetId}</span>
                 </button>`
               )
               .join('')}
           </div>
-          <div class="sc-sound-grid">
+          <div class="sc-sound-grid is-presets">
             ${SKIN_PRESET_IDS.map(
               (pid) => `
               <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'preset' && dState.presetId === pid ? 'is-active' : ''}" data-action="jog-skin-preset" data-preset="${pid}">
-                <span class="sc-sound-label">${SKIN_PRESET_LABELS[pid]}</span>
+                <span class="sc-sound-label">${this.localizedSkinPresetLabel(pid)}</span>
               </button>`
             ).join('')}
           </div>
           <div class="sc-sound-grid is-pair">
             <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'track_artwork' ? 'is-active' : ''}" data-action="jog-skin-artwork">
-              <span class="sc-sound-label">ARTWORK</span>
+              <span class="sc-sound-label">${this.tr('skinTrackArtwork')}</span>
             </button>
             <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'minimal_ring' ? 'is-active' : ''}" data-action="jog-skin-minimal">
-              <span class="sc-sound-label">MINIMAL</span>
+              <span class="sc-sound-label">${this.tr('skinMinimalRing')}</span>
             </button>
           </div>
           <div class="sc-drawer-import-row">
-            <button class="sc-bounce-btn is-a" data-action="jog-skin-photo">+ PHOTO</button>
-            <button class="sc-auto-sec-btn" data-action="jog-skin-reset">RESET</button>
+            <button class="sc-bounce-btn is-a" data-action="jog-skin-photo">${this.tr('skinCustomPhoto')}</button>
+            <button class="sc-auto-sec-btn" data-action="jog-skin-reset">${this.tr('skinReset')}</button>
           </div>
           <div class="sc-jog-skin-meta" id="scJogSkinMeta">
             <span>VRAM ${diag.estimatedVramMb.toFixed(2)} MB (${diag.activeBitmaps}/2)</span>
@@ -5214,24 +5485,24 @@ export class DjReleaseUI {
         </div>
       </div>
       <div class="sc-drawer-section">
-        <div class="sc-drawer-sec-title">JOG FEEL · 33⅓ RPM</div>
-        <div class="sc-sound-grid" role="group" aria-label="Jog Feel Preset">
+        <div class="sc-drawer-sec-title">${this.tr('skinFeelTitle')} · 33⅓ RPM</div>
+        <div class="sc-sound-grid" role="group" aria-label="${this.tr('skinFeelTitle')}">
           ${JOG_FEEL_PRESET_IDS.map(
             (f) => `
             <button class="sc-sound-card sc-jog-skin-btn ${activeFeel === f ? 'is-active' : ''}" data-action="jog-feel" data-feel="${f}">
-              <span class="sc-sound-label">${f}</span>
+              <span class="sc-sound-label">${this.localizedFeelLabel(f)}</span>
             </button>`
           ).join('')}
         </div>
       </div>
       <div class="sc-drawer-section">
-        <div class="sc-drawer-sec-title">HAPTICS · TAPTIC ENGINE</div>
-        <div class="sc-sound-grid is-pair" role="group" aria-label="Haptics Toggle">
+        <div class="sc-drawer-sec-title">${this.tr('hapticsTitle')}</div>
+        <div class="sc-sound-grid is-pair" role="group" aria-label="${this.tr('hapticsTitle')}">
           <button class="sc-sound-card sc-jog-skin-btn ${this.haptics.enabled ? 'is-active' : ''}" data-action="haptics-toggle" data-enabled="1">
-            <span class="sc-sound-label">ON</span>
+            <span class="sc-sound-label">${this.tr('hapticsOn')}</span>
           </button>
           <button class="sc-sound-card sc-jog-skin-btn ${!this.haptics.enabled ? 'is-active' : ''}" data-action="haptics-toggle" data-enabled="0">
-            <span class="sc-sound-label">OFF</span>
+            <span class="sc-sound-label">${this.tr('hapticsOff')}</span>
           </button>
         </div>
       </div>
@@ -5249,28 +5520,28 @@ export class DjReleaseUI {
   private renderPwaDrawerSectionHtml(): string {
     const p = this.pwaState;
     const statusText = p.isInstalled
-      ? 'STANDALONE · INSTALLED'
+      ? this.tr('pwaInstalled')
       : p.isInstallable
-        ? 'READY TO INSTALL (ANDROID / DESKTOP)'
+        ? this.tr('pwaInstallable')
         : p.isIOS
-          ? 'SAFARI · ADD TO HOME SCREEN'
+          ? this.tr('pwaIosHint')
           : p.offlineReady
-            ? 'OFFLINE CACHE READY'
-            : 'WEB APP · STANDALONE READY';
+            ? this.tr('pwaOfflineReady')
+            : this.tr('pwaStandaloneReady');
     const actionBtn =
       !p.isInstalled && (p.isInstallable || p.isIOS)
-        ? `<button class="sc-bounce-btn is-a" data-action="pwa-install">${p.isInstallable ? 'INSTALL APP' : 'INSTALL ON iOS'}</button>`
+        ? `<button class="sc-bounce-btn is-a" data-action="pwa-install">${p.isInstallable ? this.tr('pwaInstallApp') : this.tr('pwaInstallIos')}</button>`
         : '';
     const updateBtn = p.needsRefresh
-      ? `<button class="sc-bounce-btn is-b" data-action="pwa-update">APPLY UPDATE</button>`
+      ? `<button class="sc-bounce-btn is-b" data-action="pwa-update">${this.tr('pwaApplyUpdate')}</button>`
       : '';
     return `
       <div class="sc-drawer-section">
-        <div class="sc-drawer-sec-title">APP &amp; OFFLINE · PWA</div>
+        <div class="sc-drawer-sec-title">${this.tr('pwaTitle')}</div>
         <div class="sc-pwa-card">
           <div class="sc-pwa-card-row">
             <span class="sc-pwa-card-status">${statusText}</span>
-            <span class="sc-pwa-card-net ${p.isOnline ? 'is-online' : 'is-offline'}">${p.isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+            <span class="sc-pwa-card-net ${p.isOnline ? 'is-online' : 'is-offline'}">${p.isOnline ? this.tr('pwaOnline') : this.tr('pwaOffline')}</span>
           </div>
           ${actionBtn || updateBtn ? `<div class="sc-pwa-card-actions">${actionBtn}${updateBtn}</div>` : ''}
         </div>

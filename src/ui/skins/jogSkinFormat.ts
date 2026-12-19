@@ -34,13 +34,20 @@ export const AUTOMIX_DEFER_WINDOW_SEC = 2.0;
 /** Obsidian studio background fill under skin textures. */
 export const SKIN_BG_HEX = '#0b0d10';
 
+/** Drop-in author print image paths inside public/skins/ (copied to dist/skins/). */
+export const CREATOR_PRINT_ASSET_URL_A = 'skins/creator-jog-a.jpg';
+export const CREATOR_PRINT_ASSET_URL_B = 'skins/creator-jog-b.jpg';
+export const CREATOR_PRINT_ASSET_URL = 'skins/creator-jog-print.jpg';
+
 export const SKIN_PRESET_IDS: readonly JogSkinPresetId[] = [
+  'CREATOR_PRINT',
   'BRUSHED_GUNMETAL',
   'OBSIDIAN_VINYL',
   'CARBON_MATTE',
 ];
 
 export const SKIN_PRESET_LABELS: Record<JogSkinPresetId, string> = {
+  CREATOR_PRINT: 'CREATOR',
   BRUSHED_GUNMETAL: 'GUNMETAL',
   OBSIDIAN_VINYL: 'VINYL',
   CARBON_MATTE: 'CARBON',
@@ -49,7 +56,12 @@ export const SKIN_PRESET_LABELS: Record<JogSkinPresetId, string> = {
 export const DEFAULT_ACCENT_RGB_A: JogSkinAccentRgb = { r: 78, g: 168, b: 184 };
 export const DEFAULT_ACCENT_RGB_B: JogSkinAccentRgb = { r: 186, g: 122, b: 78 };
 
+/** Dual Silk Author Print accents: Deck A = Crimson Silk, Deck B = Purple Silk. */
+export const CREATOR_PRINT_ACCENT_RGB_A: JogSkinAccentRgb = { r: 216, g: 61, b: 84 };
+export const CREATOR_PRINT_ACCENT_RGB_B: JogSkinAccentRgb = { r: 184, g: 38, b: 189 };
+
 export const PRESET_ACCENT_RGB: Record<JogSkinPresetId, JogSkinAccentRgb> = {
+  CREATOR_PRINT: CREATOR_PRINT_ACCENT_RGB_A,
   BRUSHED_GUNMETAL: { r: 132, g: 146, b: 162 },
   OBSIDIAN_VINYL: { r: 108, g: 136, b: 152 },
   CARBON_MATTE: { r: 120, g: 130, b: 144 },
@@ -60,6 +72,22 @@ const clampNum = (v: number, min: number, max: number): number =>
 
 export function getDefaultAccentForDeck(deckId: JogSkinDeckId): JogSkinAccentRgb {
   return deckId === 'A' ? DEFAULT_ACCENT_RGB_A : DEFAULT_ACCENT_RGB_B;
+}
+
+export function getCreatorPrintCandidateUrls(deckId: JogSkinDeckId): readonly [string, string] {
+  return deckId === 'A'
+    ? [CREATOR_PRINT_ASSET_URL_A, CREATOR_PRINT_ASSET_URL]
+    : [CREATOR_PRINT_ASSET_URL_B, CREATOR_PRINT_ASSET_URL];
+}
+
+export function getPresetAccentRgb(
+  presetId: JogSkinPresetId,
+  deckId: JogSkinDeckId
+): JogSkinAccentRgb {
+  if (presetId === 'CREATOR_PRINT') {
+    return deckId === 'A' ? CREATOR_PRINT_ACCENT_RGB_A : CREATOR_PRINT_ACCENT_RGB_B;
+  }
+  return PRESET_ACCENT_RGB[presetId];
 }
 
 /**

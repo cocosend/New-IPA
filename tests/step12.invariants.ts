@@ -966,7 +966,12 @@ function testStaticBundleAndDiagnostics(): void {
   }
 
   const uiSrc = fs.readFileSync(path.join(root, 'src/ui/DjReleaseUI.ts'), 'utf8');
-  assert(uiSrc.includes('LIVE RECORDER'), 'Pro drawer must contain LIVE RECORDER section');
+  const i18nSrc = fs.readFileSync(path.join(root, 'src/ui/i18n/translations.ts'), 'utf8');
+  assert(
+    uiSrc.includes('LIVE RECORDER') ||
+      (uiSrc.includes("this.tr('recTitle')") && i18nSrc.includes('recTitle:')),
+    'Pro drawer must contain LIVE RECORDER section'
+  );
   assert(uiSrc.includes('data-action="select-rec-bits"'), 'Pro drawer must contain 16/24-bit toggle');
   assert(uiSrc.includes('data-action="rec-save"'), 'Pro drawer must contain SAVE WAV button');
   assert(uiSrc.includes('data-action="rec-discard"'), 'Pro drawer must contain DISCARD button');

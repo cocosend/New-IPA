@@ -76,7 +76,7 @@ jobs:
             exit 1
           fi
 
-      - name: Release Gate — Run all 16 invariant suites
+      - name: Release Gate — Run all 17 invariant suites
         run: npm run test:invariants
 
       - name: Validate iOS plists, entitlements, and pure-SPM project
@@ -161,7 +161,7 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
           TAG="ios-v${VERSION}-${SHORT_SHA}"
-          NOTES="Unsigned iOS IPA (Wave 3, 16/16 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
+          NOTES="Unsigned iOS IPA (Wave 3, 17/17 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/ARTSS-DJ-CREATOR-unsigned.ipa --clobber

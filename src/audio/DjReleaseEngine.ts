@@ -1282,6 +1282,67 @@ export class DjReleaseEngine {
     return true;
   }
 
+  public getDeckAnalysis(deckId: DeckId): UnifiedTrackAnalysis | null {
+    return this.analysisCache[deckId] ?? null;
+  }
+
+  /**
+   * Step 19: Quantized Bar-1 Smart Hook jump + automatic seamless 4-bar equal-power loop.
+   * Click-free via `engageSeamlessSafetyLoop(..., forceStartFromZero = true)` and notifies
+   * AutoMixDirector of manual seek so FSM timing stays coherent.
+   */
+  public triggerSmartHookLoop(
+    deckId: DeckId,
+    hookStartSec: number,
+    hookEndSec: number,
+    loopBars = 4
+  ): boolean {
+    const deck = this._state.decks[deckId];
+    if (!deck.hasTrack || !Number.isFinite(hookStartSec) || !Number.isFinite(hookEndSec)) {
+      return false;
+    }
+    const safeDur = Math.max(0.5, deck.duration || 0.5);
+    const safeStart = clamp(hookStartSec, 0, Math.max(0, safeDur - 0.5));
+    const safeEnd = clamp(hookEndSec, safeStart + 0.4, safeDur);
+    if (safeEnd - safeStart < 0.4) return false;
+
+    const beats = Math.max(4, Math.min(32, Math.round(loopBars) * 4));
+    this.loopOriginSec[deckId] = safeStart;
+    deck.loopBeats = beats;
+    deck.loopStartSec = safeStart;
+    deck.loopEndSec = safeEnd;
+    deck.currentTime = safeStart;
+    this.updateDeckBeatPhase(deckId);
+
+    const ch = this.core.getDeckChannel(deckId);
+    if (ch && ch.getBuffer()) {
+      if (deck.isPlaying) {
+        const engaged = ch.engageSeamlessSafetyLoop(safeStart, safeEnd, 18, undefined, true);
+        if (!engaged) {
+          ch.startPlayback(safeStart, this.getEffectiveRate(deckId), true, safeStart, safeEnd);
+        }
+      } else {
+        ch.updateLoopBounds(true, safeStart, safeEnd);
+      }
+    }
+
+    this.director.handleManualSeek(deckId, safeStart, this._state.mixAuto);
+    this.notify();
+    return true;
+  }
+
+  public clearSmartHookLoop(deckId: DeckId): boolean {
+    const deck = this._state.decks[deckId];
+    if (!deck.hasTrack) return false;
+    deck.loopBeats = 0;
+    deck.loopStartSec = 0;
+    deck.loopEndSec = 0;
+    this.core.getDeckChannel(deckId)?.releaseSeamlessSafetyLoop();
+    this.syncLoopBoundsToCore(deckId);
+    this.notify();
+    return true;
+  }
+
   // ---- Mixer, 3-Band Isolator EQ, Color Filter, Stems, Crossfader ----
 
   public setDeckVolume(deckId: DeckId, vol01: number, silent = false): void {

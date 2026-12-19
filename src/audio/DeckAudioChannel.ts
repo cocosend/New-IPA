@@ -995,7 +995,8 @@ export class DeckAudioChannel {
     loopStartSec: number,
     loopEndSec: number,
     crossfadeMs = 18,
-    exactSwitchAudioTime?: number
+    exactSwitchAudioTime?: number,
+    forceStartFromZero = false
   ): boolean {
     const buf = this.buffer;
     if (!buf || buf.duration <= 0.5) return false;
@@ -1049,9 +1050,9 @@ export class DeckAudioChannel {
     const liveTrackPos = this.getPlayheadTime(switchAt);
     const liveRate = this.getInstantPlaybackRate(switchAt);
 
-    // Phase-match entry offset inside the baked crossfaded loop slice
-    const rawRel = liveTrackPos - safeStart;
-    const wrappedRel = ((rawRel % loopLen) + loopLen) % loopLen;
+    // Phase-match entry offset inside the baked crossfaded loop slice (or jump directly to Bar 1 when requested)
+    const rawRel = forceStartFromZero ? 0 : liveTrackPos - safeStart;
+    const wrappedRel = forceStartFromZero ? 0 : ((rawRel % loopLen) + loopLen) % loopLen;
     const safeOffset = Math.max(0, Math.min(Math.max(0, loopBuf.duration - 0.01), wrappedRel));
 
     const prevSrc = this.activeSource;
@@ -1076,7 +1077,7 @@ export class DeckAudioChannel {
 
     this.activeSource = nextSrc;
     this.activeSourceGain = nextGain;
-    this.anchorTrackSec = safeStart + wrappedRel;
+    this.anchorTrackSec = safeStart + safeOffset;
     this.anchorCtxTime = switchAt;
     this.rampStartCtxTime = 0;
     this.rampEndCtxTime = 0;

@@ -377,10 +377,10 @@ function testStaticAudit(): void {
     }
   }
 
-  // 4. Verify eco/dispose 0x0 ambient flush contract exists in DjReleaseUI.ts
+  // 4. Step 19 Render Diet: verify scAmbientCanvas is completely removed (0 MB VRAM)
   const uiTxt = fs.readFileSync(path.join(root, 'src/ui/DjReleaseUI.ts'), 'utf8');
-  assert.ok(uiTxt.includes('this.ambientCanvas.width = 0;'));
-  assert.ok(uiTxt.includes('this.ambientCanvas.height = 0;'));
+  assert.ok(!uiTxt.includes('scAmbientCanvas'), 'scAmbientCanvas must be removed for 0 MB ambient VRAM');
+  assert.ok(uiTxt.includes('ambientVramMbVal = 0'), 'ambientVramMbVal must remain strictly 0');
 }
 
 function main(): void {

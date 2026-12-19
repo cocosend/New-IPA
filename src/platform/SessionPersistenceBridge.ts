@@ -10,6 +10,11 @@
 
 import type { AutoMixMode, DeckId, JogFeelPreset, KeyLockMode } from '../types';
 import type { JogSkinPresetId, JogSkinSourceType } from '../ui/skins/jogSkinTypes';
+import {
+  detectDefaultLocale,
+  normalizeLocale,
+  type AppLocale,
+} from '../ui/i18n/translations';
 import type { NativeStoragePluginLike } from './capacitorRuntime';
 
 export const SESSION_SCHEMA_VERSION = 1;
@@ -24,6 +29,7 @@ export interface PersistedDeckSkinRef {
 
 export interface PersistedSessionSnapshot {
   readonly version: number;
+  readonly locale: AppLocale;
   readonly automixMode: AutoMixMode;
   readonly jogFeel: JogFeelPreset;
   readonly keyLockMode: KeyLockMode;
@@ -39,6 +45,13 @@ export interface PersistedSessionSnapshot {
   readonly activeTrackPosSec: number;
   readonly updatedAt: number;
 }
+
+export type SessionSaveInput = Omit<
+  PersistedSessionSnapshot,
+  'version' | 'updatedAt' | 'locale'
+> & {
+  readonly locale?: AppLocale;
+};
 
 export interface SessionPersistenceOptions {
   readonly isNativeIos?: boolean;
@@ -69,6 +82,7 @@ const VALID_SKIN_SOURCE: ReadonlySet<string> = new Set([
   'minimal_ring',
 ]);
 const VALID_SKIN_PRESET: ReadonlySet<string> = new Set([
+  'CREATOR_PRINT',
   'BRUSHED_GUNMETAL',
   'OBSIDIAN_VINYL',
   'CARBON_MATTE',
@@ -76,7 +90,7 @@ const VALID_SKIN_PRESET: ReadonlySet<string> = new Set([
 
 function normalizeSkinRef(raw: unknown): PersistedDeckSkinRef {
   if (!raw || typeof raw !== 'object') {
-    return { sourceType: 'preset', presetId: 'BRUSHED_GUNMETAL' };
+    return { sourceType: 'preset', presetId: 'CREATOR_PRINT' };
   }
   const r = raw as { sourceType?: unknown; presetId?: unknown };
   const sourceType =
@@ -86,7 +100,7 @@ function normalizeSkinRef(raw: unknown): PersistedDeckSkinRef {
   const presetId =
     typeof r.presetId === 'string' && VALID_SKIN_PRESET.has(r.presetId)
       ? (r.presetId as JogSkinPresetId)
-      : 'BRUSHED_GUNMETAL';
+      : 'CREATOR_PRINT';
   return { sourceType, presetId };
 }
 
@@ -96,6 +110,7 @@ function parseSnapshot(json: string | null | undefined): PersistedSessionSnapsho
   try {
     const raw = JSON.parse(json) as Partial<PersistedSessionSnapshot>;
     if (!raw || raw.version !== SESSION_SCHEMA_VERSION) return null;
+    const locale = normalizeLocale(raw.locale, detectDefaultLocale());
     const automixMode =
       typeof raw.automixMode === 'string' && VALID_AUTOMIX.has(raw.automixMode)
         ? raw.automixMode
@@ -129,6 +144,7 @@ function parseSnapshot(json: string | null | undefined): PersistedSessionSnapsho
 
     return {
       version: SESSION_SCHEMA_VERSION,
+      locale,
       automixMode,
       jogFeel,
       keyLockMode,
@@ -149,6 +165,7 @@ function parseSnapshot(json: string | null | undefined): PersistedSessionSnapsho
 function stableSignature(snap: Omit<PersistedSessionSnapshot, 'updatedAt'>): string {
   return JSON.stringify({
     v: snap.version,
+    loc: snap.locale,
     am: snap.automixMode,
     jf: snap.jogFeel,
     kl: snap.keyLockMode,
@@ -250,10 +267,11 @@ export class SessionPersistenceBridge {
    * Schedules a debounced save STRICTLY when meaningful session state changed.
    * Calling this every frame with unchanged data schedules 0 timers and 0 writes.
    */
-  public scheduleSave(input: Omit<PersistedSessionSnapshot, 'version' | 'updatedAt'>): void {
+  public scheduleSave(input: SessionSaveInput): void {
     if (this.disposed) return;
     const candidate: Omit<PersistedSessionSnapshot, 'updatedAt'> = {
       ...input,
+      locale: normalizeLocale(input.locale, detectDefaultLocale()),
       version: SESSION_SCHEMA_VERSION,
       activeTrackPosSec: Math.max(0, Number((input.activeTrackPosSec || 0).toFixed(2))),
     };

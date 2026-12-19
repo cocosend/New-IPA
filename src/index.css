@@ -240,10 +240,7 @@ select {
   padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
-  background:
-    radial-gradient(ellipse 90% 42% at 50% -6%, color-mix(in srgb, var(--deck-a) 8%, transparent), transparent 62%),
-    radial-gradient(ellipse 80% 38% at 50% 106%, color-mix(in srgb, var(--mix-auto) 7%, transparent), transparent 60%),
-    var(--bg-canvas);
+  background: var(--bg-canvas);
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -377,9 +374,8 @@ select {
 
 .sc-icon-btn.is-recording {
   color: var(--led-red);
-  border-color: rgba(255, 60, 75, 0.5);
+  border-color: rgba(255, 60, 75, 0.6);
   background: rgba(255, 60, 75, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 14px rgba(255, 60, 75, 0.18);
 }
 
 .sc-rec-dot {
@@ -387,18 +383,10 @@ select {
   height: 6px;
   border-radius: 50%;
   background: var(--text-dim);
-  transition: background 0.14s ease, box-shadow 0.14s ease;
 }
 
 .sc-icon-btn.is-recording .sc-rec-dot {
   background: var(--led-red);
-  box-shadow: 0 0 8px var(--led-red), 0 0 2px #fff;
-  animation: scRecPulse 1.15s ease-in-out infinite;
-}
-
-@keyframes scRecPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.42; transform: scale(0.86); }
 }
 
 .sc-rec-panel {
@@ -423,7 +411,7 @@ select {
   padding: 0 14px;
   border-radius: 9px;
   border: 1px solid var(--border-hair);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.14) 100%), var(--bg-canvas);
+  background: var(--bg-canvas);
   color: var(--text-main);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -435,13 +423,10 @@ select {
 .sc-rec-toggle-btn.is-recording {
   border-color: rgba(255, 60, 75, 0.72);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 16px rgba(255, 60, 75, 0.22);
 }
 
 .sc-rec-toggle-btn.is-recording .sc-rec-dot {
   background: var(--led-red);
-  box-shadow: 0 0 8px var(--led-red);
-  animation: scRecPulse 1.15s ease-in-out infinite;
 }
 
 .sc-rec-metrics {
@@ -2466,6 +2451,7 @@ select {
   height: 31%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--jog-accent-a, #d83d54) 42%, rgba(255, 255, 255, 0.14));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2473,23 +2459,27 @@ select {
   gap: 1.5cqw;
   pointer-events: none;
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.12),
-    inset 0 -3px 10px rgba(0, 0, 0, 0.55);
-  transition: box-shadow 0.22s ease;
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    inset 0 -3px 10px rgba(0, 0, 0, 0.58);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.sc-jog-hub.is-b {
+  border-color: color-mix(in srgb, var(--jog-accent-b, #b826bd) 42%, rgba(255, 255, 255, 0.14));
 }
 
 .sc-jog-hub.is-playing {
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
-    inset 0 -3px 10px rgba(0, 0, 0, 0.55),
-    0 0 16px color-mix(in srgb, var(--deck-a) 34%, transparent);
+    inset 0 -3px 10px rgba(0, 0, 0, 0.58),
+    0 0 14px color-mix(in srgb, var(--jog-accent-a, #d83d54) 36%, transparent);
 }
 
 .sc-jog-hub.is-b.is-playing {
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
-    inset 0 -3px 10px rgba(0, 0, 0, 0.55),
-    0 0 16px color-mix(in srgb, var(--deck-b) 34%, transparent);
+    inset 0 -3px 10px rgba(0, 0, 0, 0.58),
+    0 0 14px color-mix(in srgb, var(--jog-accent-b, #b826bd) 36%, transparent);
 }
 
 .sc-jog-emblem {
@@ -2497,13 +2487,17 @@ select {
   font-weight: 800;
   line-height: 0.95;
   letter-spacing: -0.02em;
-  color: var(--deck-a);
-  text-shadow: 0 0 14px color-mix(in srgb, var(--deck-a) 42%, transparent);
+  color: #f4f6fa;
+  text-shadow:
+    0 1px 6px rgba(0, 0, 0, 0.65),
+    0 0 10px color-mix(in srgb, var(--jog-accent-a, #d83d54) 34%, transparent);
 }
 
 .sc-jog-hub.is-b .sc-jog-emblem {
-  color: var(--deck-b);
-  text-shadow: 0 0 14px color-mix(in srgb, var(--deck-b) 42%, transparent);
+  color: #f4f6fa;
+  text-shadow:
+    0 1px 6px rgba(0, 0, 0, 0.65),
+    0 0 10px color-mix(in srgb, var(--jog-accent-b, #b826bd) 34%, transparent);
 }
 
 .sc-jog-bpm {
@@ -3773,25 +3767,7 @@ select {
   height: 40px;
 }
 
-/* ================= LUXURY SPECULAR GLINTS & SILKY GPU MICRO-TRANSITIONS ================= */
-@keyframes scSpecularSweep {
-  0% {
-    transform: translateX(-140%) skewX(-22deg);
-    opacity: 0;
-  }
-  18% {
-    opacity: 0.42;
-  }
-  42% {
-    transform: translateX(240%) skewX(-22deg);
-    opacity: 0;
-  }
-  100% {
-    transform: translateX(240%) skewX(-22deg);
-    opacity: 0;
-  }
-}
-
+/* ================= STEP 19: FAST RENDER DIET — CRISP HARDWARE TACTILE FEEDBACK ================= */
 .sc-mixauto-pill,
 .sc-auto-primary-btn,
 .sc-hw-btn.is-play,
@@ -3801,12 +3777,6 @@ select {
 .sc-macro-pad {
   position: relative;
   overflow: hidden;
-  transition:
-    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
-    background 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.2s ease,
-    color 0.14s ease;
 }
 
 .sc-mixauto-pill:active,
@@ -3816,40 +3786,9 @@ select {
 .sc-loop-pad:active,
 .sc-hotcue-pad:active,
 .sc-macro-pad:active,
-.sc-rocker-btn:active {
-  transform: scale(0.96);
-}
-
-.sc-mixauto-pill.is-active::after,
-.sc-auto-primary-btn.is-active::after,
-.sc-hw-btn.is-play.is-active::after,
-.sc-tbtn.is-play.is-active::after,
-.sc-macro-pad.is-active::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 42%;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.38) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  pointer-events: none;
-  will-change: transform, opacity;
-  animation: scSpecularSweep 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.sc-view-rocker,
-.sc-carousel-dock,
-.sc-mob-jog-col {
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-}
-
-.sc-jog-shell {
-  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+.sc-rocker-btn:active,
+.sc-hook-btn:active {
+  transform: scale(0.97);
 }
 
 .sc-app button:focus-visible,
@@ -3859,29 +3798,7 @@ select {
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sc-mixauto-pill.is-active::after,
-  .sc-auto-primary-btn.is-active::after,
-  .sc-hw-btn.is-play.is-active::after,
-  .sc-tbtn.is-play.is-active::after,
-  .sc-macro-pad.is-active::after {
-    animation: none;
-    display: none;
-  }
-
-  .sc-view-rocker,
-  .sc-carousel-dock,
-  .sc-mob-jog-col,
-  .sc-jog-shell {
-    transition: none;
-  }
-
-  .sc-ambient-field {
-    display: none;
-  }
-}
-
-/* ================= STAGE 4: OBSIDIAN HARDWARE MINIMALISM & SPECTRAL ATMOSPHERE ================= */
+/* ================= STAGE 4: OBSIDIAN HARDWARE MINIMALISM ================= */
 
 /* Strict tabular-nums alignment across all numeric telemetry readouts */
 .sc-master-bpm,
@@ -3895,7 +3812,8 @@ select {
 .sc-hud-val,
 .sc-hud-phase-readout,
 .sc-hud-camelot-val,
-.sc-live-hud-val {
+.sc-live-hud-val,
+.sc-hook-btn {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
@@ -3913,71 +3831,17 @@ select {
   z-index: 1;
 }
 
-/* Refined Obsidian surface glass & metallic edge discipline (dark skins) */
+/* Matte Obsidian surface discipline (zero heavy shadow stacks) */
 [data-skin="spectral-dark"] .sc-topbar,
 [data-skin="carbon-dark"] .sc-topbar {
-  background: linear-gradient(180deg, rgba(16, 20, 29, 0.92) 0%, rgba(11, 13, 20, 0.96) 100%);
+  background: #0b0d10;
   border-bottom: 1px solid var(--border-hair);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-skin="spectral-dark"] .sc-deck-wave-wrap,
 [data-skin="carbon-dark"] .sc-deck-wave-wrap {
-  background: #05070c;
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow:
-    inset 0 1px 5px rgba(0, 0, 0, 0.78),
-    0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-/* GPU-Composited Audio-Reactive Spectral Field (zero layout thrash, zero static neon) */
-.sc-ambient-field {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-  contain: strict;
-}
-
-.sc-ar-layer {
-  position: absolute;
-  inset: -12%;
-  pointer-events: none;
-  will-change: opacity, transform;
-  transition: opacity 0.14s linear, transform 0.16s linear;
-}
-
-/* Sub-Bass (<250 Hz): skin-harmonized atmospheric depth from bottom horizon */
-.sc-ar-layer.is-sub {
-  background:
-    radial-gradient(62% 46% at 50% 96%, color-mix(in srgb, var(--mix-auto) 26%, transparent) 0%, color-mix(in srgb, var(--deck-a) 11%, transparent) 42%, transparent 76%);
-  opacity: calc(0.16 + var(--ar-sub, 0) * 0.64);
-  transform: translate3d(0, 0, 0) scale(calc(0.96 + var(--ar-sub, 0) * 0.09));
-}
-
-/* Midrange (250 Hz–2.5 kHz): skin-harmonized dual-deck lateral chromatic breath */
-.sc-ar-layer.is-mid {
-  background:
-    radial-gradient(46% 36% at 16% 24%, color-mix(in srgb, var(--deck-a) 16%, transparent) 0%, transparent 70%),
-    radial-gradient(46% 36% at 84% 24%, color-mix(in srgb, var(--deck-b) 15%, transparent) 0%, transparent 70%);
-  opacity: calc(0.08 + var(--ar-mid, 0) * 0.58);
-  transform: translate3d(0, 0, 0);
-}
-
-/* Highs & Percussion (>2.5 kHz): razor-thin specular crest along top chassis */
-.sc-ar-layer.is-high {
-  inset: 0;
-  background:
-    radial-gradient(58% 120px at 50% 0%, color-mix(in srgb, var(--deck-b) 16%, rgba(255, 224, 150, 0.14)) 0%, rgba(255, 245, 224, 0.04) 45%, transparent 100%);
-  opacity: calc(var(--ar-high, 0) * 0.74);
-  transform: translate3d(0, 0, 0);
-}
-
-/* Light hardware skins tone down atmospheric field to crisp metallic reflection */
-[data-skin="pure-white"] .sc-ambient-field,
-[data-skin="titanium-silver"] .sc-ambient-field {
-  opacity: 0.28;
+  background: #07090d;
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 /* ================= STAGE 4: AUTOMIX TELEMETRY HUD ================= */
@@ -4278,48 +4142,12 @@ select {
   color: var(--text-muted);
 }
 
-/* Crossfade blend + Bass Swap chromatic pulse + smooth Deck A -> B dominant palette handoff */
-.sc-ar-layer.is-blend {
-  inset: 0;
-  background:
-    radial-gradient(54% 44% at 32% 52%, color-mix(in srgb, var(--deck-a) calc(22% - var(--ar-dominant-mix, 0) * 14%), transparent) 0%, transparent 70%),
-    radial-gradient(54% 44% at 68% 52%, color-mix(in srgb, var(--deck-b) calc(8% + var(--ar-dominant-mix, 0) * 14%), transparent) 0%, transparent 70%),
-    radial-gradient(40% 28% at 50% 48%, rgba(var(--ar-accent-rgb, 255, 193, 69), 0.24) 0%, transparent 72%);
-  opacity: calc(var(--ar-mix-blend, 0) * 0.50 + var(--ar-swap-pulse, 0) * 0.46);
-  transform: translate3d(0, 0, 0);
-}
-
-/* Sub-bass driven delicate active-deck rim contour (Ultra & Balanced only) */
-.sc-app[data-perf-tier="ultra"] .sc-deck-column.is-a,
-.sc-app[data-perf-tier="balanced"] .sc-deck-column.is-a {
-  border-color: color-mix(in srgb, var(--deck-a) calc(12% + var(--ar-sub, 0) * 28%), var(--border-hair));
-}
-
-.sc-app[data-perf-tier="ultra"] .sc-deck-column.is-b,
-.sc-app[data-perf-tier="balanced"] .sc-deck-column.is-b {
-  border-color: color-mix(in srgb, var(--deck-b) calc(12% + var(--ar-sub, 0) * 28%), var(--border-hair));
-}
-
+/* Subtle 1px active-deck border discipline */
 .sc-app[data-mix-phase="swap"] .sc-center-column {
-  border-color: rgba(var(--ar-accent-rgb, 255, 193, 69), calc(0.28 + var(--ar-swap-pulse, 0) * 0.34));
+  border-color: rgba(255, 193, 69, 0.45);
 }
 
-/* PerformanceGuard Automatic Visual Tier Gating */
-.sc-app[data-perf-tier="balanced"] .sc-ambient-field {
-  opacity: 0.56;
-}
-
-.sc-app[data-perf-tier="eco"] .sc-ambient-field,
 .sc-app[data-perf-tier="eco"] .sc-xfader-energy-glow {
-  display: none;
-}
-
-.sc-app[data-perf-tier="eco"] .sc-mixauto-pill.is-active::after,
-.sc-app[data-perf-tier="eco"] .sc-auto-primary-btn.is-active::after,
-.sc-app[data-perf-tier="eco"] .sc-hw-btn.is-play.is-active::after,
-.sc-app[data-perf-tier="eco"] .sc-tbtn.is-play.is-active::after,
-.sc-app[data-perf-tier="eco"] .sc-macro-pad.is-active::after {
-  animation: none;
   display: none;
 }
 
@@ -4705,17 +4533,7 @@ select {
   padding: 2px 2px 0;
 }
 
-/* ================= STEP 15: iOS WEBKIT SCROLL & GPU BUDGET GUARDS ================= */
-
-/* Ambient backdrop canvas strictly capped at ambientDpr <= 1.0 on mobile (9x VRAM cut vs DPR 3.0) */
-.sc-ambient-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  display: block;
-}
+/* ================= STEP 15 & 19: iOS WEBKIT SCROLL GUARDS, RU/EN TOGGLE & SMART HOOKS ================= */
 
 /* Disable content-visibility: auto in iOS WebKit to prevent scroll jitter on long track/queue lists */
 .plat-ios .sc-drawer-body,
@@ -4726,4 +4544,202 @@ select {
   content-visibility: visible;
   contain-intrinsic-size: auto;
 }
+
+/* Pro drawer header: compact RU | EN switch */
+.sc-drawer-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-well);
+  padding: 2px;
+  gap: 2px;
+}
+
+.sc-lang-btn {
+  min-width: 30px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.sc-lang-btn.is-active {
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* 2x2 grid for 4 Jog Skin presets (CREATOR / GUNMETAL / VINYL / CARBON) */
+.sc-sound-grid.is-presets {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* Smart Hooks 1-row tactile hardware strip under active deck waveform */
+.sc-smart-hooks-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 4px;
+  min-height: 26px;
+}
+
+.sc-smart-hooks-row[hidden] {
+  display: none;
+}
+
+.sc-smart-hooks-row.is-mob {
+  margin-top: 3px;
+  min-height: 24px;
+}
+
+.sc-hook-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-well);
+  color: var(--text-dim);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sc-smart-hooks-row.is-mob .sc-hook-btn {
+  height: 24px;
+  font-size: 8.5px;
+  padding: 0 4px;
+}
+
+.sc-hook-btn.is-recommended.is-a {
+  color: var(--text-main);
+  border-color: color-mix(in srgb, var(--deck-a) 62%, var(--border-hair));
+}
+
+.sc-hook-btn.is-recommended.is-b {
+  color: var(--text-main);
+  border-color: color-mix(in srgb, var(--deck-b) 62%, var(--border-hair));
+}
+
+.sc-hook-btn.is-looped.is-a {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--deck-a) 18%, var(--bg-well));
+  border-color: var(--deck-a);
+}
+
+.sc-hook-btn.is-looped.is-b {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--deck-b) 18%, var(--bg-well));
+  border-color: var(--deck-b);
+}
+
+/* Step 19.5: Crisp Russian single-line fit on iPhone 375–390px (zero overflow / zero wrap) */
+.sc-app.lang-ru .sc-icon-btn,
+.sc-app.lang-ru .sc-utab,
+.sc-app.lang-ru .sc-mode-btn,
+.sc-app.lang-ru .sc-mode-btn-lbl,
+.sc-app.lang-ru .sc-mode-btn-sub,
+.sc-app.lang-ru .sc-sound-label,
+.sc-app.lang-ru .sc-sound-sub,
+.sc-app.lang-ru .sc-autoset-badge,
+.sc-app.lang-ru .sc-autoset-micro-btn,
+.sc-app.lang-ru .sc-autoset-load-btn,
+.sc-app.lang-ru .sc-auto-primary-btn,
+.sc-app.lang-ru .sc-auto-sec-btn,
+.sc-app.lang-ru .sc-bounce-btn,
+.sc-app.lang-ru .sc-pad-pill,
+.sc-app.lang-ru .sc-launcher-btn,
+.sc-app.lang-ru .sc-jog-bpm,
+.sc-app.lang-ru .sc-hud-k,
+.sc-app.lang-ru .sc-hud-val {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-app.lang-ru .sc-mode-btn {
+  padding-inline: 4px;
+}
+
+.sc-app.lang-ru .sc-mode-btn-lbl {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.sc-app.lang-ru .sc-mode-btn-sub {
+  font-size: 8px;
+  letter-spacing: 0.01em;
+}
+
+.sc-app.lang-ru .sc-icon-btn {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  padding-inline: 7px;
+}
+
+.sc-app.lang-ru .sc-utab {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.sc-app.lang-ru .sc-sound-label {
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.sc-app.lang-ru .sc-sound-sub {
+  font-size: 8.5px;
+}
+
+.sc-app.lang-ru .sc-autoset-micro-btn,
+.sc-app.lang-ru .sc-autoset-load-btn,
+.sc-app.lang-ru .sc-autoset-badge {
+  font-size: 8.5px;
+  padding-inline: 6px;
+}
+
+@media (max-width: 420px) {
+  .sc-app.lang-ru .sc-icon-btn {
+    font-size: 9px;
+    padding-inline: 6px;
+  }
+
+  .sc-app.lang-ru .sc-mode-btn-lbl {
+    font-size: 10px;
+  }
+
+  .sc-app.lang-ru .sc-mode-btn-sub {
+    font-size: 7.5px;
+  }
+
+  .sc-app.lang-ru .sc-auto-primary-btn,
+  .sc-app.lang-ru .sc-auto-sec-btn {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+}
+
+
 

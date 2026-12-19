@@ -7,7 +7,11 @@
 
 export type JogSkinSourceType = 'preset' | 'track_artwork' | 'custom_image' | 'minimal_ring';
 
-export type JogSkinPresetId = 'BRUSHED_GUNMETAL' | 'OBSIDIAN_VINYL' | 'CARBON_MATTE';
+export type JogSkinPresetId =
+  | 'CREATOR_PRINT'
+  | 'BRUSHED_GUNMETAL'
+  | 'OBSIDIAN_VINYL'
+  | 'CARBON_MATTE';
 
 export type JogSkinTarget = 'A' | 'B' | 'BOTH';
 

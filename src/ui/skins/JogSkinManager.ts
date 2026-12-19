@@ -15,6 +15,7 @@
  * - Exposes zero-alloc reusable `getDeckSkinState(deck)` slot for `RenderScheduler` / Step 14 renderer.
  */
 
+import { fetchLocalAssetResponse } from '../../audio/dsp/StreamingWavDecoder';
 import type { PerformanceTier } from '../../core/PerformanceGuard';
 import {
   processSkinDecodeJob,
@@ -26,11 +27,13 @@ import {
 import {
   MAX_ACTIVE_SKIN_BITMAPS,
   MAX_ARTWORK_SCAN_BYTES,
-  PRESET_ACCENT_RGB,
   SKIN_JPEG_MIME,
+  detectImageMime,
   estimateSkinVramMb,
   extractEmbeddedArtworkBytes,
+  getCreatorPrintCandidateUrls,
   getDefaultAccentForDeck,
+  getPresetAccentRgb,
   getSkinResolutionForTier,
   isAutoMixCriticalWindow,
 } from './jogSkinFormat';
@@ -349,17 +352,23 @@ export interface JogSkinManagerOptions {
   readonly disableWorker?: boolean;
   readonly onSkinUpdated?: (deckId: JogSkinDeckId, state: Readonly<DeckJogSkinState>) => void;
   readonly tierHysteresisMs?: number;
+  readonly fetchCreatorPrint?: (url: string) => Promise<Response>;
 }
 
 function defaultPrefs(): PersistedSkinPrefsFile {
   return {
-    A: { sourceType: 'preset', presetId: 'OBSIDIAN_VINYL', customCacheId: null },
-    B: { sourceType: 'preset', presetId: 'OBSIDIAN_VINYL', customCacheId: null },
+    A: { sourceType: 'preset', presetId: 'CREATOR_PRINT', customCacheId: null },
+    B: { sourceType: 'preset', presetId: 'CREATOR_PRINT', customCacheId: null },
   };
 }
 
 function isValidPresetId(val: unknown): val is JogSkinPresetId {
-  return val === 'BRUSHED_GUNMETAL' || val === 'OBSIDIAN_VINYL' || val === 'CARBON_MATTE';
+  return (
+    val === 'CREATOR_PRINT' ||
+    val === 'BRUSHED_GUNMETAL' ||
+    val === 'OBSIDIAN_VINYL' ||
+    val === 'CARBON_MATTE'
+  );
 }
 
 function isValidSourceType(val: unknown): val is JogSkinSourceType {
@@ -402,7 +411,14 @@ function savePrefsToStorage(prefs: PersistedSkinPrefsFile): void {
   }
 }
 
-function makePresetCacheId(presetId: JogSkinPresetId, res: JogSkinResolution): string {
+function makePresetCacheId(
+  presetId: JogSkinPresetId,
+  res: JogSkinResolution,
+  deckId: JogSkinDeckId
+): string {
+  if (presetId === 'CREATOR_PRINT') {
+    return `preset:${presetId}:${deckId}:${res}`;
+  }
   return `preset:${presetId}:${res}`;
 }
 
@@ -421,6 +437,19 @@ export class JogSkinManager {
   private readonly tierHysteresisMs: number;
   private readonly disableWorker: boolean;
   private readonly injectedRuntime: SkinCanvasRuntime | null;
+  private readonly fetchCreatorPrintFn: ((url: string) => Promise<Response>) | null;
+  private readonly creatorPrintProbeByDeck: Record<
+    JogSkinDeckId,
+    Promise<{ buffer: ArrayBuffer; mime: string; url: string } | null> | null
+  > = { A: null, B: null };
+  private readonly creatorPrintUsedImageByDeck: Record<JogSkinDeckId, boolean> = {
+    A: false,
+    B: false,
+  };
+  private readonly creatorPrintResolvedUrlByDeck: Record<JogSkinDeckId, string | null> = {
+    A: null,
+    B: null,
+  };
 
   private worker: Worker | null = null;
   private workerAvailable = false;
@@ -460,6 +489,7 @@ export class JogSkinManager {
     this.tierHysteresisMs = options.tierHysteresisMs ?? TIER_REBUILD_HYSTERESIS_MS;
     this.disableWorker = options.disableWorker ?? false;
     this.injectedRuntime = options.fallbackRuntime ?? null;
+    this.fetchCreatorPrintFn = options.fetchCreatorPrint ?? null;
 
     if (options.storeBackend) {
       this.store = options.storeBackend;
@@ -474,6 +504,14 @@ export class JogSkinManager {
     }
 
     this.prefs = loadPrefsFromStorage();
+    const initialAccentA =
+      this.prefs.A.sourceType === 'preset'
+        ? getPresetAccentRgb(this.prefs.A.presetId, 'A')
+        : getDefaultAccentForDeck('A');
+    const initialAccentB =
+      this.prefs.B.sourceType === 'preset'
+        ? getPresetAccentRgb(this.prefs.B.presetId, 'B')
+        : getDefaultAccentForDeck('B');
     this.deckSlots = {
       A: {
         deckId: 'A',
@@ -481,7 +519,7 @@ export class JogSkinManager {
         presetId: this.prefs.A.presetId,
         bitmap: null,
         resolution: this.targetResolution,
-        accentRgb: { ...getDefaultAccentForDeck('A') },
+        accentRgb: { ...initialAccentA },
         ready: this.prefs.A.sourceType === 'minimal_ring' || this.targetResolution === 0,
       },
       B: {
@@ -490,7 +528,7 @@ export class JogSkinManager {
         presetId: this.prefs.B.presetId,
         bitmap: null,
         resolution: this.targetResolution,
-        accentRgb: { ...getDefaultAccentForDeck('B') },
+        accentRgb: { ...initialAccentB },
         ready: this.prefs.B.sourceType === 'minimal_ring' || this.targetResolution === 0,
       },
     };
@@ -560,7 +598,7 @@ export class JogSkinManager {
       this.prefs[d].presetId = presetId;
       this.deckSlots[d].sourceType = 'preset';
       this.deckSlots[d].presetId = presetId;
-      const accent = PRESET_ACCENT_RGB[presetId];
+      const accent = getPresetAccentRgb(presetId, d);
       this.deckSlots[d].accentRgb.r = accent.r;
       this.deckSlots[d].accentRgb.g = accent.g;
       this.deckSlots[d].accentRgb.b = accent.b;
@@ -657,11 +695,15 @@ export class JogSkinManager {
       }
       this.prefs[d] = {
         sourceType: 'preset',
-        presetId: 'OBSIDIAN_VINYL',
+        presetId: 'CREATOR_PRINT',
         customCacheId: null,
       };
       this.deckSlots[d].sourceType = 'preset';
-      this.deckSlots[d].presetId = 'OBSIDIAN_VINYL';
+      this.deckSlots[d].presetId = 'CREATOR_PRINT';
+      const accent = getPresetAccentRgb('CREATOR_PRINT', d);
+      this.deckSlots[d].accentRgb.r = accent.r;
+      this.deckSlots[d].accentRgb.g = accent.g;
+      this.deckSlots[d].accentRgb.b = accent.b;
       await this.rebuildDeckFromPrefs(d);
     }
     savePrefsToStorage(this.prefs);
@@ -864,6 +906,80 @@ export class JogSkinManager {
     await this.enqueuePresetJob(deckId, p.presetId);
   }
 
+  public get creatorPrintUsedDropInImage(): boolean {
+    return this.creatorPrintUsedImageByDeck.A || this.creatorPrintUsedImageByDeck.B;
+  }
+
+  public getCreatorPrintResolvedUrl(deckId: JogSkinDeckId): string | null {
+    return this.creatorPrintResolvedUrlByDeck[deckId];
+  }
+
+  private isValidImageMagic(bytes: Uint8Array): boolean {
+    if (bytes.byteLength < 16) return false;
+    // JPEG: FF D8 FF
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return true;
+    }
+    // GIF: 47 49 46
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return true;
+    return false;
+  }
+
+  private async tryFetchSingleCreatorPrintUrl(
+    url: string
+  ): Promise<{ buffer: ArrayBuffer; mime: string; url: string } | null> {
+    try {
+      const res = this.fetchCreatorPrintFn
+        ? await this.fetchCreatorPrintFn(url)
+        : typeof fetch === 'function' && typeof window !== 'undefined'
+          ? await fetchLocalAssetResponse(url)
+          : null;
+      if (!res) return null;
+      // Support Capacitor WKWebView local file status === 0 as well as HTTP 2xx
+      if (!res.ok && res.status !== 0) return null;
+      const ctype = (res.headers?.get('content-type') ?? '').toLowerCase();
+      if (ctype.includes('text/html')) return null;
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (!this.isValidImageMagic(bytes)) return null;
+      return {
+        buffer: buf,
+        mime: detectImageMime(bytes, ctype),
+        url,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private tryLoadCreatorPrintAsset(
+    deckId: JogSkinDeckId
+  ): Promise<{ buffer: ArrayBuffer; mime: string; url: string } | null> {
+    const existing = this.creatorPrintProbeByDeck[deckId];
+    if (existing) return existing;
+    const probe = (async () => {
+      const candidates = getCreatorPrintCandidateUrls(deckId);
+      for (let i = 0; i < candidates.length; i++) {
+        const hit = await this.tryFetchSingleCreatorPrintUrl(candidates[i]);
+        if (hit) return hit;
+      }
+      return null;
+    })();
+    this.creatorPrintProbeByDeck[deckId] = probe;
+    return probe;
+  }
+
   private async enqueuePresetJob(deckId: JogSkinDeckId, presetId: JogSkinPresetId): Promise<void> {
     if (this.targetResolution === 0) {
       this.releaseDeckBitmap(deckId, false);
@@ -873,7 +989,28 @@ export class JogSkinManager {
       return;
     }
 
-    const cacheId = makePresetCacheId(presetId, this.targetResolution);
+    if (presetId === 'CREATOR_PRINT') {
+      const dropIn = await this.tryLoadCreatorPrintAsset(deckId);
+      if (dropIn && dropIn.buffer.byteLength >= 16) {
+        this.creatorPrintUsedImageByDeck[deckId] = true;
+        this.creatorPrintResolvedUrlByDeck[deckId] = dropIn.url;
+        this.enqueueOrDispatchJob({
+          deckId,
+          cacheId: `creator-dropin:${deckId}:${this.targetResolution}`,
+          kind: 'decode_buffer',
+          sourceType: 'preset',
+          presetId: 'CREATOR_PRINT',
+          mimeType: dropIn.mime,
+          buffer: dropIn.buffer.slice(0),
+          persistToCache: true,
+        });
+        return;
+      }
+      this.creatorPrintUsedImageByDeck[deckId] = false;
+      this.creatorPrintResolvedUrlByDeck[deckId] = null;
+    }
+
+    const cacheId = makePresetCacheId(presetId, this.targetResolution, deckId);
     const cached = await this.safeStoreGet(cacheId);
     if (cached && cached.jpegBuffer instanceof ArrayBuffer && cached.resolution === this.targetResolution) {
       this.enqueueOrDispatchJob({
