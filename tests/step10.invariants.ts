@@ -811,24 +811,29 @@ async function testWorkletBundlingAndLoaderSafety(): Promise<void> {
   // 5. Verify production dist/assets bundle has standalone masterDsp.worklet-*.js and ZERO data: URL inlining
   const distAssetsDir = path.join(root, 'dist/assets');
   if (fs.existsSync(distAssetsDir)) {
-    const files = fs.readdirSync(distAssetsDir);
-    const workletFile = files.find((f) => f.startsWith('masterDsp.worklet-') && f.endsWith('.js'));
+    const files = fs.readdirSync(distAssetsDir).sort();
+    const workletFile = files.find((f) => /^masterDsp\.worklet-[^/]+\.js$/.test(f));
     assert(Boolean(workletFile), 'Production dist/assets must emit standalone masterDsp.worklet-*.js');
     const workletCode = fs.readFileSync(path.join(distAssetsDir, workletFile!), 'utf8');
     assert(
       workletCode.includes('artss-master-bus-processor'),
       'Standalone worklet bundle must register artss-master-bus-processor'
     );
+    const hasHbType = /["'`]hb["'`]/.test(workletCode);
+    const hasHbFields =
+      workletCode.includes('audioTime') &&
+      workletCode.includes('intervalMs') &&
+      workletCode.includes('postMessage');
     assert(
-      workletCode.includes('"hb"') || workletCode.includes("'hb'"),
+      hasHbType && hasHbFields,
       'Standalone worklet bundle must contain Step 10 quantum heartbeat emitter'
     );
 
-    const indexFile = files.find((f) => f.startsWith('index-') && f.endsWith('.js'));
+    const indexFile = files.find((f) => /^index-[^/]+\.js$/.test(f));
     assert(Boolean(indexFile), 'Production dist/assets must contain index-*.js');
     const indexCode = fs.readFileSync(path.join(distAssetsDir, indexFile!), 'utf8');
     assert(
-      !indexCode.includes('data:application/javascript') && !indexCode.includes('data:text/javascript'),
+      !/data:(application|text)\/javascript/i.test(indexCode),
       'Production index bundle must NEVER inline AudioWorklet or Worker modules into data: URLs'
     );
   }

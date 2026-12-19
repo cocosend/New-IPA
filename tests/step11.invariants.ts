@@ -735,8 +735,8 @@ function testStaticBundlingAndUiContract(): void {
   // 1. Standalone wsolaKeyLock.worklet-*.js in dist/assets + zero data: URL inlining
   const distAssetsDir = path.join(root, 'dist/assets');
   if (fs.existsSync(distAssetsDir)) {
-    const files = fs.readdirSync(distAssetsDir);
-    const wsolaFile = files.find((f) => f.startsWith('wsolaKeyLock.worklet-') && f.endsWith('.js'));
+    const files = fs.readdirSync(distAssetsDir).sort();
+    const wsolaFile = files.find((f) => /^wsolaKeyLock\.worklet-[^/]+\.js$/.test(f));
     assert(Boolean(wsolaFile), 'Production dist/assets must contain standalone wsolaKeyLock.worklet-*.js');
     const wsolaCode = fs.readFileSync(path.join(distAssetsDir, wsolaFile!), 'utf8');
     assert(
@@ -744,11 +744,11 @@ function testStaticBundlingAndUiContract(): void {
       'Standalone WSOLA bundle must register artss-wsola-keylock-processor'
     );
 
-    const indexFile = files.find((f) => f.startsWith('index-') && f.endsWith('.js'));
+    const indexFile = files.find((f) => /^index-[^/]+\.js$/.test(f));
     assert(Boolean(indexFile), 'Production dist/assets must contain index-*.js');
     const indexCode = fs.readFileSync(path.join(distAssetsDir, indexFile!), 'utf8');
     assert(
-      !indexCode.includes('data:application/javascript') && !indexCode.includes('data:text/javascript'),
+      !/data:(application|text)\/javascript/i.test(indexCode),
       'Production index bundle must contain ZERO data: URL worklet/worker modules'
     );
   }

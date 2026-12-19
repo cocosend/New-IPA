@@ -921,8 +921,8 @@ function testStaticBundleAndDiagnostics(): void {
 
   const distAssetsDir = path.join(root, 'dist/assets');
   if (fs.existsSync(distAssetsDir)) {
-    const files = fs.readdirSync(distAssetsDir);
-    const workletFile = files.find((f) => f.startsWith('setRecorder.worklet-') && f.endsWith('.js'));
+    const files = fs.readdirSync(distAssetsDir).sort();
+    const workletFile = files.find((f) => /^setRecorder\.worklet-[^/]+\.js$/.test(f));
     assert(Boolean(workletFile), 'Production dist/assets must contain standalone setRecorder.worklet-*.js');
     const workletCode = fs.readFileSync(path.join(distAssetsDir, workletFile!), 'utf8');
     assert(
@@ -930,14 +930,14 @@ function testStaticBundleAndDiagnostics(): void {
       'setRecorder.worklet bundle must register artss-set-recorder-processor'
     );
 
-    const workerFile = files.find((f) => f.startsWith('recorder.worker-') && f.endsWith('.js'));
+    const workerFile = files.find((f) => /^recorder\.worker-[^/]+\.js$/.test(f));
     assert(Boolean(workerFile), 'Production dist/assets must contain standalone recorder.worker-*.js');
 
-    const indexFile = files.find((f) => f.startsWith('index-') && f.endsWith('.js'));
+    const indexFile = files.find((f) => /^index-[^/]+\.js$/.test(f));
     assert(Boolean(indexFile), 'Production dist/assets must contain index-*.js');
     const indexCode = fs.readFileSync(path.join(distAssetsDir, indexFile!), 'utf8');
     assert(
-      !indexCode.includes('data:application/javascript') && !indexCode.includes('data:text/javascript'),
+      !/data:(application|text)\/javascript/i.test(indexCode),
       'Production index bundle must contain ZERO data: URL worklet/worker modules'
     );
   }

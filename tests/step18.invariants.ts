@@ -185,7 +185,7 @@ function runDistAudit(): void {
   assert.ok(distBytes <= 5 * 1024 * 1024, `dist/ exceeds 5 MB limit (${distMb.toFixed(2)} MB)`);
 
   const assetsDir = path.join(distDir, 'assets');
-  const assetFiles = fs.readdirSync(assetsDir);
+  const assetFiles = fs.readdirSync(assetsDir).sort();
   const requiredBundles = [
     'masterDsp.worklet',
     'wsolaKeyLock.worklet',
@@ -197,8 +197,8 @@ function runDistAudit(): void {
   ];
   for (const prefix of requiredBundles) {
     assert.ok(
-      assetFiles.some((f) => f.includes(prefix) && f.endsWith('.js')),
-      `Missing standalone bundle ${prefix}*.js in dist/assets/`
+      assetFiles.some((f) => f.startsWith(`${prefix}-`) && f.endsWith('.js')),
+      `Missing standalone bundle ${prefix}-*.js in dist/assets/`
     );
   }
 
