@@ -1,8 +1,13 @@
 import UIKit
 import Capacitor
 
-class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+/// Application-level delegate (system lifecycle only; UI window is owned by `SceneDelegate`).
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
         return true
     }
 
@@ -11,7 +16,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         configurationForConnecting connectingSceneSession: UISceneSession,
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
-        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        let configuration = UISceneConfiguration(
+            name: "Default Configuration",
+            sessionRole: connectingSceneSession.role
+        )
         configuration.delegateClass = SceneDelegate.self
         return configuration
     }
@@ -20,6 +28,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        ApplicationDelegateProxy.shared.application(application, supportedInterfaceOrientationsFor: window)
+        ApplicationDelegateProxy.shared.application(
+            application,
+            supportedInterfaceOrientationsFor: window
+        )
     }
 }

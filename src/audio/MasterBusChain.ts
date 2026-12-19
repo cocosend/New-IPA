@@ -6,6 +6,7 @@
  *     -> HPF DC Filter (28 Hz, 2nd-order Butterworth Q = 0.7071)
  *     -> Master Tone Shelf (CLUB / WARM / CLEAN profile)
  *     -> Soft Bus Compressor + Lookahead Brickwall Limiter (-0.5 dBFS ceiling via ESM AudioWorklet)
+ *        + Step 10 Zero-Allocation AudioWorklet Quantum Heartbeat (21.33 ms @ 48 kHz / 20.32 ms @ 44.1 kHz)
  *        (with graceful native DynamicsCompressorNode fallback)
  *     -> Stereo Master Analyser (L/R split)
  *     -> AudioContext.destination
@@ -22,7 +23,11 @@ import {
   MASTER_CEILING_MINUS_0_5_DBFS,
   buildSoftClipWaveShaperCurve,
 } from './dsp/masterBusDsp';
+import { loadAudioWorkletModuleSafely } from './dsp/workletLoader';
 import masterWorkletUrl from './worklets/masterDsp.worklet.ts?worker&url';
+import setRecorderWorkletUrl from './worklets/setRecorder.worklet.ts?worker&url';
+
+export { loadAudioWorkletModuleSafely };
 
 export interface MasterMeteringTelemetry {
   peakL: number;
@@ -32,6 +37,12 @@ export interface MasterMeteringTelemetry {
   limGrDb: number;
   clip: boolean;
 }
+
+export type WorkletHeartbeatListener = (
+  tick: number,
+  workletAudioTime: number,
+  intervalMs: number
+) => void;
 
 interface WorkletMeterMsg {
   type: 'meter';
@@ -43,6 +54,13 @@ interface WorkletMeterMsg {
   clip: boolean;
 }
 
+interface WorkletHeartbeatMsg {
+  type: 'hb';
+  tick: number;
+  audioTime: number;
+  intervalMs: number;
+}
+
 interface WorkletPcmMsg {
   type: 'pcm-chunk';
   interleaved: Int16Array;
@@ -50,12 +68,10 @@ interface WorkletPcmMsg {
   isFinal: boolean;
 }
 
-type WorkletInboundMsg = WorkletMeterMsg | WorkletPcmMsg;
+type WorkletInboundMsg = WorkletMeterMsg | WorkletHeartbeatMsg | WorkletPcmMsg;
 
 export const MASTER_CEILING_LINEAR = MASTER_CEILING_MINUS_0_5_DBFS; // Strictly -0.5 dBFS
 const MASTER_NOMINAL_INPUT_GAIN = 0.86;
-
-const registeredContexts = new WeakSet<AudioContext>();
 
 export class MasterBusChain {
   public readonly input: GainNode;
@@ -74,6 +90,8 @@ export class MasterBusChain {
   private readonly splitter: ChannelSplitterNode;
 
   private workletNode: AudioWorkletNode | null = null;
+  private setRecorderNode: AudioWorkletNode | null = null;
+  private heartbeatListener: WorkletHeartbeatListener | null = null;
   private readonly timeL: Float32Array<ArrayBuffer>;
   private readonly timeR: Float32Array<ArrayBuffer>;
 
@@ -165,6 +183,14 @@ export class MasterBusChain {
     this.fallbackCeilingTrim.connect(ctx.destination);
   }
 
+  public getContext(): AudioContext {
+    return this.ctx;
+  }
+
+  public setHeartbeatListener(listener: WorkletHeartbeatListener | null): void {
+    this.heartbeatListener = listener;
+  }
+
   public async attachWorklet(): Promise<boolean> {
     if (this.workletNode) return true;
     if (typeof AudioWorkletNode === 'undefined' || !this.ctx.audioWorklet) {
@@ -172,10 +198,8 @@ export class MasterBusChain {
     }
 
     try {
-      if (!registeredContexts.has(this.ctx)) {
-        await this.ctx.audioWorklet.addModule(masterWorkletUrl);
-        registeredContexts.add(this.ctx);
-      }
+      const loaded = await loadAudioWorkletModuleSafely(this.ctx, masterWorkletUrl);
+      if (!loaded) return false;
 
       const node = new AudioWorkletNode(this.ctx, 'artss-master-bus-processor', {
         numberOfInputs: 1,
@@ -186,6 +210,12 @@ export class MasterBusChain {
       node.port.onmessage = (event: MessageEvent<WorkletInboundMsg>) => {
         const msg = event.data;
         if (!msg) return;
+        if (msg.type === 'hb') {
+          if (this.heartbeatListener) {
+            this.heartbeatListener(msg.tick, msg.audioTime, msg.intervalMs);
+          }
+          return;
+        }
         if (msg.type === 'meter') {
           this.metering.peakL = msg.peakL;
           this.metering.peakR = msg.peakR;
@@ -226,12 +256,47 @@ export class MasterBusChain {
       this.toneHighShelf.connect(node);
       node.connect(this.splitter);
       node.connect(this.ctx.destination);
+      if (this.setRecorderNode) {
+        node.connect(this.setRecorderNode);
+      }
       this.workletNode = node;
       rampParamTarget(this.input.gain, MASTER_NOMINAL_INPUT_GAIN, now, now + 0.008, 0.01);
       return true;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Attaches the Step 12 lossless `SetRecorderWorkletNode` as a strictly parallel
+   * post-limiter tap AFTER the -0.5 dBFS True-Peak Limiter (zero impact on live output).
+   */
+  public async attachSetRecorderWorklet(): Promise<boolean> {
+    if (this.setRecorderNode) return true;
+    if (typeof AudioWorkletNode === 'undefined' || !this.ctx.audioWorklet) {
+      return false;
+    }
+
+    try {
+      const loaded = await loadAudioWorkletModuleSafely(this.ctx, setRecorderWorkletUrl);
+      if (!loaded) return false;
+
+      const recNode = new AudioWorkletNode(this.ctx, 'artss-set-recorder-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+      });
+
+      const postLimiterTap: AudioNode = this.workletNode ?? this.fallbackCeilingTrim;
+      postLimiterTap.connect(recNode);
+      this.setRecorderNode = recNode;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public getSetRecorderNode(): AudioWorkletNode | null {
+    return this.setRecorderNode;
   }
 
   public get hasWorklet(): boolean {
@@ -327,6 +392,16 @@ export class MasterBusChain {
   }
 
   public dispose(): void {
+    this.heartbeatListener = null;
+    if (this.setRecorderNode) {
+      try {
+        this.setRecorderNode.port.onmessage = null;
+        this.setRecorderNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.setRecorderNode = null;
+    }
     if (this.workletNode) {
       try {
         this.workletNode.port.onmessage = null;

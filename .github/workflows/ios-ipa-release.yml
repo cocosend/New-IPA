@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build-ipa:
     name: Build and publish unsigned iOS IPA
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Require the latest main branch
@@ -34,26 +34,60 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Diagnose runner toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          node -v
+          bun -v
+
       - name: Install locked web dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install pinned Capacitor tooling
+      - name: Install pinned Capacitor SPM tooling
         run: |
           npm install --no-save --package-lock=false --no-audit --no-fund \
             @capacitor/core@9.2.0 \
             @capacitor/cli@9.2.0 \
             @capacitor/ios@9.2.0
 
-      - name: Validate and build current web app
+      - name: Release Gate — Typecheck, Build, Dist Hygiene
         run: |
-          bun run lint
-          bun run build
+          set -euo pipefail
+          npx tsc --noEmit
+          npm run build
+          if [ -d "dist/assets/aistudio" ]; then
+            echo "ERROR: dist/assets/aistudio must be excluded from production build!"
+            exit 1
+          fi
+          DIST_KB="$(du -sk dist | awk '{print $1}')"
+          echo "Production dist size: ${DIST_KB} KB"
+          if [ "$DIST_KB" -gt 5120 ]; then
+            echo "ERROR: dist/ exceeds 5 MB limit (${DIST_KB} KB)!"
+            exit 1
+          fi
+          if grep -rnE "firebase|googleapis\.com/drive" dist/assets/*.js; then
+            echo "ERROR: Forbidden Firebase/Drive reference found in dist/assets/*.js!"
+            exit 1
+          fi
+          if grep -rnE "data:(application|text)/javascript" dist/assets/*.js; then
+            echo "ERROR: Forbidden data: URL JS/Worklet found in dist/assets/*.js!"
+            exit 1
+          fi
 
-      - name: Sync Capacitor iOS project
+      - name: Release Gate — Run all 16 invariant suites
+        run: npm run test:invariants
+
+      - name: Sync Capacitor iOS project (pure SPM)
         run: |
+          set -euo pipefail
           npx cap sync ios
+          if [ -d "ios/App/App/public/assets/aistudio" ]; then
+            echo "ERROR: ios/App/App/public/assets/aistudio must NOT exist after cap sync!"
+            exit 1
+          fi
 
-      - name: Build unsigned iOS app
+      - name: Build unsigned iOS Release app
         run: |
           set -euo pipefail
           xcodebuild -resolvePackageDependencies \
@@ -65,7 +99,7 @@ jobs:
             -scheme App \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -77,9 +111,9 @@ jobs:
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
-          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/App.app"
+          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
           if [ ! -d "$APP_PATH" ]; then
-            APP_PATH="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -type d -name '*.app' -print -quit)"
+            APP_PATH="$(find build/Build/Products -type d -name '*.app' -print -quit)"
           fi
           if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
             echo "No iOS .app bundle was produced."
@@ -91,15 +125,21 @@ jobs:
           rm -rf "$RUNNER_TEMP/ipa/Payload/App.app/_CodeSignature"
           (
             cd "$RUNNER_TEMP/ipa"
-            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ARTSS-DJ-Creator.ipa" Payload
+            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa" Payload
           )
-          shasum -a 256 "$GITHUB_WORKSPACE/release/ARTSS-DJ-Creator.ipa"
+          IPA_KB="$(du -sk "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa" | awk '{print $1}')"
+          echo "Unsigned IPA size: ${IPA_KB} KB"
+          if [ "$IPA_KB" -ge 25600 ]; then
+            echo "ERROR: IPA exceeds 25 MB budget (${IPA_KB} KB)!"
+            exit 1
+          fi
+          shasum -a 256 "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ARTSS-DJ-Creator-iOS-IPA
-          path: release/ARTSS-DJ-Creator.ipa
+          name: ARTSS-DJ-CREATOR-unsigned-IPA
+          path: release/ARTSS-DJ-CREATOR-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
 
@@ -111,16 +151,16 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
           TAG="ios-v${VERSION}-${SHORT_SHA}"
-          NOTES="Unsigned iOS IPA built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate before installing it."
+          NOTES="Unsigned iOS IPA (Wave 3, 16/16 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/ARTSS-DJ-Creator.ipa --clobber
+            gh release upload "$TAG" release/ARTSS-DJ-CREATOR-unsigned.ipa --clobber
           else
-            gh release create "$TAG" release/ARTSS-DJ-Creator.ipa \
+            gh release create "$TAG" release/ARTSS-DJ-CREATOR-unsigned.ipa \
               --target "$GITHUB_SHA" \
               --title "ARTSS DJ iOS ${VERSION} (${SHORT_SHA})" \
               --notes "$NOTES"
           fi
 
           echo "## iOS IPA release" >> "$GITHUB_STEP_SUMMARY"
-          echo "Published \`ARTSS-DJ-Creator.ipa\` from commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`ARTSS-DJ-CREATOR-unsigned.ipa\` from commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"

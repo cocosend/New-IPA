@@ -13,6 +13,7 @@
  */
 
 import { performanceGuard } from '../core/PerformanceGuard';
+import type { ProMotionTouchBoost } from './platform/ProMotionTouchBoost';
 
 export interface RenderFrameContext {
   readonly nowMs: number;
@@ -24,6 +25,8 @@ export interface RenderFrameContext {
 export interface RenderSchedulerCallbacks {
   /** 60/120fps audio-clock interpolated visual pass (playhead, waveforms, phase meter, jogs). */
   onAudioInterpolatedFrame: (ctx: RenderFrameContext) => void;
+  /** Optional intermediate half-frame pass (~8.33ms) strictly during iPhone ultra ProMotion touch-boost. */
+  onHalfFrame?: (nowMs: number) => void;
   /** 30–60fps physical smoothing & spectral glow layer (adapted by PerformanceGuard). */
   onPhysicsFrame?: (ctx: RenderFrameContext) => void;
   /** <= 10–15Hz diffed DOM telemetry sync (text, timers, badges, fader readouts). */
@@ -177,6 +180,12 @@ export class RenderScheduler {
   private readonly visibleByKey = new Map<string, boolean>();
   private readonly visibilityHandler: (() => void) | null = null;
 
+  // Phase-synced ProMotion half-frame intermediate tick (zero extra rAF owners)
+  private proMotionBoost: ProMotionTouchBoost | null = null;
+  private halfFrameTimer: ReturnType<typeof setTimeout> | null = null;
+  private halfFrameChannel: MessageChannel | null = null;
+  private pendingHalfFrameToken = -1;
+
   public readonly domDiff = new DomTelemetryDiff();
 
   constructor(callbacks: RenderSchedulerCallbacks, platform: RenderSchedulerPlatform = {}) {
@@ -235,6 +244,15 @@ export class RenderScheduler {
    */
   public markDomDirty(): void {
     this.domDirty = true;
+  }
+
+  public attachProMotionBoost(boost: ProMotionTouchBoost | null): void {
+    this.proMotionBoost = boost;
+    if (!boost) {
+      this.cancelHalfFrame();
+    } else {
+      boost.setHidden(this.tabHidden);
+    }
   }
 
   /**
@@ -329,6 +347,7 @@ export class RenderScheduler {
   public setTabHidden(hidden: boolean): void {
     if (this.disposed || this.tabHidden === hidden) return;
     this.tabHidden = hidden;
+    this.proMotionBoost?.setHidden(hidden);
     if (hidden) {
       this.cancelPending();
     } else if (!this.paused) {
@@ -338,7 +357,51 @@ export class RenderScheduler {
     }
   }
 
+  private cancelHalfFrame(): void {
+    if (this.halfFrameTimer !== null) {
+      clearTimeout(this.halfFrameTimer);
+      this.halfFrameTimer = null;
+    }
+    this.pendingHalfFrameToken = -1;
+  }
+
+  private ensureHalfFrameChannel(): MessageChannel | null {
+    if (this.halfFrameChannel) return this.halfFrameChannel;
+    if (typeof MessageChannel === 'undefined') return null;
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      const token = this.pendingHalfFrameToken;
+      this.pendingHalfFrameToken = -1;
+      if (this.disposed || this.paused || this.tabHidden || token < 0) return;
+      const boost = this.proMotionBoost;
+      if (!boost || !boost.consumeHalfFrameTick(token)) return;
+      this.callbacks.onHalfFrame?.(this.nowFn());
+    };
+    this.halfFrameChannel = ch;
+    return ch;
+  }
+
+  private scheduleHalfFrameIfBoosted(cycleToken: number, dtMs: number): void {
+    const boost = this.proMotionBoost;
+    if (!boost || !boost.isActive || !this.callbacks.onHalfFrame) return;
+    this.cancelHalfFrame();
+    const halfMs = Math.max(4, Math.min(9.5, (dtMs > 0 ? dtMs : 16.67) * 0.5));
+    this.pendingHalfFrameToken = cycleToken;
+    this.halfFrameTimer = setTimeout(() => {
+      this.halfFrameTimer = null;
+      if (this.disposed || this.paused || this.tabHidden) return;
+      const ch = this.ensureHalfFrameChannel();
+      if (ch) {
+        ch.port2.postMessage(cycleToken);
+      } else if (this.proMotionBoost?.consumeHalfFrameTick(cycleToken)) {
+        this.pendingHalfFrameToken = -1;
+        this.callbacks.onHalfFrame?.(this.nowFn());
+      }
+    }, halfMs);
+  }
+
   private cancelPending(): void {
+    this.cancelHalfFrame();
     if (this.rafId !== null) {
       this.cancelFrameFn(this.rafId);
       this.rafId = null;
@@ -352,7 +415,9 @@ export class RenderScheduler {
 
   private readonly boundTick = (nowMs: number): void => {
     this.rafId = null;
+    this.cancelHalfFrame();
     if (this.disposed || this.paused || this.tabHidden) return;
+    const cycleToken = this.proMotionBoost ? this.proMotionBoost.notifyRafCycle() : 0;
 
     // Drain any queued one-shot layout callbacks on this exact rAF boundary
     if (this.postFrameQueue.length > 0) {
@@ -408,6 +473,7 @@ export class RenderScheduler {
 
       this.domDiff.tickWindow(nowMs);
       performanceGuard.endFrame();
+      this.scheduleHalfFrameIfBoosted(cycleToken, dtMs);
     }
 
     this.scheduleNext();
@@ -437,6 +503,13 @@ export class RenderScheduler {
       document.removeEventListener('visibilitychange', this.visibilityHandler);
     }
     this.domDiff.clear();
+    if (this.halfFrameChannel) {
+      this.halfFrameChannel.port1.onmessage = null;
+      this.halfFrameChannel.port1.close();
+      this.halfFrameChannel.port2.close();
+      this.halfFrameChannel = null;
+    }
+    this.proMotionBoost = null;
     performanceGuard.setVisibleSurfaceCount(0);
     performanceGuard.setDomWritesPerSec(0);
   }

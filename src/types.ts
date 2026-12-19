@@ -81,6 +81,8 @@ export type MasterSoundProfile = 'flat' | 'warm' | 'punch';
 
 export type CrossfaderCurve = 'blend' | 'linear' | 'cut';
 
+export type KeyLockMode = 'AUTO' | 'OFF';
+
 export type PhraseMarkerType = 'intro' | 'build' | 'drop' | 'breakdown' | 'outro';
 
 export type StructureSectionType = PhraseMarkerType;
@@ -236,6 +238,19 @@ export interface MixAutoPlanState {
 export interface RecorderRuntimeState {
   isRecording: boolean;
   durationSec: number;
+  state: 'idle' | 'recording' | 'stopping' | 'ready' | 'error';
+  bitDepth: 16 | 24;
+  backend: 'opfs' | 'blob-fallback' | 'native';
+  chunksWritten: number;
+  droppedChunks: number;
+  bytesWritten: number;
+  poolMemoryKb: number;
+  hasRecoveredFile: boolean;
+  recoveredFileName: string;
+  recoveredBytes: number;
+  errorMessage: string | null;
+  limitReason: 'riff-4gb' | 'ram-limit' | 'quota' | null;
+  pendingFileName: string;
 }
 
 export interface FxRuntimeState {
@@ -246,8 +261,11 @@ export interface FxRuntimeState {
   xyActive: boolean;
 }
 
+export type JogFeelPreset = 'LIGHT' | 'CLUB' | 'HEAVY';
+
 export interface EngineState {
   audioReady: boolean;
+  needsAudioGestureUnlock: boolean;
   crossfader: number; // 0 = A, 0.5 = center, 1 = B
   crossfaderCurve: CrossfaderCurve;
   fx: FxRuntimeState;
@@ -258,6 +276,9 @@ export interface EngineState {
   masterClip: boolean;
   masterCompGrDb: number;
   masterSoundProfile: MasterSoundProfile;
+  keyLockMode: KeyLockMode;
+  jogFeel: JogFeelPreset;
+  hapticsEnabled: boolean;
   syncPhaseDelta: number; // -0.5..+0.5 circular beat-phase offset between Deck A and B
   decks: Record<DeckId, DeckRuntimeState>;
   mixAuto: MixAutoPlanState;

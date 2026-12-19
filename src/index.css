@@ -393,6 +393,98 @@ select {
 .sc-icon-btn.is-recording .sc-rec-dot {
   background: var(--led-red);
   box-shadow: 0 0 8px var(--led-red), 0 0 2px #fff;
+  animation: scRecPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes scRecPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.86); }
+}
+
+.sc-rec-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-rec-top-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.sc-rec-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hair);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.14) 100%), var(--bg-canvas);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.sc-rec-toggle-btn.is-recording {
+  border-color: rgba(255, 60, 75, 0.72);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 16px rgba(255, 60, 75, 0.22);
+}
+
+.sc-rec-toggle-btn.is-recording .sc-rec-dot {
+  background: var(--led-red);
+  box-shadow: 0 0 8px var(--led-red);
+  animation: scRecPulse 1.15s ease-in-out infinite;
+}
+
+.sc-rec-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hair);
+  background: rgba(0, 0, 0, 0.22);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.sc-rec-metrics strong {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.sc-rec-backend-tag {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.sc-rec-bit-seg {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.sc-rec-bit-seg .sc-sound-card {
+  min-height: 44px;
+  padding: 6px 10px;
+}
+
+.sc-rec-bit-seg .sc-sound-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* ================= COMPACT SINGLE-ROW PORTRAIT HEADER ================= */
@@ -2332,12 +2424,14 @@ select {
   height: min(100cqw, 100cqh, 340px);
 }
 
-.sc-jog-ring-canvas {
+.sc-jog-ring-canvas,
+.sc-jog-3layer-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
+  display: block;
 }
 
 .sc-jog-spin {
@@ -2786,6 +2880,10 @@ select {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+}
+
+.sc-sound-grid.is-pair {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .sc-sound-card {
@@ -4582,5 +4680,50 @@ select {
   min-height: 40px;
 }
 
+.sc-jog-skin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
+.sc-jog-skin-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+}
+
+.sc-jog-skin-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  padding: 2px 2px 0;
+}
+
+/* ================= STEP 15: iOS WEBKIT SCROLL & GPU BUDGET GUARDS ================= */
+
+/* Ambient backdrop canvas strictly capped at ambientDpr <= 1.0 on mobile (9x VRAM cut vs DPR 3.0) */
+.sc-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: block;
+}
+
+/* Disable content-visibility: auto in iOS WebKit to prevent scroll jitter on long track/queue lists */
+.plat-ios .sc-drawer-body,
+.plat-ios .sc-crate-list,
+.plat-ios .sc-queue-list,
+.plat-ios .sc-track-list,
+.plat-ios .sc-set-queue {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
 

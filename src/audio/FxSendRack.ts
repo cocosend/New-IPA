@@ -97,6 +97,10 @@ export class FxSendRack {
   private nextGateEdgeTime = -1;
   private gateStepHigh = true;
 
+  public getContext(): AudioContext {
+    return this.ctx;
+  }
+
   constructor(ctx: AudioContext, masterBusTarget: AudioNode) {
     this.ctx = ctx;
     this.masterBusTarget = masterBusTarget;

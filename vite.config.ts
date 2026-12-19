@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -17,9 +19,28 @@ function safeDisabledWsClientPlugin(): Plugin {
   };
 }
 
+function excludePreviewAssetsPlugin(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'exclude-preview-aistudio-assets',
+    apply: 'build',
+    enforce: 'post',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
+    closeBundle() {
+      const target = path.resolve(process.cwd(), outDir, 'assets', 'aistudio');
+      if (fs.existsSync(target)) {
+        fs.rmSync(target, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     safeDisabledWsClientPlugin(),
+    excludePreviewAssetsPlugin(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -112,6 +133,11 @@ export default defineConfig({
   preview: {
     host: '0.0.0.0',
     port: 3000,
+  },
+  build: {
+    // Strictly prevent AudioWorklet / Worker scripts from ever being inlined into data: URLs
+    // (WebKit / Capacitor WKWebView rejects or flakes on data: URL AudioWorklet modules).
+    assetsInlineLimit: 0,
   },
   worker: {
     format: 'es',

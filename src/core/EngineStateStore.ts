@@ -118,6 +118,7 @@ export function createInitialDeck(id: DeckId): DeckRuntimeState {
 export function createInitialEngineState(): EngineState {
   return {
     audioReady: false,
+    needsAudioGestureUnlock: false,
     decks: {
       A: createInitialDeck('A'),
       B: createInitialDeck('B'),
@@ -125,6 +126,9 @@ export function createInitialEngineState(): EngineState {
     crossfader: 0.5,
     crossfaderCurve: 'blend',
     masterSoundProfile: 'punch',
+    keyLockMode: 'AUTO',
+    jogFeel: 'CLUB',
+    hapticsEnabled: true,
     syncPhaseDelta: 0,
     vuMasterLeft: 0,
     vuMasterRight: 0,
@@ -188,6 +192,19 @@ export function createInitialEngineState(): EngineState {
     recorder: {
       isRecording: false,
       durationSec: 0,
+      state: 'idle',
+      bitDepth: 16,
+      backend: 'opfs',
+      chunksWritten: 0,
+      droppedChunks: 0,
+      bytesWritten: 0,
+      poolMemoryKb: 376,
+      hasRecoveredFile: false,
+      recoveredFileName: '',
+      recoveredBytes: 0,
+      errorMessage: null,
+      limitReason: null,
+      pendingFileName: '',
     },
   };
 }

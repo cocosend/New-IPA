@@ -30,6 +30,7 @@ import type {
 import type { AudioCore } from '../audio/AudioCore';
 import type { DeckAutomatableParam } from '../audio/DeckAudioChannel';
 import type { LookaheadWindow } from '../audio/LookaheadScheduler';
+import { WSOLA_AUTO_ENABLE_THRESHOLD } from '../audio/dsp/wsolaPitchCore';
 import type { UnifiedTrackAnalysis } from '../audio/dsp/trackAnalysisCore';
 import type { BeatmatchSolution } from './HarmonicEngine';
 import type { PairPhraseCuePlan } from './PhraseCuePlanner';
@@ -1211,6 +1212,11 @@ export class AutoMixDirector {
           srcDeck.pitchOffsetPercent = Number(((sourceRatePlanned - 1) * 100).toFixed(2));
           srcDeck.bpm = Number((srcDeck.originalBpm * sourceRatePlanned).toFixed(1));
         }
+        srcChNow?.setWsolaAutoWetOverride(
+          this.core.getKeyLockMode() === 'AUTO' &&
+            Math.abs(sourceRatePlanned - 1.0) >= WSOLA_AUTO_ENABLE_THRESHOLD,
+          tStart
+        );
       }
     }
 
@@ -1257,6 +1263,11 @@ export class AutoMixDirector {
         tgtDeck.pitchOffsetPercent = Number(((targetRatePlanned - 1) * 100).toFixed(2));
         tgtDeck.bpm = Number((tgtDeck.originalBpm * targetRatePlanned).toFixed(1));
       }
+      tgtChNow?.setWsolaAutoWetOverride(
+        this.core.getKeyLockMode() === 'AUTO' &&
+          Math.abs(tgtWithServo - 1.0) >= WSOLA_AUTO_ENABLE_THRESHOLD,
+        tStart
+      );
     }
 
     // 2. Apply EQ, Filter, Volume, Crossfader & Send FX strictly via epoch + Soft Takeover ramps
@@ -1350,6 +1361,8 @@ export class AutoMixDirector {
       this.host.setDeckLifecycle(srcId, 'STOPPED');
       this.host.setDeckLifecycle(tgtId, tgtDeck.isPlaying ? 'PLAYING' : 'STOPPED');
       this.host.resetDeckTransitionDsp(srcId);
+      srcChNow?.setWsolaAutoWetOverride(null, win.audioNow);
+      tgtChNow?.setWsolaAutoWetOverride(null, win.audioNow);
       srcDeck.volume = this.srcBaseVolume;
       srcChNow?.setChannelFader(this.srcBaseVolume, win.audioNow);
 

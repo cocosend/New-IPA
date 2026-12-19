@@ -187,6 +187,23 @@ export class VisualPhysicsEngine {
     }
   }
 
+  public setPaletteRgb(deckId: 'A' | 'B', r: number, g: number, b: number): void {
+    const cr = !Number.isFinite(r) ? 0 : r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
+    const cg = !Number.isFinite(g) ? 0 : g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
+    const cb = !Number.isFinite(b) ? 0 : b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
+    if (deckId === 'A') {
+      this.lastDeckAHex = '';
+      this.colorA.r = cr;
+      this.colorA.g = cg;
+      this.colorA.b = cb;
+    } else {
+      this.lastDeckBHex = '';
+      this.colorB.r = cr;
+      this.colorB.g = cg;
+      this.colorB.b = cb;
+    }
+  }
+
   public reset(): void {
     this.subBand.reset(0);
     this.midBand.reset(0);

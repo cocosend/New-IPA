@@ -15,18 +15,20 @@ import {
   type UnifiedTrackAnalysis,
 } from '../audio/dsp/trackAnalysisCore';
 import {
-  computeAnalysisStride,
-  createMonoAnalysisAccumulator,
+  downsampleAudioBufferTo11kMono,
+  fetchLocalAssetResponse,
+  isLocalAssetResponseOk,
   parseRiffWavHeader,
-  streamDecodeWavIntoChannels,
-  streamExtractMonoAnalysisPcm,
-} from '../audio/dsp/wavStreamDecoder';
+  streamingWavDecoder,
+} from '../audio/dsp/StreamingWavDecoder';
 import { AnalysisCacheDB, computeFileSignature } from '../storage/AnalysisCacheDB';
 import type {
   AnalysisWorkerRequest,
   AnalysisWorkerResponse,
   AnalyzePcmResponse,
 } from '../workers/analysis.worker';
+
+export { isLocalAssetResponseOk };
 
 export interface LoadedTrackPayload {
   signature: string;
@@ -68,38 +70,6 @@ function decodeAudioNative(ctx: AudioContext, arr: ArrayBuffer): Promise<AudioBu
       reject(err instanceof Error ? err : new Error('decodeAudioData threw'));
     }
   });
-}
-
-/**
- * Downsamples an AudioBuffer into a SINGLE compact <=24 kHz mono Float32Array
- * (~9–19 MB vs ~80 MB full stereo) for zero-copy Transferable analysis in AnalysisWorker.
- */
-function extractAnalysisPcmCopy(buffer: AudioBuffer): {
-  ch0: Float32Array;
-  ch1: Float32Array | null;
-  sampleRate: number;
-} {
-  const srcSr = Math.max(8000, buffer.sampleRate || 44100);
-  const stride = computeAnalysisStride(srcSr);
-  const outSr = srcSr / stride;
-  const src0 = buffer.getChannelData(0);
-  const outLen = Math.max(1, Math.ceil(src0.length / stride));
-  const ch0 = new Float32Array(outLen);
-
-  if (buffer.numberOfChannels > 1) {
-    const src1 = buffer.getChannelData(1);
-    for (let i = 0, o = 0; i < src0.length; i += stride, o++) {
-      ch0[o] = (src0[i] + src1[i]) * 0.5;
-    }
-  } else if (stride === 1) {
-    ch0.set(src0);
-  } else {
-    for (let i = 0, o = 0; i < src0.length; i += stride, o++) {
-      ch0[o] = src0[i];
-    }
-  }
-
-  return { ch0, ch1: null, sampleRate: outSr };
 }
 
 export class AnalysisWorkerClient {
@@ -168,8 +138,88 @@ export class AnalysisWorkerClient {
   }
 
   /**
+   * Loads a local or Capacitor WebViewAssetHandler URL (respecting `status === 0` via
+   * `isLocalAssetResponseOk`), streaming uncompressed WAV directly via `ReadableStream`
+   * when possible or falling back to Blob/File decoding for compressed formats.
+   */
+  public async loadLocalAssetUrl(
+    url: string,
+    fileName: string,
+    audioCore: AudioCore,
+    targetDeckId?: import('../types').DeckId,
+    targetIsIdle = false
+  ): Promise<LoadedTrackPayload> {
+    const res = await fetchLocalAssetResponse(url);
+    const contentType = (res.headers?.get('content-type') ?? '').toLowerCase();
+    const isLikelyWav = /\.wav(?:$|\?)/i.test(fileName) || /\.wav(?:$|\?)/i.test(url) || contentType.includes('wav');
+    const contentLenHeader = res.headers?.get('content-length');
+    const totalBytes = contentLenHeader ? Number.parseInt(contentLenHeader, 10) : undefined;
+
+    if (isLikelyWav && res.body) {
+      const ctx = await audioCore.init();
+      const signature = `url:${url}:${Number.isFinite(totalBytes) ? totalBytes : 0}`;
+      const cachedAnalysis = await this.cache.get(signature);
+      const pooledBuffer = audioCore.wavPool.get(signature);
+      if (pooledBuffer && cachedAnalysis) {
+        try {
+          await res.body.cancel();
+        } catch {
+          // ignore
+        }
+        return {
+          signature,
+          buffer: pooledBuffer,
+          analysis: cachedAnalysis,
+          fromAnalysisCache: true,
+          fromBufferPool: true,
+        };
+      }
+      if (targetDeckId) {
+        audioCore.prepareMemoryForIncomingWav(targetDeckId, targetIsIdle);
+      }
+      let streamed = await streamingWavDecoder.decodeReadableStream(res.body, ctx, {
+        totalBytes: Number.isFinite(totalBytes) ? totalBytes : undefined,
+        extractAnalysisMono: !cachedAnalysis,
+      });
+      if (streamed) {
+        const buffer = streamed.buffer;
+        const durationSec = streamed.header.durationSec;
+        let monoBuf: Float32Array | null = streamed.analysisMono;
+        const monoSr = streamed.analysisSampleRate;
+        streamed = null;
+
+        let analysis: UnifiedTrackAnalysis;
+        if (cachedAnalysis) {
+          monoBuf = null;
+          analysis = cachedAnalysis;
+        } else if (monoBuf) {
+          analysis = await this.analyzeMonoPcmOffThread(monoBuf, monoSr, durationSec);
+          monoBuf = null;
+          await this.cache.set(signature, analysis);
+        } else {
+          analysis = await this.analyzeAudioBufferOffThread(buffer);
+          await this.cache.set(signature, analysis);
+        }
+
+        return {
+          signature,
+          buffer,
+          analysis,
+          fromAnalysisCache: Boolean(cachedAnalysis),
+          fromBufferPool: false,
+        };
+      }
+    }
+
+    const blob = await res.blob();
+    const file = new File([blob], fileName, { type: blob.type || 'audio/wav' });
+    return this.loadAndAnalyzeTrack(file, audioCore, targetDeckId, targetIsIdle);
+  }
+
+  /**
    * Decodes + analyzes a track for active playback on Deck A/B without freezing main thread.
-   * Uses IndexedDB analysis cache + LRU WavBufferPool + Transferable AnalysisWorker.
+   * Uses IndexedDB analysis cache + LRU WavBufferPool + Zero-OOM StreamingWavDecoder (4 MB chunks
+   * + `copyToChannel`) + 11,025 Hz anti-aliased mono Transferable AnalysisWorker.
    */
   public async loadAndAnalyzeTrack(
     file: File,
@@ -193,7 +243,7 @@ export class AnalysisWorkerClient {
       };
     }
 
-    // If AudioBuffer is pooled but analysis missing, run worker analysis only
+    // If AudioBuffer is pooled but analysis missing, run worker analysis only (11 kHz mono)
     if (pooledBuffer && !cachedAnalysis) {
       const analysis = await this.analyzeAudioBufferOffThread(pooledBuffer);
       await this.cache.set(signature, analysis);
@@ -207,53 +257,54 @@ export class AnalysisWorkerClient {
     }
 
     // Pool miss: proactively evict unpinned reserve buffers (and idle outgoing deck buffer)
-    // BEFORE allocating a heavy 30–60 MB WAV so peak RAM never spikes past iOS Safari limits.
+    // BEFORE allocating a heavy 30–80 MB WAV so peak RAM stays safely below iOS Jetsam limits.
     if (targetDeckId) {
       audioCore.prepareMemoryForIncomingWav(targetDeckId, targetIsIdle);
     }
 
-    // Zero-duplication streaming RIFF WAV path:
-    // Reads only 2 MB frame-aligned chunks from File.slice() directly into a SINGLE
-    // pre-allocated AudioBuffer (eliminates 2.5x–3x RAM spikes on 30–60 MB WAVs on iOS Safari).
+    // Zero-duplication streaming RIFF-WAV path (Step 9):
+    // Allocates target AudioBuffer ONCE, streams <= 4 MB chunks into reusable 256 KB Float32 scratch,
+    // writes via AudioBuffer.copyToChannel(), and produces an 11,025 Hz mono buffer in one pass.
     const wavHeader = await parseRiffWavHeader(file);
     if (wavHeader) {
-      const buffer = ctx.createBuffer(
-        wavHeader.outChannels,
-        wavHeader.frameCount,
-        wavHeader.sampleRate
-      );
-      const dst0 = buffer.getChannelData(0);
-      const dst1 = wavHeader.outChannels > 1 ? buffer.getChannelData(1) : null;
-      const monoAcc = cachedAnalysis
-        ? null
-        : createMonoAnalysisAccumulator(wavHeader.frameCount, wavHeader.sampleRate);
+      let streamed = await streamingWavDecoder.decodeBlob(file, ctx, {
+        extractAnalysisMono: !cachedAnalysis,
+        preParsedHeader: wavHeader,
+      });
 
-      await streamDecodeWavIntoChannels(file, wavHeader, dst0, dst1, monoAcc);
+      if (streamed) {
+        const buffer = streamed.buffer;
+        let monoPcm: Float32Array | null = streamed.analysisMono;
+        const monoSr = streamed.analysisSampleRate;
+        const durationSec = streamed.header.durationSec;
+        // Release StreamingWavDecodeResult wrapper immediately
+        streamed = null;
 
-      const analysis =
-        cachedAnalysis ??
-        (monoAcc
-          ? await this.analyzeMonoPcmOffThread(
-              monoAcc.out,
-              monoAcc.sampleRate,
-              wavHeader.durationSec
-            )
-          : await this.analyzeAudioBufferOffThread(buffer));
+        let analysis: UnifiedTrackAnalysis;
+        if (cachedAnalysis) {
+          monoPcm = null;
+          analysis = cachedAnalysis;
+        } else if (monoPcm) {
+          analysis = await this.analyzeMonoPcmOffThread(monoPcm, monoSr, durationSec);
+          // Explicitly drop reference right after Transferable send & IndexedDB persistence
+          monoPcm = null;
+          await this.cache.set(signature, analysis);
+        } else {
+          analysis = await this.analyzeAudioBufferOffThread(buffer);
+          await this.cache.set(signature, analysis);
+        }
 
-      if (!cachedAnalysis) {
-        await this.cache.set(signature, analysis);
+        return {
+          signature,
+          buffer,
+          analysis,
+          fromAnalysisCache: Boolean(cachedAnalysis),
+          fromBufferPool: false,
+        };
       }
-
-      return {
-        signature,
-        buffer,
-        analysis,
-        fromAnalysisCache: Boolean(cachedAnalysis),
-        fromBufferPool: false,
-      };
     }
 
-    // Compressed audio path (MP3 / FLAC / M4A / OGG / AAC) or non-PCM WAV codec (e.g. ADPCM)
+    // Compressed audio fallback (MP3 / FLAC / M4A / OGG / AAC) or non-PCM WAV codec (e.g. ADPCM)
     const rawBuffer = await file.arrayBuffer();
     let decoded: AudioBuffer;
     let backupForId3: ArrayBuffer | null = null;
@@ -302,9 +353,9 @@ export class AnalysisWorkerClient {
   /**
    * Lightweight metadata/analysis scan for background AutoSet queue curation.
    * - Hits IndexedDB first (instant, 0 decode).
-   * - For WAV files: streams 2 MB chunks directly into a compact <=24 kHz mono buffer (~9–19 MB)
-   *   and transfers it to AnalysisWorker (NEVER allocates an 80 MB AudioBuffer or full raw ArrayBuffer!).
-   * - For compressed files: decodes temporarily, extracts mono PCM to Worker, releases immediately.
+   * - For WAV files: streams <= 4 MB chunks directly into a compact 11,025 Hz mono buffer
+   *   (8.83–17.66 MB for 3.5–7 min tracks) and transfers it to AnalysisWorker (ZERO AudioBuffer).
+   * - For compressed files: decodes temporarily, extracts 11,025 Hz mono PCM to Worker, releases immediately.
    */
   public async analyzeMetadataOnly(
     file: File,
@@ -318,14 +369,16 @@ export class AnalysisWorkerClient {
 
     const wavHeader = await parseRiffWavHeader(file);
     if (wavHeader) {
-      const mono = await streamExtractMonoAnalysisPcm(file, wavHeader);
-      const analysis = await this.analyzeMonoPcmOffThread(
-        mono.out,
-        mono.sampleRate,
-        wavHeader.durationSec
-      );
-      await this.cache.set(signature, analysis);
-      return { signature, analysis };
+      let extracted = await streamingWavDecoder.extractMonoAnalysis11k(file, wavHeader);
+      if (extracted) {
+        let monoOut: Float32Array | null = extracted.out;
+        const monoSr = extracted.sampleRate;
+        extracted = null;
+        const analysis = await this.analyzeMonoPcmOffThread(monoOut, monoSr, wavHeader.durationSec);
+        monoOut = null;
+        await this.cache.set(signature, analysis);
+        return { signature, analysis };
+      }
     }
 
     const ctx = await audioCore.init();
@@ -366,8 +419,12 @@ export class AnalysisWorkerClient {
   }
 
   private async analyzeAudioBufferOffThread(buffer: AudioBuffer): Promise<UnifiedTrackAnalysis> {
-    const { ch0, sampleRate } = extractAnalysisPcmCopy(buffer);
-    return this.analyzeMonoPcmOffThread(ch0, sampleRate, buffer.duration);
+    let downsampled: { ch0: Float32Array; sampleRate: number } | null =
+      downsampleAudioBufferTo11kMono(buffer);
+    const ch0 = downsampled.ch0;
+    const sr = downsampled.sampleRate;
+    downsampled = null;
+    return this.analyzeMonoPcmOffThread(ch0, sr, buffer.duration);
   }
 
   public dispose(): void {

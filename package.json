@@ -10,17 +10,13 @@
     "preview": "vite preview --port=3000 --host=0.0.0.0",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "ci": "npm run lint && npm run build"
+    "test:invariants": "node scripts/run-invariants.mjs",
+    "ci": "npm run lint && npm run test:invariants && npm run build"
   },
   "dependencies": {
-    "@google/genai": "^3.9.0",
-    "@types/express": "^5.0.6",
-    "express": "^5.3.0",
-    "firebase": "^13.4.0",
     "tsx": "^4.23.16"
   },
   "devDependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/node": "^25.0.8",
     "eslint": "^10.17.0",
     "typescript": "^7.0.2",

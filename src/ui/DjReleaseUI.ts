@@ -16,6 +16,8 @@ import {
   CrossfaderCurve,
   DeckId,
   DjEngineState,
+  JogFeelPreset,
+  KeyLockMode,
   LocalCrateState,
   MasterSoundProfile,
   MidiRuntimeState,
@@ -24,13 +26,10 @@ import {
 } from '../types';
 import {
   buildMiniPlatterPreviewSvg,
-  buildStaticPlatterSheenSvg,
-  buildVinylPlatterSvg,
   getSkinSpec,
   HARDWARE_SKINS,
   HardwareSkinId,
   HardwareSkinSpec,
-  JogRingRenderer,
   loadSavedSkin,
   saveSkin,
 } from './jogPlatterEngine';
@@ -42,6 +41,39 @@ import {
 } from './spectralWaveRenderer';
 import { RenderScheduler } from './RenderScheduler';
 import { VisualPhysicsEngine, type VisualPhysicsInput } from './VisualPhysics';
+import { JogSkinManager } from './skins/JogSkinManager';
+import { SKIN_PRESET_IDS, SKIN_PRESET_LABELS } from './skins/jogSkinFormat';
+import type { JogSkinPresetId, JogSkinTarget } from './skins/jogSkinTypes';
+import {
+  JOG_FEEL_PRESET_IDS,
+  beginRimTouch,
+  beginVinylTouch,
+  createJogPhysicsState,
+  endRimTouch,
+  endVinylTouch,
+  setJogPhysicsPreset,
+  stepJogPhysics,
+  updateRimTouch,
+  updateVinylTouch,
+  type JogPhysicsState,
+} from './jog/jogKinematics';
+import {
+  JogWheelRenderer,
+  SharedJogOverlayCache,
+  createJogRenderParams,
+  type Overlay2DContextLike,
+} from './jog/JogWheelRenderer';
+import { JogTouchController } from './jog/JogTouchController';
+import {
+  applyPlatformClasses,
+  computeAmbientDpr,
+  detectPlatformProfile,
+  estimateDoubleBufferedVramMb,
+  type PlatformProfile,
+} from './platform/platformProfile';
+import { HapticsService } from './platform/HapticsService';
+import { ProMotionTouchBoost, acquireJogCanvasContext } from './platform/ProMotionTouchBoost';
+import { NativeBridgeBootstrap } from '../platform/NativeBridgeBootstrap';
 
 type MobileTab = 'DECKS' | 'MIX' | 'STEMS' | 'AUTO';
 type DesktopCenterTab = 'MIX' | 'STEMS' | 'FX' | 'AUTO';
@@ -79,6 +111,11 @@ const CROSSFADER_CURVE_DEFS: { id: CrossfaderCurve; label: string; sub: string }
   { id: 'blend', label: 'BLEND', sub: 'Constant' },
   { id: 'linear', label: 'LINEAR', sub: 'Smooth' },
   { id: 'cut', label: 'CUT', sub: 'Scratch' },
+];
+
+const KEY_LOCK_MODE_DEFS: { id: KeyLockMode; label: string; sub: string }[] = [
+  { id: 'AUTO', label: 'AUTO', sub: 'WSOLA Lock' },
+  { id: 'OFF', label: 'OFF', sub: '0 ms Bypass' },
 ];
 
 const FX_ITEMS: { id: Exclude<ActiveFxName, null>; label: string }[] = [
@@ -171,14 +208,6 @@ function fmtBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-interface JogPointerState {
-  pointerId: number;
-  deckId: DeckId;
-  mode: 'platter' | 'rim' | 'needle';
-  lastAngle: number;
-  lastTime: number;
-}
-
 export class DjReleaseUI {
   private engine: DjReleaseEngine;
   private visualBridge: VisualBridge;
@@ -210,12 +239,45 @@ export class DjReleaseUI {
   };
   private midiState: MidiRuntimeState;
 
-  // Lightweight on-demand canvas renderers (OffscreenCanvas-cached waveforms + jog rings)
+  // Lightweight on-demand canvas renderers (OffscreenCanvas-cached waveforms + 3-layer jogs)
   private mixAutoCanvasRenderer: MixAutoPlanCanvasRenderer | null = null;
   private fxXyRenderer: FxXyPadRenderer | null = null;
-  private jogRings: Record<DeckId, JogRingRenderer[]> = { A: [], B: [] };
+  private readonly sharedJogOverlays = new SharedJogOverlayCache();
+  private readonly jogWheelRenderer = new JogWheelRenderer(this.sharedJogOverlays);
+  private readonly jogPhysics: Record<DeckId, JogPhysicsState> = {
+    A: createJogPhysicsState('CLUB'),
+    B: createJogPhysicsState('CLUB'),
+  };
+  private readonly jogRenderParamsScratch = createJogRenderParams();
+  private jogCanvases: Record<
+    DeckId,
+    Array<{
+      canvas: HTMLCanvasElement;
+      ctx: Overlay2DContextLike | null;
+      offscreenCanvas: OffscreenCanvas | null;
+      offscreenActive: boolean;
+      cssSize: number;
+      dpr: number;
+      ro: ResizeObserver | null;
+    }>
+  > = { A: [], B: [] };
+  private jogTouchController!: JogTouchController;
+  private lastJogFrameMs = 0;
+  private lastSentRimBend: Record<DeckId, number> = { A: 0, B: 0 };
   private deckWaveRenderers: Record<DeckId, DeckRgbWaveformRenderer[]> = { A: [], B: [] };
-  private lastJogAngleQ: Record<DeckId, number> = { A: -99999, B: -99999 };
+
+  // Step 15: Platform Profile, Native Taptic Engine, Ambient DPR <= 1.0 & 120 Hz ProMotion Touch-Boost
+  private readonly platformProfile: PlatformProfile;
+  private readonly haptics: HapticsService;
+  private readonly proMotionBoost: ProMotionTouchBoost;
+  private ambientCanvas: HTMLCanvasElement | null = null;
+  private ambientDprVal = 1.0;
+  private ambientVramMbVal = 0;
+  private offscreenJogActive = false;
+  private lastBassSwapHapticState = false;
+  private lastXfCentered = false;
+  private lastPitchZeroed: Record<DeckId, boolean> = { A: false, B: false };
+  private readonly nativeBridge: NativeBridgeBootstrap;
 
   // Step 8: Centralized Single-rAF RenderScheduler + Critically Damped Visual Physics Engine
   private readonly scheduler: RenderScheduler;
@@ -289,12 +351,9 @@ export class DjReleaseUI {
   private lastDiagUpdateMs = 0;
 
   // Fast-path GPU / DOM references
-  private jogSpins: Record<DeckId, HTMLElement[]> = { A: [], B: [] };
   private jogTouchFlags: Record<DeckId, boolean> = { A: false, B: false };
   private jogRimFlags: Record<DeckId, boolean> = { A: false, B: false };
   private jogNeedleFlags: Record<DeckId, boolean> = { A: false, B: false };
-  private jogPointers = new Map<number, JogPointerState>();
-  private lastHubTapMs: Record<DeckId, number> = { A: 0, B: 0 };
   private crateSearchQuery = '';
 
   private vuMasterLSegs: HTMLElement[] = [];
@@ -308,6 +367,10 @@ export class DjReleaseUI {
   private hudTimer: number | null = null;
   private fileInput: HTMLInputElement;
   private batchFileInput: HTMLInputElement;
+  private skinImageInput!: HTMLInputElement;
+  private readonly jogSkinManager: JogSkinManager;
+  private jogSkinTarget: JogSkinTarget = 'BOTH';
+  private prevDeckHasTrack: Record<DeckId, boolean> = { A: false, B: false };
   private isDesktop = false;
   private lastQueueDrawerSig = '';
 
@@ -375,11 +438,86 @@ export class DjReleaseUI {
     this.engineState = this.visualBridge.getSnapshot();
     this.pwa = new PwaManager();
     this.pwaState = this.pwa.getSnapshot();
+    this.platformProfile = detectPlatformProfile();
+    this.unsubscribers.push(
+      applyPlatformClasses(
+        typeof document !== 'undefined' ? document.documentElement : null,
+        this.platformProfile
+      )
+    );
+    this.haptics = new HapticsService({
+      initialEnabled: this.engineState.hapticsEnabled,
+      supportsTaptic: this.platformProfile.supportsTaptic,
+    });
+    this.proMotionBoost = new ProMotionTouchBoost({
+      eligible: this.platformProfile.proMotionTouchBoostEligible,
+      initialTier: performanceGuard.tier,
+      initialHidden: typeof document !== 'undefined' ? document.hidden : false,
+      mountMicroTrigger: true,
+    });
     this.scheduler = new RenderScheduler({
       onAudioInterpolatedFrame: (ctx) => this.renderAudioInterpolatedFrame(ctx.nowMs),
+      onHalfFrame: (nowMs) => this.renderJogHalfFrame(nowMs),
       onPhysicsFrame: (ctx) => this.renderPhysicsFrame(ctx.dtSec),
       onDomTelemetryFrame: () => this.renderDomTelemetryFrame(),
     });
+    this.scheduler.attachProMotionBoost(this.proMotionBoost);
+    this.engine.registerHapticsDiagnosticsProvider(() => this.haptics.getDiagnostics());
+    this.engine.registerGpuProfileDiagnosticsProvider(() => ({
+      platformClass: this.platformProfile.platformClass,
+      ambientDpr: this.ambientDprVal,
+      ambientVramMb: this.ambientVramMbVal,
+      proMotionBoostEligible: this.proMotionBoost.eligible,
+      proMotionBoostActive: this.proMotionBoost.isActive,
+      offscreenJogActive: this.offscreenJogActive,
+    }));
+    this.nativeBridge = new NativeBridgeBootstrap({
+      audioSessionCallbacks: {
+        onPauseRequired: () => {
+          if (this.engineState.decks.A.isPlaying) this.engine.pauseDeck('A');
+          if (this.engineState.decks.B.isPlaying) this.engine.pauseDeck('B');
+        },
+        onResumeSuggested: () => {
+          void this.engine.initAudio();
+        },
+        onMediaServicesReset: () => {
+          void this.engine.initAudio();
+        },
+      },
+      mediaSessionCallbacks: {
+        onPlay: () => {
+          const target: DeckId = this.engineState.decks.A.hasTrack ? 'A' : 'B';
+          if (this.engineState.decks[target].hasTrack && !this.engineState.decks[target].isPlaying) {
+            void this.nativeBridge.audioSession.beginIosAudioPlaybackPrep().then(() => {
+              void this.engine.playDeck(target);
+            });
+          }
+        },
+        onPause: () => {
+          if (this.engineState.decks.A.isPlaying) this.engine.pauseDeck('A');
+          if (this.engineState.decks.B.isPlaying) this.engine.pauseDeck('B');
+        },
+        onNext: () => {
+          this.engine.triggerNextAutoMixNow();
+        },
+        onPrev: () => {
+          const target: DeckId = this.engineState.decks.A.isPlaying ? 'A' : 'B';
+          if (this.engineState.decks[target].hasTrack) this.engine.cueDeck(target);
+        },
+      },
+      registerNativeRecorderSinkFactory: (factory) => {
+        this.engine.registerNativeRecorderSinkFactory(factory);
+      },
+      onCrateTracksUpdated: (folderName, tracks) => {
+        if (this.activeDrawer === 'queue') {
+          this.renderDrawerBody();
+        }
+        if (folderName && tracks.length > 0) {
+          this.showToast(`${folderName} · ${tracks.length} tracks linked`);
+        }
+      },
+    });
+    this.engine.registerNativeBridgeDiagnosticsProvider(() => this.nativeBridge.getDiagnostics());
 
     const existing = document.getElementById('app');
     if (existing) {
@@ -421,6 +559,155 @@ export class DjReleaseUI {
           void this.handleMultiTrackLiveSet(Array.from(list));
         }
         this.batchFileInput.value = '';
+      },
+      { signal: this.windowAbort.signal }
+    );
+
+    this.jogSkinManager = new JogSkinManager({
+      initialTier: performanceGuard.tier,
+      onSkinUpdated: (deckId, st) => {
+        if (st.sourceType === 'track_artwork' || st.sourceType === 'custom_image') {
+          this.visualPhysics.setPaletteRgb(deckId, st.accentRgb.r, st.accentRgb.g, st.accentRgb.b);
+        } else {
+          this.visualPhysics.setPaletteColors(this.skin.deckAColor, this.skin.deckBColor);
+        }
+        if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+          this.syncJogSkinMetaDom();
+        }
+      },
+    });
+    this.engine.registerSkinDiagnosticsProvider(() => this.jogSkinManager.getDiagnostics());
+    this.jogTouchController = new JogTouchController({
+      hasTrack: (deckId) => this.engineState.decks[deckId].hasTrack,
+      isPlaying: (deckId) => this.engineState.decks[deckId].isPlaying,
+      onPromptLoad: (deckId) => this.promptLoadDeck(deckId),
+      onSelectDeck: (deckId) => {
+        if (this.carouselDeck !== deckId) {
+          this.carouselDeck = deckId;
+          this.syncPerformancePadsDom();
+        }
+      },
+      onVinylStart: (deckId, initialAngleRad) => {
+        this.haptics.prepare('medium');
+        this.haptics.impact('medium');
+        this.proMotionBoost.beginTouchBoost(`jog-${deckId}`);
+        this.engine.unlockAudioForMobileGesture();
+        void this.engine.initAudio();
+        const phys = this.jogPhysics[deckId];
+        beginVinylTouch(phys, this.engineState.decks[deckId].isPlaying, phys.angleRad || initialAngleRad);
+        this.jogTouchFlags[deckId] = true;
+        this.engine.beginJogTouch(deckId);
+      },
+      onVinylMove: (deckId, deltaRad, dtSec) => {
+        const phys = this.jogPhysics[deckId];
+        updateVinylTouch(phys, deltaRad, dtSec);
+        const deltaDeg = (deltaRad * 180) / Math.PI;
+        this.engine.rotateJog(deckId, deltaDeg, dtSec);
+        if (Math.abs(deltaDeg) > 0.35) {
+          const d = this.engineState.decks[deckId];
+          this.showLiveHud(
+            `SCRATCH ${deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
+            deckId
+          );
+        }
+      },
+      onVinylEnd: (deckId) => {
+        endVinylTouch(this.jogPhysics[deckId]);
+        this.jogTouchFlags[deckId] = false;
+        this.proMotionBoost.endTouchBoost(`jog-${deckId}`);
+        this.engine.releaseJog(deckId);
+        this.hideLiveHud(280);
+      },
+      onRimStart: (deckId) => {
+        this.haptics.prepare('light');
+        this.haptics.impact('light');
+        this.proMotionBoost.beginTouchBoost(`rim-${deckId}`);
+        this.engine.unlockAudioForMobileGesture();
+        void this.engine.initAudio();
+        beginRimTouch(this.jogPhysics[deckId]);
+        this.jogRimFlags[deckId] = true;
+      },
+      onRimMove: (deckId, deltaRad, dtSec) => {
+        const phys = this.jogPhysics[deckId];
+        const bend = updateRimTouch(phys, deltaRad, dtSec);
+        if (this.engineState.decks[deckId].isPlaying) {
+          this.lastSentRimBend[deckId] = bend;
+          this.engine.setJogRimBend(deckId, bend);
+        } else {
+          this.engine.rotateJog(deckId, (deltaRad * 180) / Math.PI, dtSec);
+        }
+      },
+      onRimEnd: (deckId) => {
+        endRimTouch(this.jogPhysics[deckId]);
+        this.jogRimFlags[deckId] = false;
+        this.proMotionBoost.endTouchBoost(`rim-${deckId}`);
+        this.lastSentRimBend[deckId] = 0;
+        this.engine.endJogRimNudge(deckId);
+      },
+      onNeedleDrop: (deckId, prog01) => {
+        this.engine.unlockAudioForMobileGesture();
+        void this.engine.initAudio();
+        this.jogNeedleFlags[deckId] = true;
+        this.engine.needleDrop(deckId, prog01);
+        const d = this.engineState.decks[deckId];
+        this.showLiveHud(
+          `NEEDLE ${deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
+          deckId
+        );
+      },
+      onNeedleEnd: (deckId) => {
+        this.jogNeedleFlags[deckId] = false;
+        this.hideLiveHud(320);
+      },
+      onDoubleTapBrake: (deckId) => {
+        this.engine.triggerVinylBrake(deckId, 0.72);
+        this.showToast(`Deck ${deckId} Vinyl Brake`);
+      },
+      onLongPressSkin: (deckId) => {
+        this.jogSkinTarget = deckId;
+        this.setupTab = 'skins';
+        this.openDrawer('setup');
+        this.showToast(`Jog Skin · Deck ${deckId}`);
+        const el = document.getElementById('scJogSkinSection');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      },
+      onWheelScrub: (deckId, deltaDeg) => {
+        this.engine.unlockAudioForMobileGesture();
+        void this.engine.initAudio();
+        this.engine.wheelScrubJog(deckId, deltaDeg);
+        const d = this.engineState.decks[deckId];
+        this.showLiveHud(
+          `SCRATCH ${deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
+          deckId
+        );
+        this.hideLiveHud(420);
+      },
+    });
+    this.engine.registerJogDiagnosticsProvider(() => ({
+      jogOverlayVramMb: this.sharedJogOverlays.vramMb,
+      jogActiveTouch: this.jogTouchController.getActiveTouchFlags(),
+    }));
+    void this.jogSkinManager.hydrate();
+    void this.hydrateNativeSessionAndCrate();
+
+    this.skinImageInput = document.createElement('input');
+    this.skinImageInput.type = 'file';
+    this.skinImageInput.accept = 'image/*,.heic,.heif,.jpg,.jpeg,.png';
+    this.skinImageInput.style.display = 'none';
+    document.body.appendChild(this.skinImageInput);
+    this.skinImageInput.addEventListener(
+      'change',
+      () => {
+        const file = this.skinImageInput.files?.[0];
+        if (file) {
+          void this.jogSkinManager.applyCustomImage(this.jogSkinTarget, file).then(() => {
+            if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+              this.renderDrawerBody();
+            }
+            this.showToast(`Jog skin: Photo (${this.jogSkinTarget})`);
+          });
+        }
+        this.skinImageInput.value = '';
       },
       { signal: this.windowAbort.signal }
     );
@@ -469,14 +756,24 @@ export class DjReleaseUI {
     this.bindGlobalEvents();
 
     this.unsubscribers.push(
-      this.engine.subscribeTrackAnalyzed((file, meta) => {
+      this.engine.subscribeTrackAnalyzed((file, meta, deckId) => {
         void this.crate.updateTrackMetaByFile(file, meta);
+        if (deckId === 'A' || deckId === 'B') {
+          void this.jogSkinManager.handleTrackLoaded(deckId, file);
+        }
       })
     );
 
     this.unsubscribers.push(
       this.engine.subscribe((st) => {
         this.engineState = st;
+        for (const d of ['A', 'B'] as const) {
+          const hasNow = st.decks[d].hasTrack;
+          if (this.prevDeckHasTrack[d] && !hasNow) {
+            this.jogSkinManager.handleTrackUnloaded(d);
+          }
+          this.prevDeckHasTrack[d] = hasNow;
+        }
         this.scheduler.markDomDirty();
         if (this.activeDrawer === 'queue') {
           const sig = `${st.autoSet.active}|${st.autoSet.orderMode}|${st.autoSet.currentIndex}|${st.autoSet.nextTitle}|${st.autoSet.items
@@ -521,6 +818,7 @@ export class DjReleaseUI {
       <div class="sc-app" data-mob-tab="${this.mobileTab}" data-center-tab="${this.desktopCenterTab}" data-mix-mode="${this.mixSubMode}" data-deck-view="${this.deckView}" data-carousel-open="${this.carouselOpen ? '1' : '0'}" data-perf-tier="${performanceGuard.tier}" data-mix-phase="idle">
         <!-- Stage 4 GPU-Composited Audio-Reactive Spectral Field (zero layout thrash, PerformanceGuard gated) -->
         <div class="sc-ambient-field" aria-hidden="true">
+          <canvas class="sc-ambient-canvas" id="scAmbientCanvas" aria-hidden="true"></canvas>
           <div class="sc-ar-layer is-sub"></div>
           <div class="sc-ar-layer is-mid"></div>
           <div class="sc-ar-layer is-high"></div>
@@ -935,11 +1233,7 @@ export class DjReleaseUI {
     const jogUnit = `
       <div class="sc-jog-stage">
         <div class="sc-jog-shell ${cls} ${d.hasTrack ? '' : 'is-empty'}" data-jog="${deckId}">
-          <canvas class="sc-jog-ring-canvas" data-jog-ring="${deckId}"></canvas>
-          <div class="sc-jog-spin" data-jog-spin="${deckId}" data-jog-scope="desk">
-            ${buildVinylPlatterSvg(deckId, this.skin, 'desk')}
-          </div>
-          ${buildStaticPlatterSheenSvg(`desk_${deckId}`)}
+          <canvas class="sc-jog-3layer-canvas" data-jog-canvas="${deckId}"></canvas>
           <div class="sc-jog-hub ${cls}" data-jog-hub="${deckId}">
             <span class="sc-jog-emblem">${deckId}</span>
             <span class="sc-jog-bpm" id="deskJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : '+ LOAD'}</span>
@@ -1056,11 +1350,7 @@ export class DjReleaseUI {
         <div class="sc-mob-jog-stage-row ${cls}">
           <div class="sc-mob-jog-fit">
             <div class="sc-jog-shell sc-jog-shell-mob ${cls} ${d.hasTrack ? '' : 'is-empty'}" data-jog="${deckId}">
-              <canvas class="sc-jog-ring-canvas" data-jog-ring="${deckId}"></canvas>
-              <div class="sc-jog-spin" data-jog-spin="${deckId}" data-jog-scope="mob">
-                ${buildVinylPlatterSvg(deckId, this.skin, 'mob')}
-              </div>
-              ${buildStaticPlatterSheenSvg(`mob_${deckId}`)}
+              <canvas class="sc-jog-3layer-canvas" data-jog-canvas="${deckId}"></canvas>
               <div class="sc-jog-hub ${cls}" data-jog-hub="${deckId}">
                 <span class="sc-jog-emblem">${deckId}</span>
                 <span class="sc-jog-bpm" id="mobJogBpm${deckId}">${d.hasTrack ? d.bpm.toFixed(1) : '+ LOAD'}</span>
@@ -1266,18 +1556,41 @@ export class DjReleaseUI {
       this.bindFxXyPad(xyCanvas);
     }
 
-    this.jogRings = { A: [], B: [] };
-    this.jogSpins = { A: [], B: [] };
+    this.jogCanvases = { A: [], B: [] };
     this.jogShells = { A: [], B: [] };
     this.deckWaveRenderers = { A: [], B: [] };
     this.root.querySelectorAll<HTMLElement>('[data-jog]').forEach((shell) => {
       const id = shell.dataset.jog as DeckId;
       this.jogShells[id].push(shell);
     });
-    this.root.querySelectorAll<HTMLCanvasElement>('[data-jog-ring]').forEach((c) => {
-      const id = c.dataset.jogRing as DeckId;
-      const idx = this.jogRings[id].length;
-      this.jogRings[id].push(new JogRingRenderer(c, id));
+    this.ambientCanvas = document.getElementById('scAmbientCanvas') as HTMLCanvasElement | null;
+    this.syncAmbientCanvasSize();
+
+    this.offscreenJogActive = false;
+    const allowOffscreenJog =
+      this.platformProfile.proMotionTouchBoostEligible && performanceGuard.tier === 'ultra';
+    this.root.querySelectorAll<HTMLCanvasElement>('[data-jog-canvas]').forEach((c) => {
+      const id = c.dataset.jogCanvas as DeckId;
+      const idx = this.jogCanvases[id].length;
+      const acquired = acquireJogCanvasContext(c, allowOffscreenJog);
+      if (acquired.offscreenActive) {
+        this.offscreenJogActive = true;
+      }
+      const entry = {
+        canvas: c,
+        ctx: acquired.ctx,
+        offscreenCanvas: acquired.offscreenCanvas,
+        offscreenActive: acquired.offscreenActive,
+        cssSize: 0,
+        dpr: 1,
+        ro: null as ResizeObserver | null,
+      };
+      this.syncSingleJogCanvasSize(entry);
+      if (typeof ResizeObserver !== 'undefined') {
+        entry.ro = new ResizeObserver(() => this.syncSingleJogCanvasSize(entry));
+        entry.ro.observe(c);
+      }
+      this.jogCanvases[id].push(entry);
       this.scheduler.observeSurface(`jog_${id}_${idx}`, c);
     });
     this.root.querySelectorAll<HTMLCanvasElement>('[data-deck-wave]').forEach((c) => {
@@ -1286,10 +1599,6 @@ export class DjReleaseUI {
       this.deckWaveRenderers[id].push(new DeckRgbWaveformRenderer(c, id));
       this.scheduler.observeSurface(`wave_${id}_${idx}`, c);
       this.bindDeckWaveformSeek(c, id);
-    });
-    this.root.querySelectorAll<HTMLElement>('[data-jog-spin]').forEach((el) => {
-      const id = el.dataset.jogSpin as DeckId;
-      this.jogSpins[id].push(el);
     });
 
     this.arAppEl = this.root.querySelector<HTMLElement>('.sc-app');
@@ -1410,6 +1719,8 @@ export class DjReleaseUI {
     canvas.addEventListener(
       'pointerdown',
       (e) => {
+        this.haptics.prepare('light');
+        this.proMotionBoost.beginTouchBoost(`wave-${deckId}`);
         this.engine.unlockAudioForMobileGesture();
         void this.engine.initAudio();
         canvas.setPointerCapture(e.pointerId);
@@ -1428,6 +1739,7 @@ export class DjReleaseUI {
     );
     const end = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      this.proMotionBoost.endTouchBoost(`wave-${deckId}`);
       this.engine.endWaveformScrub(deckId);
     };
     canvas.addEventListener('pointerup', end, { signal: rSig });
@@ -1457,14 +1769,33 @@ export class DjReleaseUI {
   private disposeRenderers(): void {
     this.renderAbort.abort();
     this.renderAbort = new AbortController();
+    this.jogTouchController.unbindAll();
     this.scheduler.clearObservedSurfaces();
     this.mixAutoCanvasRenderer?.dispose();
     this.fxXyRenderer?.dispose();
-    for (const r of [...this.jogRings.A, ...this.jogRings.B]) r.dispose();
+    if (this.ambientCanvas) {
+      this.ambientCanvas.width = 0;
+      this.ambientCanvas.height = 0;
+      this.ambientCanvas = null;
+      this.ambientVramMbVal = 0;
+    }
+    for (const entry of [...this.jogCanvases.A, ...this.jogCanvases.B]) {
+      entry.ro?.disconnect();
+      entry.ro = null;
+      if (entry.offscreenCanvas) {
+        entry.offscreenCanvas.width = 0;
+        entry.offscreenCanvas.height = 0;
+        entry.offscreenCanvas = null;
+      } else {
+        entry.canvas.width = 0;
+        entry.canvas.height = 0;
+      }
+    }
+    this.offscreenJogActive = false;
     for (const w of [...this.deckWaveRenderers.A, ...this.deckWaveRenderers.B]) w.dispose();
     this.mixAutoCanvasRenderer = null;
     this.fxXyRenderer = null;
-    this.jogRings = { A: [], B: [] };
+    this.jogCanvases = { A: [], B: [] };
     this.deckWaveRenderers = { A: [], B: [] };
   }
 
@@ -1662,11 +1993,68 @@ export class DjReleaseUI {
     );
   }
 
+  private syncAmbientCanvasSize(): void {
+    const c = this.ambientCanvas;
+    if (!c) {
+      this.ambientVramMbVal = 0;
+      return;
+    }
+    const tier = performanceGuard.tier;
+    const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const dpr = computeAmbientDpr(this.platformProfile, tier, rawDpr);
+    this.ambientDprVal = dpr;
+    if (tier === 'eco') {
+      if (c.width !== 0 || c.height !== 0) {
+        c.width = 0;
+        c.height = 0;
+      }
+      this.ambientVramMbVal = 0;
+      return;
+    }
+    const cssW = Math.max(1, Math.round(window.innerWidth || 390));
+    const cssH = Math.max(1, Math.round(window.innerHeight || 844));
+    const pxW = Math.max(1, Math.round(cssW * dpr));
+    const pxH = Math.max(1, Math.round(cssH * dpr));
+    if (c.width !== pxW || c.height !== pxH) {
+      c.width = pxW;
+      c.height = pxH;
+    }
+    this.ambientVramMbVal = estimateDoubleBufferedVramMb(cssW, cssH, dpr);
+  }
+
+  private syncSingleJogCanvasSize(entry: {
+    canvas: HTMLCanvasElement;
+    ctx: Overlay2DContextLike | null;
+    offscreenCanvas: OffscreenCanvas | null;
+    offscreenActive: boolean;
+    cssSize: number;
+    dpr: number;
+  }): void {
+    const rect = entry.canvas.getBoundingClientRect();
+    const targetSurface = entry.offscreenCanvas ?? entry.canvas;
+    if (rect.width < 8 || rect.height < 8) {
+      if (entry.cssSize !== 0 || targetSurface.width > 1 || targetSurface.height > 1) {
+        entry.cssSize = 0;
+        targetSurface.width = 0;
+        targetSurface.height = 0;
+      }
+      return;
+    }
+    const size = Math.max(80, Math.round(Math.min(rect.width, rect.height)));
+    const dpr = Math.min(window.devicePixelRatio || 1, performanceGuard.maxDpr);
+    if (size === entry.cssSize && Math.abs(dpr - entry.dpr) < 0.01) return;
+    entry.cssSize = size;
+    entry.dpr = dpr;
+    targetSurface.width = Math.max(1, Math.round(size * dpr));
+    targetSurface.height = Math.max(1, Math.round(size * dpr));
+  }
+
   private resizeAllCanvases(): void {
+    this.syncAmbientCanvasSize();
     this.mixAutoCanvasRenderer?.syncSize();
     this.fxXyRenderer?.syncSize();
-    for (const r of this.jogRings.A) r.syncSize();
-    for (const r of this.jogRings.B) r.syncSize();
+    for (const entry of this.jogCanvases.A) this.syncSingleJogCanvasSize(entry);
+    for (const entry of this.jogCanvases.B) this.syncSingleJogCanvasSize(entry);
     for (const w of this.deckWaveRenderers.A) w.syncSize();
     for (const w of this.deckWaveRenderers.B) w.syncSize();
   }
@@ -1764,6 +2152,11 @@ export class DjReleaseUI {
           if (!this.engineState.decks[deck].hasTrack) {
             this.showToast(`Load a track onto Deck ${deck}`);
             this.promptLoadDeck(deck);
+          } else if (!this.engineState.decks[deck].isPlaying) {
+            // Switch host AVAudioSession + navigator.audioSession to playback STRICTLY before play
+            void this.nativeBridge.audioSession.beginIosAudioPlaybackPrep().then(() => {
+              void this.engine.togglePlay(deck);
+            });
           } else {
             void this.engine.togglePlay(deck);
           }
@@ -1872,6 +2265,14 @@ export class DjReleaseUI {
         this.batchFileInput.click();
         break;
       }
+      case 'native-crate-folder': {
+        void this.nativeBridge.crate.pickCrateFolder().then((res) => {
+          if (!res.cancelled && this.activeDrawer === 'queue') {
+            this.renderDrawerBody();
+          }
+        });
+        break;
+      }
       case 'autoset-order-toggle': {
         const mode = this.engine.toggleAutoSetOrderMode();
         if (this.activeDrawer === 'queue' || (this.activeDrawer === 'setup' && this.setupTab === 'automix')) {
@@ -1922,16 +2323,19 @@ export class DjReleaseUI {
         break;
       }
       case 'hotcue-tap': {
+        this.haptics.prepare('medium');
         const target = deck ?? this.carouselDeck;
         const slot = Number(el.dataset.slot || '0');
         const res = this.engine.jumpHotCue(target, slot);
         if (res === 'empty') {
           this.showToast(`Load a track onto Deck ${target}`);
         } else if (res === 'saved') {
+          this.haptics.impact('medium');
           const t = this.engine.state.decks[target].hotCues[slot] ?? 0;
           this.showLiveHud(`DECK ${target} · CUE ${slot + 1} SAVED (${fmtTime(t)})`, target);
           this.hideLiveHud(750);
         } else {
+          this.haptics.impact('medium');
           this.showLiveHud(`DECK ${target} · JUMP CUE ${slot + 1}`, target);
           this.hideLiveHud(500);
         }
@@ -2011,8 +2415,10 @@ export class DjReleaseUI {
         break;
       }
       case 'auto-mode': {
+        this.haptics.prepare('medium');
         const mode = el.dataset.mode as AutoMixMode;
         this.engine.setAutoMixMode(mode);
+        this.haptics.impact('medium');
         if (this.activeDrawer === 'setup' && this.setupTab === 'automix') {
           this.renderDrawerBody();
         }
@@ -2136,6 +2542,109 @@ export class DjReleaseUI {
         }
         break;
       }
+      case 'select-key-lock': {
+        const mode = el.dataset.keyLock as KeyLockMode;
+        if (mode === 'AUTO' || mode === 'OFF') {
+          this.engine.setKeyLockMode(mode);
+          this.renderDrawerBody();
+          this.showToast(`Key Lock: ${mode}`);
+        }
+        break;
+      }
+      case 'select-rec-bits': {
+        const bits = Number(el.dataset.recBits) === 24 ? 24 : 16;
+        if (this.engine.setRecorderBitDepth(bits)) {
+          this.renderDrawerBody();
+          this.showToast(`Recorder: ${bits}-bit PCM WAV`);
+        }
+        break;
+      }
+      case 'rec-save': {
+        void this.handleSavePendingRecording();
+        break;
+      }
+      case 'rec-discard': {
+        this.engine.discardPendingRecording();
+        this.renderDrawerBody();
+        this.showToast('Recording discarded');
+        break;
+      }
+      case 'jog-skin-target': {
+        const tgt = el.dataset.target as JogSkinTarget;
+        if (tgt === 'A' || tgt === 'B' || tgt === 'BOTH') {
+          this.jogSkinTarget = tgt;
+          this.renderDrawerBody();
+        }
+        break;
+      }
+      case 'jog-skin-preset': {
+        const pid = el.dataset.preset as JogSkinPresetId;
+        if (pid === 'BRUSHED_GUNMETAL' || pid === 'OBSIDIAN_VINYL' || pid === 'CARBON_MATTE') {
+          void this.jogSkinManager.setPreset(this.jogSkinTarget, pid).then(() => {
+            this.haptics.impact('soft');
+            if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+              this.renderDrawerBody();
+            }
+            this.showToast(`Jog skin: ${SKIN_PRESET_LABELS[pid]} (${this.jogSkinTarget})`);
+          });
+        }
+        break;
+      }
+      case 'jog-skin-artwork': {
+        void this.jogSkinManager.setArtworkMode(this.jogSkinTarget).then(() => {
+          this.haptics.impact('soft');
+          if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+            this.renderDrawerBody();
+          }
+          this.showToast(`Jog skin: Artwork (${this.jogSkinTarget})`);
+        });
+        break;
+      }
+      case 'jog-skin-minimal': {
+        this.jogSkinManager.setMinimalRing(this.jogSkinTarget);
+        this.haptics.impact('soft');
+        this.renderDrawerBody();
+        this.showToast(`Jog skin: Minimal (${this.jogSkinTarget})`);
+        break;
+      }
+      case 'jog-skin-photo': {
+        this.skinImageInput.click();
+        break;
+      }
+      case 'jog-skin-reset': {
+        void this.jogSkinManager.resetSkin(this.jogSkinTarget).then(() => {
+          this.haptics.impact('soft');
+          if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+            this.renderDrawerBody();
+          }
+          this.showToast(`Jog skin reset (${this.jogSkinTarget})`);
+        });
+        break;
+      }
+      case 'jog-feel': {
+        const feel = el.dataset.feel as JogFeelPreset;
+        if (feel === 'LIGHT' || feel === 'CLUB' || feel === 'HEAVY') {
+          setJogPhysicsPreset(this.jogPhysics.A, feel);
+          setJogPhysicsPreset(this.jogPhysics.B, feel);
+          this.engine.setJogFeelPreset(feel);
+          this.haptics.impact('light');
+          this.renderDrawerBody();
+          this.showToast(`Jog Feel: ${feel}`);
+        }
+        break;
+      }
+      case 'haptics-toggle': {
+        const next = el.dataset.enabled === '1';
+        this.haptics.setEnabled(next);
+        this.engine.setHapticsEnabled(next);
+        if (next) {
+          this.haptics.prepare('light');
+          this.haptics.impact('light');
+        }
+        this.renderDrawerBody();
+        this.showToast(`Haptics: ${next ? 'ON' : 'OFF'}`);
+        break;
+      }
       case 'midi-connect': {
         void this.midi.connect().then((ok) => {
           this.showToast(ok ? 'USB MIDI connected' : 'No USB MIDI controller found');
@@ -2170,6 +2679,7 @@ export class DjReleaseUI {
         key: st.camelotKey,
         duration: st.duration,
       });
+      this.haptics.impact('soft');
       this.showToast(`"${st.title}" → Deck ${deck}`);
       if (this.activeDrawer === 'crate') this.closeDrawer();
     } else {
@@ -2263,190 +2773,57 @@ export class DjReleaseUI {
 
   private async handleRecordToggle(): Promise<void> {
     if (this.engineState.recorder.isRecording) {
-      const dur = this.engineState.recorder.durationSec;
-      const blob = await this.engine.stopMasterRecording();
-      if (blob) {
-        const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '-');
-        const filename = `ARTSS_Mix_${stamp}.wav`;
-        await this.crate.saveMix(filename, blob, Math.round(this.engine.getMasterMixBpm()), dur);
-        this.showToast(`Saved ${filename}`);
+      const file = await this.engine.stopMasterRecording();
+      if (file) {
+        this.haptics.impact('soft');
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+        this.showToast(`Ready to save · ${sizeMb} MB WAV`);
+      }
+      if (this.activeDrawer === 'setup') {
+        this.renderDrawerBody();
       }
     } else {
       const ok = await this.engine.startMasterRecording();
-      this.showToast(ok ? 'Recording WAV...' : 'WAV recorder unavailable');
+      if (ok) this.haptics.impact('soft');
+      this.showToast(
+        ok
+          ? `Recording ${this.engineState.recorder.bitDepth}-bit WAV...`
+          : 'WAV recorder unavailable'
+      );
+      if (this.activeDrawer === 'setup') {
+        this.renderDrawerBody();
+      }
     }
+  }
+
+  private async handleSavePendingRecording(): Promise<void> {
+    const exp = await this.engine.takePendingRecordingExport();
+    if (!exp) {
+      this.showToast('No recording ready');
+      return;
+    }
+    const url = URL.createObjectURL(exp.file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = exp.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+    // Immediately remove temp OPFS file after export to keep WKWebView quota clean
+    this.engine.discardPendingRecording();
+    if (this.activeDrawer === 'setup') {
+      this.renderDrawerBody();
+    }
+    this.showToast(`Saved ${exp.filename}`);
   }
 
   // ---- Interactive Hardware Controls ----
 
   private bindJogPointers(): void {
-    const rSig = this.renderAbort.signal;
-    this.root.querySelectorAll<HTMLElement>('[data-jog]').forEach((shell) => {
-      const deckId = shell.dataset.jog as DeckId;
-
-      shell.addEventListener(
-        'pointerdown',
-        (e) => {
-          e.preventDefault();
-          this.engine.unlockAudioForMobileGesture();
-          void this.engine.initAudio();
-          if (!this.engineState.decks[deckId].hasTrack) {
-            this.promptLoadDeck(deckId);
-            return;
-          }
-          if (this.carouselDeck !== deckId) {
-            this.carouselDeck = deckId;
-            this.syncPerformancePadsDom();
-          }
-          const rect = shell.getBoundingClientRect();
-          const cx = rect.left + rect.width * 0.5;
-          const cy = rect.top + rect.height * 0.5;
-          const dx = e.clientX - cx;
-          const dy = e.clientY - cy;
-          const dist = Math.hypot(dx, dy);
-          const radius = rect.width * 0.5;
-
-          if (e.shiftKey) {
-            const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
-            shell.setPointerCapture(e.pointerId);
-            this.jogPointers.set(e.pointerId, {
-              pointerId: e.pointerId,
-              deckId,
-              mode: 'needle',
-              lastAngle: Math.atan2(dy, dx),
-              lastTime: performance.now(),
-            });
-            this.jogNeedleFlags[deckId] = true;
-            this.engine.needleDrop(deckId, needleProg);
-            const d = this.engineState.decks[deckId];
-            this.showLiveHud(
-              `NEEDLE ${deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
-              deckId
-            );
-            return;
-          }
-
-          if (dist < radius * 0.36) {
-            const now = performance.now();
-            if (now - this.lastHubTapMs[deckId] < 320) {
-              this.engine.triggerVinylBrake(deckId, 0.72);
-              this.showToast(`Deck ${deckId} Vinyl Brake`);
-              this.lastHubTapMs[deckId] = 0;
-              return;
-            }
-            this.lastHubTapMs[deckId] = now;
-          }
-
-          const mode: 'platter' | 'rim' = dist > radius * 0.84 ? 'rim' : 'platter';
-          const angle = Math.atan2(dy, dx);
-          shell.setPointerCapture(e.pointerId);
-          this.jogPointers.set(e.pointerId, {
-            pointerId: e.pointerId,
-            deckId,
-            mode,
-            lastAngle: angle,
-            lastTime: performance.now(),
-          });
-
-          if (mode === 'platter') {
-            this.jogTouchFlags[deckId] = true;
-            this.engine.beginJogTouch(deckId);
-          } else {
-            this.jogRimFlags[deckId] = true;
-          }
-        },
-        { signal: rSig }
-      );
-
-      shell.addEventListener(
-        'pointermove',
-        (e) => {
-          const ptr = this.jogPointers.get(e.pointerId);
-          if (!ptr) return;
-          const rect = shell.getBoundingClientRect();
-          const cx = rect.left + rect.width * 0.5;
-          const cy = rect.top + rect.height * 0.5;
-          const dy = e.clientY - cy;
-          const dx = e.clientX - cx;
-
-          if (ptr.mode === 'needle') {
-            const needleProg = (((Math.atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
-            this.engine.needleDrop(ptr.deckId, needleProg);
-            const d = this.engineState.decks[ptr.deckId];
-            this.showLiveHud(
-              `NEEDLE ${ptr.deckId} · ${fmtTime(d.currentTime)} · -${fmtTime(Math.max(0, d.duration - d.currentTime))}`,
-              ptr.deckId
-            );
-            return;
-          }
-
-          const angle = Math.atan2(dy, dx);
-          let deltaRad = angle - ptr.lastAngle;
-          if (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
-          if (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
-
-          const now = performance.now();
-          const dt = Math.max(0.004, (now - ptr.lastTime) / 1000);
-          const deltaDeg = (deltaRad * 180) / Math.PI;
-          ptr.lastAngle = angle;
-          ptr.lastTime = now;
-
-          if (ptr.mode === 'platter') {
-            this.engine.rotateJog(ptr.deckId, deltaDeg, dt);
-            if (Math.abs(deltaDeg) > 0.35) {
-              const d = this.engineState.decks[ptr.deckId];
-              this.showLiveHud(
-                `SCRATCH ${ptr.deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
-                ptr.deckId
-              );
-            }
-          } else {
-            this.engine.nudgeJogRim(ptr.deckId, deltaDeg, dt);
-          }
-        },
-        { signal: rSig }
-      );
-
-      const endJog = (e: PointerEvent) => {
-        const ptr = this.jogPointers.get(e.pointerId);
-        if (!ptr) return;
-        this.jogPointers.delete(e.pointerId);
-        if (ptr.mode === 'needle') {
-          this.jogNeedleFlags[ptr.deckId] = false;
-          this.hideLiveHud(320);
-        } else if (ptr.mode === 'platter') {
-          this.jogTouchFlags[ptr.deckId] = false;
-          this.engine.releaseJog(ptr.deckId);
-          this.hideLiveHud(280);
-        } else {
-          this.jogRimFlags[ptr.deckId] = false;
-          this.engine.endJogRimNudge(ptr.deckId);
-        }
-      };
-
-      shell.addEventListener('pointerup', endJog, { signal: rSig });
-      shell.addEventListener('pointercancel', endJog, { signal: rSig });
-      shell.addEventListener(
-        'wheel',
-        (e) => {
-          if (!this.engineState.decks[deckId].hasTrack) return;
-          e.preventDefault();
-          this.engine.unlockAudioForMobileGesture();
-          void this.engine.initAudio();
-          const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-          if (Math.abs(rawDelta) < 0.5) return;
-          const deltaDeg = Math.max(-72, Math.min(72, rawDelta * 0.45));
-          this.engine.wheelScrubJog(deckId, deltaDeg);
-          const d = this.engineState.decks[deckId];
-          this.showLiveHud(
-            `SCRATCH ${deckId} · ${fmtTime(d.currentTime)} · ${deltaDeg > 0 ? 'FWD' : 'REV'}`,
-            deckId
-          );
-          this.hideLiveHud(420);
-        },
-        { passive: false, signal: rSig }
-      );
-    });
+    const shells = this.root.querySelectorAll<HTMLElement>('[data-jog]');
+    this.jogTouchController.bindShells(shells);
   }
 
   private bindKnobPointers(): void {
@@ -2469,8 +2846,12 @@ export class DjReleaseUI {
       };
 
       const applyNorm = (n: number): void => {
+        const prev = currentVal;
         const c = Math.max(0, Math.min(1, n));
         currentVal = c;
+        if ((prev < 0.5 && c >= 0.5) || (prev > 0.5 && c <= 0.5)) {
+          this.haptics.impact('light');
+        }
         if (param === 'filter') {
           this.engine.setDeckFilter(deckId, c);
           const fState = calculateDJFilterState(c);
@@ -2501,6 +2882,7 @@ export class DjReleaseUI {
         'pointerdown',
         (e) => {
           e.preventDefault();
+          this.haptics.prepare('light');
           void this.engine.initAudio();
           const now = performance.now();
           if (now - lastTap < 300) {
@@ -2565,6 +2947,11 @@ export class DjReleaseUI {
 
       const applyPitchPct = (deck: DeckId, pct: number, snapCenter = true) => {
         const clamped = Math.max(-12, Math.min(12, snapCenter && Math.abs(pct) < 0.3 ? 0 : pct));
+        const isZero = clamped === 0;
+        if (isZero && !this.lastPitchZeroed[deck]) {
+          this.haptics.impact('light');
+        }
+        this.lastPitchZeroed[deck] = isZero;
         this.engine.setPitch(deck, clamped);
         const bpm = this.engineState.decks[deck].bpm;
         const p = this.engineState.decks[deck].pitchOffsetPercent;
@@ -2600,6 +2987,7 @@ export class DjReleaseUI {
         'pointerdown',
         (e) => {
           e.preventDefault();
+          this.haptics.prepare('light');
           void this.engine.initAudio();
           const now = performance.now();
           if (now - lastTap < 300) {
@@ -2695,6 +3083,11 @@ export class DjReleaseUI {
       const applyXfNorm = (rawNorm: number, snapCenter = true) => {
         let norm = Math.max(0, Math.min(1, rawNorm));
         if (snapCenter && Math.abs(norm - 0.5) < 0.02) norm = 0.5;
+        const centered = norm === 0.5;
+        if (centered && !this.lastXfCentered) {
+          this.haptics.impact('light');
+        }
+        this.lastXfCentered = centered;
         this.engine.setCrossfader(norm, true);
         const pctB = Math.round(norm * 100);
         const label =
@@ -2713,6 +3106,7 @@ export class DjReleaseUI {
         'pointerdown',
         (e) => {
           e.preventDefault();
+          this.haptics.prepare('light');
           void this.engine.initAudio();
           const now = performance.now();
           if (now - lastTap < 300) {
@@ -3142,6 +3536,7 @@ export class DjReleaseUI {
       if (this.setupTab === 'skins') {
         const activeProf = this.engineState.masterSoundProfile;
         const activeCurve = this.engineState.crossfaderCurve;
+        const activeKeyLock = this.engineState.keyLockMode;
         bodyEl.innerHTML = `
           ${tabsHtml}
           <div class="sc-drawer-section">
@@ -3186,6 +3581,20 @@ export class DjReleaseUI {
               ).join('')}
             </div>
           </div>
+          <div class="sc-drawer-section">
+            <div class="sc-drawer-sec-title">KEY LOCK</div>
+            <div class="sc-sound-grid is-pair">
+              ${KEY_LOCK_MODE_DEFS.map(
+                (m) => `
+                <button class="sc-sound-card ${m.id === activeKeyLock ? 'is-active' : ''}" data-action="select-key-lock" data-key-lock="${m.id}">
+                  <span class="sc-sound-label">${m.label}</span>
+                  <span class="sc-sound-sub">${m.sub}</span>
+                </button>`
+              ).join('')}
+            </div>
+          </div>
+          ${this.renderJogSkinDrawerSectionHtml()}
+          ${this.renderLiveRecorderDrawerSectionHtml()}
           ${this.renderPwaDrawerSectionHtml()}
           ${this.renderDiagnosticsDetailsHtml()}
         `;
@@ -3309,6 +3718,11 @@ export class DjReleaseUI {
         <div class="sc-drawer-section">
           <div class="sc-drawer-import-row">
             <button class="sc-bounce-btn is-a" data-action="autoset-load">+ ADD TRACKS</button>
+            ${
+              this.nativeBridge.isNativeIos
+                ? '<button class="sc-auto-sec-btn" data-action="native-crate-folder">FOLDER</button>'
+                : ''
+            }
             <button class="sc-auto-sec-btn" data-action="autoset-order-toggle">ORDER: ${as.orderMode}</button>
           </div>
           ${
@@ -3363,6 +3777,30 @@ export class DjReleaseUI {
               <span class="sc-diag-k">RENDER / DOM</span>
               <span class="sc-diag-v" id="diagWaveCache">${diag.domWritesPerSec}/s · ${diag.waveformCacheSurfaces} surf · C:${ac.scheduler.catchUpGuardsTriggered}</span>
             </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">JOG SKINS</span>
+              <span class="sc-diag-v" id="diagJogSkins">${diag.skins.activeBitmaps}/2 · ${diag.skins.estimatedVramMb.toFixed(2)}MB · ${diag.skins.targetResolution}px</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">JOG FEEL</span>
+              <span class="sc-diag-v" id="diagJogFeel">${diag.jogFeel} · ${diag.jogOverlayVramMb.toFixed(2)}MB · T:${diag.jogActiveTouch.A ? 'A' : ''}${diag.jogActiveTouch.B ? 'B' : ''}${!diag.jogActiveTouch.A && !diag.jogActiveTouch.B ? '-' : ''}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">HAPTICS</span>
+              <span class="sc-diag-v" id="diagHaptics">${diag.haptics.enabled ? 'ON' : 'OFF'} · ${diag.haptics.backend.toUpperCase()} · I:${diag.haptics.impactCount} S:${diag.haptics.suppressedCount}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">GPU PROFILE</span>
+              <span class="sc-diag-v" id="diagGpuProfile">${diag.gpuProfile.platformClass.toUpperCase()} · AMB ${diag.gpuProfile.ambientDpr}x/${diag.gpuProfile.ambientVramMb.toFixed(2)}MB · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">NATIVE IO</span>
+              <span class="sc-diag-v" id="diagNativeIo">CR:${diag.nativeBridge.crateFolderLinked ? diag.nativeBridge.crateTrackCount : '-'} · S:${diag.nativeBridge.nativeSkinStoreActive ? 'N' : 'W'}/R:${diag.nativeBridge.nativeRecorderSinkActive ? 'N' : 'W'} · SES:${diag.nativeBridge.sessionSaveCount}</span>
+            </div>
+            <div class="sc-diag-cell">
+              <span class="sc-diag-k">WEBCONTENT BUDGET</span>
+              <span class="sc-diag-v" id="diagMemBudget">${diag.memoryBudget.totalEstimatedWebContentMb.toFixed(1)} / ${diag.memoryBudget.strictModeBudgetMb} MB · ${diag.memoryBudget.withinStrictBudget ? 'OK' : 'HIGH'}</span>
+            </div>
           </div>
         </details>
       </div>
@@ -3395,6 +3833,30 @@ export class DjReleaseUI {
     setDiag(
       'diagWaveCache',
       `${diag.domWritesPerSec}/s · ${diag.waveformCacheSurfaces} surf · C:${ac.scheduler.catchUpGuardsTriggered}`
+    );
+    setDiag(
+      'diagJogSkins',
+      `${diag.skins.activeBitmaps}/2 · ${diag.skins.estimatedVramMb.toFixed(2)}MB · ${diag.skins.targetResolution}px`
+    );
+    setDiag(
+      'diagJogFeel',
+      `${diag.jogFeel} · ${diag.jogOverlayVramMb.toFixed(2)}MB · T:${diag.jogActiveTouch.A ? 'A' : ''}${diag.jogActiveTouch.B ? 'B' : ''}${!diag.jogActiveTouch.A && !diag.jogActiveTouch.B ? '-' : ''}`
+    );
+    setDiag(
+      'diagHaptics',
+      `${diag.haptics.enabled ? 'ON' : 'OFF'} · ${diag.haptics.backend.toUpperCase()} · I:${diag.haptics.impactCount} S:${diag.haptics.suppressedCount}`
+    );
+    setDiag(
+      'diagGpuProfile',
+      `${diag.gpuProfile.platformClass.toUpperCase()} · AMB ${diag.gpuProfile.ambientDpr}x/${diag.gpuProfile.ambientVramMb.toFixed(2)}MB · PM:${diag.gpuProfile.proMotionBoostActive ? '120' : diag.gpuProfile.proMotionBoostEligible ? 'RDY' : 'OFF'}`
+    );
+    setDiag(
+      'diagNativeIo',
+      `CR:${diag.nativeBridge.crateFolderLinked ? diag.nativeBridge.crateTrackCount : '-'} · S:${diag.nativeBridge.nativeSkinStoreActive ? 'N' : 'W'}/R:${diag.nativeBridge.nativeRecorderSinkActive ? 'N' : 'W'} · SES:${diag.nativeBridge.sessionSaveCount}`
+    );
+    setDiag(
+      'diagMemBudget',
+      `${diag.memoryBudget.totalEstimatedWebContentMb.toFixed(1)} / ${diag.memoryBudget.strictModeBudgetMb} MB · ${diag.memoryBudget.withinStrictBudget ? 'OK' : 'HIGH'}`
     );
   }
 
@@ -3476,13 +3938,6 @@ export class DjReleaseUI {
   }
 
   private rebuildPlatterSvgs(): void {
-    for (const deckId of ['A', 'B'] as DeckId[]) {
-      for (const el of this.jogSpins[deckId]) {
-        const scope = el.dataset.jogScope || 'main';
-        el.innerHTML = buildVinylPlatterSvg(deckId, this.skin, scope);
-      }
-      for (const ring of this.jogRings[deckId]) ring.invalidate();
-    }
     this.mixAutoCanvasRenderer?.invalidate();
     this.fxXyRenderer?.invalidate();
   }
@@ -3510,16 +3965,26 @@ export class DjReleaseUI {
     const showB = this.deckView !== 'A';
     const drawRingsThisFrame = performanceGuard.shouldDrawJogRing();
 
-    // 1. Hot GPU Path: ONLY rotate visible platters + draw visible OffscreenCanvas waveforms & rings
+    const dtSec =
+      this.lastJogFrameMs > 0
+        ? Math.min(0.08, Math.max(0.001, (nowMs - this.lastJogFrameMs) / 1000))
+        : 0.016;
+    this.lastJogFrameMs = nowMs;
+
+    const perfTier = performanceGuard.tier;
+    const isMobile = performanceGuard.isMobileDevice;
+    const physOut = this.visualPhysics.state;
+    const rp = this.jogRenderParamsScratch;
+
+    // 1. Hot GPU Path: 3-layer zero-alloc jog renderers + OffscreenCanvas waveforms
     if (this.isDesktop || this.mobileTab === 'DECKS') {
       if (showA) {
         const specA = this.engine.getDeckSpectralData('A');
-        const angAQ = Math.round(fA.jogAngle * 20);
-        if (angAQ !== this.lastJogAngleQ.A) {
-          this.lastJogAngleQ.A = angAQ;
-          const rotA = `rotate3d(0,0,1,${(angAQ * 0.05).toFixed(2)}deg)`;
-          const spinsA = this.jogSpins.A;
-          for (let i = 0; i < spinsA.length; i++) spinsA[i].style.transform = rotA;
+        const jpA = this.jogPhysics.A;
+        stepJogPhysics(jpA, dtSec, fA.isPlaying, fA.currentTime);
+        if (!jpA.isRimTouched && Math.abs(jpA.bendRatio - this.lastSentRimBend.A) > 0.0004) {
+          this.lastSentRimBend.A = jpA.bendRatio;
+          if (fA.isPlaying) this.engine.setJogRimBend('A', jpA.bendRatio);
         }
         const wavesA = this.deckWaveRenderers.A;
         for (let i = 0; i < wavesA.length; i++) {
@@ -3528,22 +3993,48 @@ export class DjReleaseUI {
           }
         }
         if (drawRingsThisFrame) {
-          const ringsA = this.jogRings.A;
-          for (let i = 0; i < ringsA.length; i++) {
-            if (this.scheduler.isSurfaceVisible(`jog_A_${i}`)) {
-              ringsA[i].draw(dA, this.skin, this.jogTouchFlags.A, this.jogRimFlags.A, this.jogNeedleFlags.A, specA);
+          const skA = this.jogSkinManager.getDeckSkinState('A');
+          const mixA = s.mixAuto.active ? 0.35 : 0;
+          rp.tier = perfTier;
+          rp.isMobile = isMobile;
+          rp.angleRad = jpA.angleRad;
+          rp.progress01 = dA.duration > 0 ? fA.currentTime / dA.duration : 0;
+          rp.remainingSec = dA.duration > 0 ? Math.max(0, dA.duration - fA.currentTime) : 0;
+          rp.hasTrack = dA.hasTrack;
+          rp.isPlaying = fA.isPlaying;
+          rp.subEnergy01 = physOut.sub;
+          rp.bassSwapImpulse01 = physOut.bassSwapImpulse;
+          rp.accentR = skA.accentRgb.r * (1 - mixA) + physOut.accentR * mixA;
+          rp.accentG = skA.accentRgb.g * (1 - mixA) + physOut.accentG * mixA;
+          rp.accentB = skA.accentRgb.b * (1 - mixA) + physOut.accentB * mixA;
+          rp.skinBitmap = skA.bitmap;
+          rp.activeZone = jpA.zone;
+          rp.isVinylTouched = jpA.isVinylTouched;
+          rp.isRimTouched = jpA.isRimTouched;
+          rp.rimBendRatio = jpA.bendRatio;
+          rp.hotCueProgress0 = dA.duration > 0 && dA.hotCues[0] !== null ? dA.hotCues[0] / dA.duration : -1;
+          rp.hotCueProgress1 = dA.duration > 0 && dA.hotCues[1] !== null ? dA.hotCues[1] / dA.duration : -1;
+          rp.hotCueProgress2 = dA.duration > 0 && dA.hotCues[2] !== null ? dA.hotCues[2] / dA.duration : -1;
+          rp.hotCueProgress3 = dA.duration > 0 && dA.hotCues[3] !== null ? dA.hotCues[3] / dA.duration : -1;
+
+          const canvasesA = this.jogCanvases.A;
+          for (let i = 0; i < canvasesA.length; i++) {
+            const entry = canvasesA[i];
+            if (entry.ctx && entry.cssSize > 0 && this.scheduler.isSurfaceVisible(`jog_A_${i}`)) {
+              rp.cssSize = entry.cssSize;
+              rp.dpr = entry.dpr;
+              this.jogWheelRenderer.renderDeckJog(entry.ctx, rp);
             }
           }
         }
       }
       if (showB) {
         const specB = this.engine.getDeckSpectralData('B');
-        const angBQ = Math.round(fB.jogAngle * 20);
-        if (angBQ !== this.lastJogAngleQ.B) {
-          this.lastJogAngleQ.B = angBQ;
-          const rotB = `rotate3d(0,0,1,${(angBQ * 0.05).toFixed(2)}deg)`;
-          const spinsB = this.jogSpins.B;
-          for (let i = 0; i < spinsB.length; i++) spinsB[i].style.transform = rotB;
+        const jpB = this.jogPhysics.B;
+        stepJogPhysics(jpB, dtSec, fB.isPlaying, fB.currentTime);
+        if (!jpB.isRimTouched && Math.abs(jpB.bendRatio - this.lastSentRimBend.B) > 0.0004) {
+          this.lastSentRimBend.B = jpB.bendRatio;
+          if (fB.isPlaying) this.engine.setJogRimBend('B', jpB.bendRatio);
         }
         const wavesB = this.deckWaveRenderers.B;
         for (let i = 0; i < wavesB.length; i++) {
@@ -3552,14 +4043,43 @@ export class DjReleaseUI {
           }
         }
         if (drawRingsThisFrame) {
-          const ringsB = this.jogRings.B;
-          for (let i = 0; i < ringsB.length; i++) {
-            if (this.scheduler.isSurfaceVisible(`jog_B_${i}`)) {
-              ringsB[i].draw(dB, this.skin, this.jogTouchFlags.B, this.jogRimFlags.B, this.jogNeedleFlags.B, specB);
+          const skB = this.jogSkinManager.getDeckSkinState('B');
+          const mixB = s.mixAuto.active ? 0.35 : 0;
+          rp.tier = perfTier;
+          rp.isMobile = isMobile;
+          rp.angleRad = jpB.angleRad;
+          rp.progress01 = dB.duration > 0 ? fB.currentTime / dB.duration : 0;
+          rp.remainingSec = dB.duration > 0 ? Math.max(0, dB.duration - fB.currentTime) : 0;
+          rp.hasTrack = dB.hasTrack;
+          rp.isPlaying = fB.isPlaying;
+          rp.subEnergy01 = physOut.sub;
+          rp.bassSwapImpulse01 = physOut.bassSwapImpulse;
+          rp.accentR = skB.accentRgb.r * (1 - mixB) + physOut.accentR * mixB;
+          rp.accentG = skB.accentRgb.g * (1 - mixB) + physOut.accentG * mixB;
+          rp.accentB = skB.accentRgb.b * (1 - mixB) + physOut.accentB * mixB;
+          rp.skinBitmap = skB.bitmap;
+          rp.activeZone = jpB.zone;
+          rp.isVinylTouched = jpB.isVinylTouched;
+          rp.isRimTouched = jpB.isRimTouched;
+          rp.rimBendRatio = jpB.bendRatio;
+          rp.hotCueProgress0 = dB.duration > 0 && dB.hotCues[0] !== null ? dB.hotCues[0] / dB.duration : -1;
+          rp.hotCueProgress1 = dB.duration > 0 && dB.hotCues[1] !== null ? dB.hotCues[1] / dB.duration : -1;
+          rp.hotCueProgress2 = dB.duration > 0 && dB.hotCues[2] !== null ? dB.hotCues[2] / dB.duration : -1;
+          rp.hotCueProgress3 = dB.duration > 0 && dB.hotCues[3] !== null ? dB.hotCues[3] / dB.duration : -1;
+
+          const canvasesB = this.jogCanvases.B;
+          for (let i = 0; i < canvasesB.length; i++) {
+            const entry = canvasesB[i];
+            if (entry.ctx && entry.cssSize > 0 && this.scheduler.isSurfaceVisible(`jog_B_${i}`)) {
+              rp.cssSize = entry.cssSize;
+              rp.dpr = entry.dpr;
+              this.jogWheelRenderer.renderDeckJog(entry.ctx, rp);
             }
           }
         }
       }
+      // Keep ProMotion touch-boost alive briefly while platter inertia coasts to rest
+      this.proMotionBoost.setInertiaTailActive(this.jogPhysics.A.inInertia || this.jogPhysics.B.inInertia);
     }
 
     const activeSurface = this.isDesktop
@@ -3688,11 +4208,15 @@ export class DjReleaseUI {
       const hadPrevTier = this.lastPerfTier !== '';
       this.lastPerfTier = perfTier;
       this.scheduler.domDiff.setAttribute('app:perfTier', arApp, 'data-perf-tier', perfTier);
+      this.jogSkinManager.syncPerformanceTier(perfTier);
+      this.proMotionBoost.setTier(perfTier);
       // Dynamically adjust Canvas DPR caps whenever PerformanceGuard changes tier (2.0 / 1.5 / 1.0)
       if (hadPrevTier) {
         this.resizeAllCanvases();
       }
     }
+
+    this.jogSkinManager.updateAutoMixWindow(s.mixAuto.fsmState);
 
     const mixPhase = !s.mixAuto.active
       ? 'idle'
@@ -3703,6 +4227,13 @@ export class DjReleaseUI {
       this.lastMixPhase = mixPhase;
       this.scheduler.domDiff.setAttribute('app:mixPhase', arApp, 'data-mix-phase', mixPhase);
     }
+
+    const isBassSwap = s.mixAuto.fsmState === 'BASS_SWAP';
+    if (isBassSwap && !this.lastBassSwapHapticState) {
+      // HapticsService strictly suppresses 'rigid' when document.hidden === true
+      this.haptics.impact('rigid');
+    }
+    this.lastBassSwapHapticState = isBassSwap;
 
     // Eco tier disables decorative glows completely — 0 CSS variable writes per frame
     if (perfTier === 'eco') return;
@@ -3793,6 +4324,78 @@ export class DjReleaseUI {
       pB.hasTrack = dB.hasTrack;
       pB.hotCues = dB.hotCues;
       this.midi.syncHardwareLeds(this.midiLedPayload);
+    }
+
+    // Step 16: Change-only native AVAudioSession + Lock-Screen MediaSession sync (0 IPC on progress ticks)
+    const dA = this.engineState.decks.A;
+    const dB = this.engineState.decks.B;
+    const anyPlaying = dA.isPlaying || dB.isPlaying;
+    const inBg = typeof document !== 'undefined' ? document.hidden : false;
+    this.nativeBridge.audioSession.syncSessionState({ playing: anyPlaying, inBackground: inBg });
+    const focusDeck =
+      dB.isPlaying && !dA.isPlaying
+        ? dB
+        : dA.isPlaying && !dB.isPlaying
+          ? dA
+          : this.engineState.crossfader >= 0.55 && dB.hasTrack
+            ? dB
+            : dA.hasTrack
+              ? dA
+              : dB.hasTrack
+                ? dB
+                : null;
+    this.nativeBridge.mediaSession.syncState(
+      focusDeck
+        ? {
+            trackId: focusDeck.id + ':' + focusDeck.title + ':' + focusDeck.duration.toFixed(1),
+            title: focusDeck.title,
+            artist: focusDeck.artist,
+            album: 'ARTSS DJ CREATOR',
+          }
+        : null,
+      anyPlaying
+    );
+
+    // Step 17: Change-only debounced atomic session persistence (0 writes when unchanged)
+    const skA = this.jogSkinManager.getDeckSkinState('A');
+    const skB = this.jogSkinManager.getDeckSkinState('B');
+    const activeDeckId: DeckId = focusDeck?.id === 'B' ? 'B' : 'A';
+    this.nativeBridge.session.scheduleSave({
+      automixMode: this.engineState.mixAuto.selectedMode,
+      jogFeel: this.engineState.jogFeel,
+      keyLockMode: this.engineState.keyLockMode,
+      hapticsEnabled: this.engineState.hapticsEnabled,
+      deckSkins: {
+        A: { sourceType: skA.sourceType, presetId: skA.presetId },
+        B: { sourceType: skB.sourceType, presetId: skB.presetId },
+      },
+      crateFolderActive: this.nativeBridge.crate.isLinked,
+      queueTrackIds: this.engineState.autoSet.items.map((it) => it.id),
+      activeDeck: activeDeckId,
+      activeTrackId: focusDeck ? focusDeck.title : null,
+      activeTrackPosSec: focusDeck ? focusDeck.currentTime : 0,
+    });
+  }
+
+  private async hydrateNativeSessionAndCrate(): Promise<void> {
+    const snap = await this.nativeBridge.session.hydrate();
+    if (snap) {
+      this.engine.setAutoMixMode(snap.automixMode);
+      this.engine.setJogFeelPreset(snap.jogFeel);
+      this.engine.setKeyLockMode(snap.keyLockMode);
+      this.haptics.setEnabled(snap.hapticsEnabled);
+      this.engine.setHapticsEnabled(snap.hapticsEnabled);
+      for (const deckId of ['A', 'B'] as const) {
+        const ref = snap.deckSkins[deckId];
+        if (ref.sourceType === 'minimal_ring') {
+          this.jogSkinManager.setMinimalRing(deckId);
+        } else if (ref.sourceType === 'preset') {
+          void this.jogSkinManager.setPreset(deckId, ref.presetId);
+        }
+      }
+    }
+    if (this.nativeBridge.isNativeIos) {
+      await this.nativeBridge.crate.restoreCrateFolder();
     }
   }
 
@@ -3909,6 +4512,16 @@ export class DjReleaseUI {
     this.setText('scDeskMasterBpm', leadBpmStr);
     this.byId('btnRec')?.classList.toggle('is-recording', s.recorder.isRecording);
     this.setText('recLabel', s.recorder.isRecording ? fmtTime(s.recorder.durationSec) : 'REC');
+    const drawerTimer = this.byId('scRecTimer');
+    if (drawerTimer) {
+      drawerTimer.textContent = fmtTime(s.recorder.durationSec);
+    }
+    const drawerSize = this.byId('scRecSize');
+    if (drawerSize) {
+      const displayBytes =
+        s.recorder.bytesWritten > 0 ? s.recorder.bytesWritten : s.recorder.recoveredBytes;
+      drawerSize.textContent = `${(displayBytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
     this.byId('masterClipLed')?.classList.toggle('is-clip', s.masterClip);
     if (this.masterCompLed) {
       const gr = s.masterCompGrDb;
@@ -4490,6 +5103,149 @@ export class DjReleaseUI {
     }
   }
 
+  private renderLiveRecorderDrawerSectionHtml(): string {
+    const r = this.engineState.recorder;
+    const isRec = r.isRecording;
+    const isReady = r.state === 'ready' || r.hasRecoveredFile;
+    const bytes = r.bytesWritten > 0 ? r.bytesWritten : r.recoveredBytes;
+    const sizeMb = (bytes / (1024 * 1024)).toFixed(1);
+    const backendLabel =
+      r.backend === 'native' ? 'NATIVE' : r.backend === 'blob-fallback' ? 'RAM' : 'OPFS';
+    const note = r.hasRecoveredFile
+      ? 'RECOVERED'
+      : r.limitReason === 'riff-4gb'
+        ? '4GB LIMIT'
+        : r.limitReason === 'quota'
+          ? 'QUOTA SAVED'
+          : r.limitReason === 'ram-limit'
+            ? 'RAM LIMIT'
+            : backendLabel;
+
+    return `
+      <div class="sc-drawer-section">
+        <div class="sc-drawer-sec-title">LIVE RECORDER · ${note}</div>
+        <div class="sc-rec-panel">
+          <div class="sc-rec-top-row">
+            <button class="sc-rec-toggle-btn ${isRec ? 'is-recording' : ''}" data-action="rec">
+              <span class="sc-rec-dot"></span>
+              <span>${isRec ? 'STOP' : 'REC'}</span>
+            </button>
+            <span class="sc-rec-backend-tag">${r.bitDepth}-BIT PCM</span>
+          </div>
+          <div class="sc-rec-bit-seg">
+            <button class="sc-sound-card ${r.bitDepth === 16 ? 'is-active' : ''}" data-action="select-rec-bits" data-rec-bits="16" ${isRec ? 'disabled' : ''}>
+              <span class="sc-sound-label">16-BIT</span>
+              <span class="sc-sound-sub">CD WAV</span>
+            </button>
+            <button class="sc-sound-card ${r.bitDepth === 24 ? 'is-active' : ''}" data-action="select-rec-bits" data-rec-bits="24" ${isRec ? 'disabled' : ''}>
+              <span class="sc-sound-label">24-BIT</span>
+              <span class="sc-sound-sub">Studio WAV</span>
+            </button>
+          </div>
+          <div class="sc-rec-metrics">
+            <span><strong id="scRecTimer">${fmtTime(r.durationSec)}</strong></span>
+            <span><strong id="scRecSize">${sizeMb} MB</strong></span>
+            <span class="sc-rec-backend-tag">${backendLabel}</span>
+          </div>
+          ${
+            isReady && !isRec
+              ? `<div class="sc-drawer-import-row">
+                  <button class="sc-bounce-btn is-a" data-action="rec-save">SAVE WAV</button>
+                  <button class="sc-auto-sec-btn" data-action="rec-discard">DISCARD</button>
+                </div>`
+              : ''
+          }
+          ${
+            r.errorMessage
+              ? `<div class="sc-auto-meta-line">${escapeHtml(r.errorMessage)}</div>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  private renderJogSkinDrawerSectionHtml(): string {
+    const diag = this.jogSkinManager.getDiagnostics();
+    const tgt = this.jogSkinTarget;
+    const inspectDeck: DeckId = tgt === 'B' ? 'B' : 'A';
+    const dState = this.jogSkinManager.getDeckSkinState(inspectDeck);
+    const cacheKb = Math.round(diag.cacheBytes / 1024);
+
+    const activeFeel = this.engineState.jogFeel;
+    return `
+      <div class="sc-drawer-section" id="scJogSkinSection">
+        <div class="sc-drawer-sec-title">JOG SKIN · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
+        <div class="sc-jog-skin-panel">
+          <div class="sc-sound-grid" role="group" aria-label="Jog Skin Target">
+            ${(['A', 'B', 'BOTH'] as const)
+              .map(
+                (t) => `
+                <button class="sc-sound-card sc-jog-skin-btn ${tgt === t ? 'is-active' : ''}" data-action="jog-skin-target" data-target="${t}">
+                  <span class="sc-sound-label">${t}</span>
+                </button>`
+              )
+              .join('')}
+          </div>
+          <div class="sc-sound-grid">
+            ${SKIN_PRESET_IDS.map(
+              (pid) => `
+              <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'preset' && dState.presetId === pid ? 'is-active' : ''}" data-action="jog-skin-preset" data-preset="${pid}">
+                <span class="sc-sound-label">${SKIN_PRESET_LABELS[pid]}</span>
+              </button>`
+            ).join('')}
+          </div>
+          <div class="sc-sound-grid is-pair">
+            <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'track_artwork' ? 'is-active' : ''}" data-action="jog-skin-artwork">
+              <span class="sc-sound-label">ARTWORK</span>
+            </button>
+            <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'minimal_ring' ? 'is-active' : ''}" data-action="jog-skin-minimal">
+              <span class="sc-sound-label">MINIMAL</span>
+            </button>
+          </div>
+          <div class="sc-drawer-import-row">
+            <button class="sc-bounce-btn is-a" data-action="jog-skin-photo">+ PHOTO</button>
+            <button class="sc-auto-sec-btn" data-action="jog-skin-reset">RESET</button>
+          </div>
+          <div class="sc-jog-skin-meta" id="scJogSkinMeta">
+            <span>VRAM ${diag.estimatedVramMb.toFixed(2)} MB (${diag.activeBitmaps}/2)</span>
+            <span>CACHE ${diag.cacheEntries} · ${cacheKb} KB</span>
+          </div>
+        </div>
+      </div>
+      <div class="sc-drawer-section">
+        <div class="sc-drawer-sec-title">JOG FEEL · 33⅓ RPM</div>
+        <div class="sc-sound-grid" role="group" aria-label="Jog Feel Preset">
+          ${JOG_FEEL_PRESET_IDS.map(
+            (f) => `
+            <button class="sc-sound-card sc-jog-skin-btn ${activeFeel === f ? 'is-active' : ''}" data-action="jog-feel" data-feel="${f}">
+              <span class="sc-sound-label">${f}</span>
+            </button>`
+          ).join('')}
+        </div>
+      </div>
+      <div class="sc-drawer-section">
+        <div class="sc-drawer-sec-title">HAPTICS · TAPTIC ENGINE</div>
+        <div class="sc-sound-grid is-pair" role="group" aria-label="Haptics Toggle">
+          <button class="sc-sound-card sc-jog-skin-btn ${this.haptics.enabled ? 'is-active' : ''}" data-action="haptics-toggle" data-enabled="1">
+            <span class="sc-sound-label">ON</span>
+          </button>
+          <button class="sc-sound-card sc-jog-skin-btn ${!this.haptics.enabled ? 'is-active' : ''}" data-action="haptics-toggle" data-enabled="0">
+            <span class="sc-sound-label">OFF</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private syncJogSkinMetaDom(): void {
+    const el = document.getElementById('scJogSkinMeta');
+    if (!el) return;
+    const diag = this.jogSkinManager.getDiagnostics();
+    const cacheKb = Math.round(diag.cacheBytes / 1024);
+    el.innerHTML = `<span>VRAM ${diag.estimatedVramMb.toFixed(2)} MB (${diag.activeBitmaps}/2)</span><span>CACHE ${diag.cacheEntries} · ${cacheKb} KB</span>`;
+  }
+
   private renderPwaDrawerSectionHtml(): string {
     const p = this.pwaState;
     const statusText = p.isInstalled
@@ -4586,11 +5342,87 @@ export class DjReleaseUI {
     this.unsubscribers.length = 0;
     this.renderAbort.abort();
     this.windowAbort.abort();
+    this.engine.registerSkinDiagnosticsProvider(null);
+    this.engine.registerJogDiagnosticsProvider(null);
+    this.engine.registerHapticsDiagnosticsProvider(null);
+    this.engine.registerGpuProfileDiagnosticsProvider(null);
+    this.engine.registerNativeBridgeDiagnosticsProvider(null);
+    this.nativeBridge.dispose();
+    this.proMotionBoost.dispose();
+    this.haptics.dispose();
+    this.jogTouchController.dispose();
+    this.sharedJogOverlays.dispose();
+    this.jogSkinManager.dispose();
     this.pwa.dispose();
     this.midi.dispose();
     this.fileInput.remove();
     this.batchFileInput.remove();
+    this.skinImageInput.remove();
     this.elCache.clear();
     this.disposeRenderers();
+  }
+
+  /**
+   * Intermediate phase-synced jog pass invoked by RenderScheduler strictly during
+   * active iPhone ultra ProMotion touch-boost (~8.33 ms half-frame).
+   */
+  private renderJogHalfFrame(nowMs: number): void {
+    if (!this.proMotionBoost.isActive || performanceGuard.tier !== 'ultra') return;
+    if (!this.isDesktop && this.mobileTab !== 'DECKS') return;
+    const dtSec =
+      this.lastJogFrameMs > 0
+        ? Math.min(0.02, Math.max(0.002, (nowMs - this.lastJogFrameMs) / 1000))
+        : 0.00833;
+    this.lastJogFrameMs = nowMs;
+
+    const s = this.visualBridge.getSnapshot();
+    const liveAudioTime = this.visualBridge.getAudioClockTime();
+    const perfTier = performanceGuard.tier;
+    const isMobile = performanceGuard.isMobileDevice;
+    const physOut = this.visualPhysics.state;
+    const rp = this.jogRenderParamsScratch;
+
+    const ids: readonly DeckId[] = ['A', 'B'];
+    for (let dIdx = 0; dIdx < ids.length; dIdx++) {
+      const id = ids[dIdx];
+      if ((id === 'A' && this.deckView === 'B') || (id === 'B' && this.deckView === 'A')) continue;
+      const d = s.decks[id];
+      const frame = this.visualBridge.readDeckFrame(id, liveAudioTime);
+      const jp = this.jogPhysics[id];
+      stepJogPhysics(jp, dtSec, frame.isPlaying, frame.currentTime);
+      const sk = this.jogSkinManager.getDeckSkinState(id);
+      const mix = s.mixAuto.active ? 0.35 : 0;
+      rp.tier = perfTier;
+      rp.isMobile = isMobile;
+      rp.angleRad = jp.angleRad;
+      rp.progress01 = d.duration > 0 ? frame.currentTime / d.duration : 0;
+      rp.remainingSec = d.duration > 0 ? Math.max(0, d.duration - frame.currentTime) : 0;
+      rp.hasTrack = d.hasTrack;
+      rp.isPlaying = frame.isPlaying;
+      rp.subEnergy01 = physOut.sub;
+      rp.bassSwapImpulse01 = physOut.bassSwapImpulse;
+      rp.accentR = sk.accentRgb.r * (1 - mix) + physOut.accentR * mix;
+      rp.accentG = sk.accentRgb.g * (1 - mix) + physOut.accentG * mix;
+      rp.accentB = sk.accentRgb.b * (1 - mix) + physOut.accentB * mix;
+      rp.skinBitmap = sk.bitmap;
+      rp.activeZone = jp.zone;
+      rp.isVinylTouched = jp.isVinylTouched;
+      rp.isRimTouched = jp.isRimTouched;
+      rp.rimBendRatio = jp.bendRatio;
+      rp.hotCueProgress0 = d.duration > 0 && d.hotCues[0] !== null ? d.hotCues[0] / d.duration : -1;
+      rp.hotCueProgress1 = d.duration > 0 && d.hotCues[1] !== null ? d.hotCues[1] / d.duration : -1;
+      rp.hotCueProgress2 = d.duration > 0 && d.hotCues[2] !== null ? d.hotCues[2] / d.duration : -1;
+      rp.hotCueProgress3 = d.duration > 0 && d.hotCues[3] !== null ? d.hotCues[3] / d.duration : -1;
+
+      const list = this.jogCanvases[id];
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        if (entry.ctx && entry.cssSize > 0 && this.scheduler.isSurfaceVisible(`jog_${id}_${i}`)) {
+          rp.cssSize = entry.cssSize;
+          rp.dpr = entry.dpr;
+          this.jogWheelRenderer.renderDeckJog(entry.ctx, rp);
+        }
+      }
+    }
   }
 }

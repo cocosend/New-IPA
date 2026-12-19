@@ -18,7 +18,7 @@
  *     -> Per-Deck AnalyserNode -> Master Bus
  */
 
-import type { DeckId, StemName, DeckStemsState } from '../types';
+import type { DeckId, KeyLockMode, StemName, DeckStemsState } from '../types';
 import { AUDIO_HEADROOM } from './audioQualityDsp';
 import { normalizedToLogHz } from './beatwaveSynth';
 import {
@@ -38,6 +38,15 @@ import {
   WEBAUDIO_ALLPASS_BUTTERWORTH_Q,
   WEBAUDIO_BUTTERWORTH_Q_DB,
 } from './dsp/lr4IsolatorDsp';
+import { loadAudioWorkletModuleSafely } from './dsp/workletLoader';
+import {
+  WSOLA_AUTO_ENABLE_THRESHOLD,
+  WSOLA_DRY_DEADBAND,
+  WSOLA_MAX_TEMPO_RATIO,
+  WSOLA_MIN_TEMPO_RATIO,
+  WSOLA_RING_LENGTH,
+} from './dsp/wsolaPitchCore';
+import wsolaWorkletUrl from './worklets/wsolaKeyLock.worklet.ts?worker&url';
 import { buildCrossfadedLoopBuffer } from '../automix/SafetyPhraseLoop';
 
 const CROSSOVER_LOW_MID_HZ = ISOLATOR_CROSSOVER_LOW_MID_HZ;
@@ -67,6 +76,31 @@ export interface DeckMeterSnapshot {
   stemMusic: number;
 }
 
+export interface DeckChannelRecoverySnapshot {
+  readonly isPlaying: boolean;
+  readonly playheadSec: number;
+  readonly playbackRate: number;
+  readonly loopEnabled: boolean;
+  readonly loopStartSec: number;
+  readonly loopEndSec: number;
+  readonly trimLinear: number;
+  readonly isoLowLinear: number;
+  readonly isoMidLinear: number;
+  readonly isoHighLinear: number;
+  readonly lpfHz: number;
+  readonly lpfQ: number;
+  readonly hpfHz: number;
+  readonly hpfQ: number;
+  readonly channelFader: number;
+  readonly crossfaderGain: number;
+  readonly delaySend: number;
+  readonly reverbSend: number;
+  readonly automationEpoch: number;
+  readonly userTakeoverMask: number;
+  readonly keyLockMode: KeyLockMode;
+  readonly keyLockEcoBypass: boolean;
+}
+
 export class DeckAudioChannel {
   public readonly id: DeckId;
   public readonly input: GainNode;
@@ -79,6 +113,19 @@ export class DeckAudioChannel {
 
   private readonly ctx: AudioContext;
   private readonly ownedNodes: AudioNode[] = [];
+
+  // Step 11 True Key-Lock WSOLA Pitch-Compensator node (between trimGain and LR4 Isolator)
+  private readonly isoInput: GainNode;
+  private wsolaNode: AudioWorkletNode | null = null;
+  private keyLockMode: KeyLockMode = 'AUTO';
+  private keyLockEcoBypass = false;
+  private wsolaScratchBypass = false;
+  private wsolaWetOverride: boolean | null = null;
+  private lastWsolaTempoRatio = 1.0;
+  private lastWsolaWetMix = 0.0;
+  private lastWsolaLatencyMix = 1.0;
+  private readonly wsolaLatencySamples: number;
+  private readonly wsolaMemoryBytes: number;
 
   // Phase-coherent LR24 3-Band Isolator EQ nodes
   private readonly isoLowGain: GainNode;
@@ -136,6 +183,7 @@ export class DeckAudioChannel {
 
   // Zero-allocation FFT buffer + cached parameter & Soft Takeover ownership state
   private readonly freqData: Uint8Array<ArrayBuffer>;
+  private lastTrimLinear = 1.0;
   private lastDelaySend = 0;
   private lastReverbSend = 0;
   private readonly lastIsoLinear: Record<'low' | 'mid' | 'high', number> = {
@@ -199,9 +247,18 @@ export class DeckAudioChannel {
 
     this.input = makeGain(1.0);
 
-    // 1. AutoGain Trim (LUFS normalization)
+    // Compute exact deterministic WSOLA latency & memory budget for active AudioContext rate
+    const sr = Math.max(16000, ctx.sampleRate || 48000);
+    const winSize = sr >= 46000 ? 2048 : 1920;
+    const seekRadius = Math.round(0.008 * sr);
+    this.wsolaLatencySamples =
+      Math.ceil((1 / WSOLA_MIN_TEMPO_RATIO - 1) * winSize) + seekRadius + 128 + 16;
+    this.wsolaMemoryBytes = WSOLA_RING_LENGTH * 3 * 4 + winSize * 4; // 56 KB @ 48 kHz
+
+    // 1. AutoGain Trim (LUFS normalization) -> isoInput (WSOLA hot-swap anchor)
     this.trimGain = makeGain(1.0);
-    this.input.connect(this.trimGain);
+    this.isoInput = makeGain(1.0);
+    this.input.connect(this.trimGain).connect(this.isoInput);
 
     // 2. Phase-Coherent 4th-Order Linkwitz-Riley (LR4, 24 dB/oct) 3-Band Isolator EQ
     // Web Audio LP/HP interpret Q in dB -> WEBAUDIO_BUTTERWORTH_Q_DB (-3.0103 dB = linear 1/sqrt(2));
@@ -224,14 +281,14 @@ export class DeckAudioChannel {
 
     this.isoSum = makeGain(1.0);
 
-    this.trimGain
+    this.isoInput
       .connect(lowLp1)
       .connect(lowLp2)
       .connect(lowPhaseAlign)
       .connect(this.isoLowGain)
       .connect(this.isoSum);
 
-    this.trimGain.connect(midHighHp1).connect(midHighHp2);
+    this.isoInput.connect(midHighHp1).connect(midHighHp2);
     midHighHp2.connect(midLp1).connect(midLp2).connect(this.isoMidGain).connect(this.isoSum);
     midHighHp2.connect(highHp1).connect(highHp2).connect(this.isoHighGain).connect(this.isoSum);
 
@@ -453,6 +510,7 @@ export class DeckAudioChannel {
     if (this.activeSource) {
       rampParamTarget(this.activeSource.playbackRate, clamped, now, t, rampSec);
     }
+    this.syncWsolaParams(clamped, now, t, Math.max(0.012, rampSec));
   }
 
   /**
@@ -584,6 +642,7 @@ export class DeckAudioChannel {
     if (this.activeSource) {
       scheduleLinearSegment(this.activeSource.playbackRate, startRate, clampedTarget, now, t0, t1);
     }
+    this.scheduleWsolaTempoRamp(startRate, clampedTarget, now, t0, t1);
   }
 
   /**
@@ -648,6 +707,8 @@ export class DeckAudioChannel {
     this.loopEnabled = loopEnabled;
     this.loopStartSec = loopStartSec;
     this.loopEndSec = loopEndSec;
+    this.wsolaScratchBypass = false;
+    this.syncWsolaParams(safeRate, this.ctx.currentTime, startAt, 0.012);
     return true;
   }
 
@@ -787,6 +848,10 @@ export class DeckAudioChannel {
     this.scratchLastMotionAudioTime = audioNow;
     this.scratchActive = true;
     this.scratchAudible = true;
+    if (!this.wsolaScratchBypass) {
+      this.wsolaScratchBypass = true;
+      this.syncWsolaParams(this.currentPlaybackRate, now, audioNow, 0.012);
+    }
 
     // Audition compensation: if this deck is attenuated by Crossfader (e.g., Deck B while XF is at A)
     // or Channel Fader, bridge the scratch voice cleanly to Master so jog spinning is ALWAYS audible.
@@ -878,6 +943,13 @@ export class DeckAudioChannel {
     }
   }
 
+  public setWsolaScratchBypass(bypass: boolean, rampSec = 0.012): void {
+    if (this.wsolaScratchBypass === bypass) return;
+    this.wsolaScratchBypass = bypass;
+    const now = this.ctx.currentTime;
+    this.syncWsolaParams(this.currentPlaybackRate, now, now, Math.max(0.008, rampSec));
+  }
+
   public stopScratch(atAudioTime = this.ctx.currentTime): void {
     const src = this.scratchSource;
     const g = this.scratchGain;
@@ -887,6 +959,10 @@ export class DeckAudioChannel {
     this.scratchVelSmooth = 0;
     this.scratchActive = false;
     this.scratchAudible = false;
+    if (this.wsolaScratchBypass) {
+      this.wsolaScratchBypass = false;
+      this.syncWsolaParams(this.currentPlaybackRate, this.ctx.currentTime, atAudioTime, 0.012);
+    }
     const now = this.ctx.currentTime;
     rampParamTarget(this.scratchAuditionGain.gain, 0.0, now, atAudioTime, 0.008);
     this.fadeOutScratchNode(src, g, atAudioTime);
@@ -1042,6 +1118,7 @@ export class DeckAudioChannel {
     const safeDb = Number.isFinite(gainDb) ? gainDb : 0;
     const clamped = Math.max(-12, Math.min(6, safeDb));
     const lin = Math.pow(10, clamped / 20);
+    this.lastTrimLinear = lin;
     const now = this.ctx.currentTime;
     rampParamTarget(this.trimGain.gain, lin, now, atTime, 0.02);
   }
@@ -1367,9 +1444,289 @@ export class DeckAudioChannel {
     return m;
   }
 
+  public getContext(): AudioContext {
+    return this.ctx;
+  }
+
+  public getIsPlaying(): boolean {
+    return this.isPlaying;
+  }
+
+  // ---- Step 11 True Key-Lock WSOLA AudioWorklet Integration ----
+
+  public async attachWsolaWorklet(): Promise<boolean> {
+    if (this.wsolaNode) return true;
+    if (typeof AudioWorkletNode === 'undefined' || !this.ctx.audioWorklet) {
+      return false;
+    }
+
+    try {
+      const loaded = await loadAudioWorkletModuleSafely(this.ctx, wsolaWorkletUrl);
+      if (!loaded) return false;
+
+      const node = new AudioWorkletNode(this.ctx, 'artss-wsola-keylock-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+
+      const now = this.ctx.currentTime;
+      const pTempo = node.parameters.get('tempoRatio');
+      const pWet = node.parameters.get('wetMix');
+      const pLat = node.parameters.get('latencyMix');
+      const safeRatio = this.clampWsolaRatio(this.currentPlaybackRate);
+      const targetLat = this.computeTargetWsolaLatencyMix();
+      const targetWet = this.computeTargetWsolaWetMix(safeRatio);
+
+      if (pTempo) initParamSafe(pTempo, safeRatio, now);
+      if (pWet) initParamSafe(pWet, targetWet, now);
+      if (pLat) initParamSafe(pLat, targetLat, now);
+
+      this.lastWsolaTempoRatio = safeRatio;
+      this.lastWsolaWetMix = targetWet;
+      this.lastWsolaLatencyMix = targetLat;
+
+      // Insert cleanly between trimGain -> isoInput without touching the LR4 topology
+      this.trimGain.disconnect();
+      this.trimGain.connect(node);
+      node.connect(this.isoInput);
+      this.wsolaNode = node;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public isWsolaAttached(): boolean {
+    return this.wsolaNode !== null;
+  }
+
+  public getWsolaNode(): AudioWorkletNode | null {
+    return this.wsolaNode;
+  }
+
+  public isWsolaWetActive(): boolean {
+    return (
+      this.wsolaNode !== null &&
+      this.lastWsolaLatencyMix > 0.5 &&
+      this.lastWsolaWetMix >= 0.5
+    );
+  }
+
+  public getWsolaMemoryBytes(): number {
+    return this.wsolaNode ? this.wsolaMemoryBytes : 0;
+  }
+
+  /**
+   * Returns exact current group delay of the WSOLA Key-Lock stage in seconds.
+   * When KEY LOCK is AUTO (latencyMix === 1), returns fixedLatency / sampleRate on BOTH
+   * dry and wet decks so Deck A and Deck B stay locked at 0.0 ms relative phase offset!
+   */
+  public getProcessingLatencySec(): number {
+    if (!this.wsolaNode || this.lastWsolaLatencyMix <= 0.01) {
+      return 0;
+    }
+    return this.wsolaLatencySamples / Math.max(16000, this.ctx.sampleRate || 48000);
+  }
+
+  public setKeyLockMode(mode: KeyLockMode, ecoBypass: boolean, atTime?: number): void {
+    this.keyLockMode = mode;
+    this.keyLockEcoBypass = ecoBypass;
+    const now = this.ctx.currentTime;
+    const t = Math.max(now, atTime ?? now);
+    this.syncWsolaParams(this.currentPlaybackRate, now, t, 0.015);
+  }
+
+  public setWsolaAutoWetOverride(active: boolean | null, atTime?: number): void {
+    this.wsolaWetOverride = active;
+    const now = this.ctx.currentTime;
+    const t = Math.max(now, atTime ?? now);
+    this.syncWsolaParams(this.currentPlaybackRate, now, t, 0.012);
+  }
+
+  private clampWsolaRatio(rate: number): number {
+    if (!Number.isFinite(rate)) return 1.0;
+    return Math.max(WSOLA_MIN_TEMPO_RATIO, Math.min(WSOLA_MAX_TEMPO_RATIO, rate));
+  }
+
+  private computeTargetWsolaLatencyMix(): number {
+    return this.keyLockMode === 'AUTO' && !this.keyLockEcoBypass ? 1.0 : 0.0;
+  }
+
+  private computeTargetWsolaWetMix(rate: number): number {
+    if (this.keyLockMode !== 'AUTO' || this.keyLockEcoBypass || this.wsolaScratchBypass) {
+      return 0.0;
+    }
+    const diff = Math.abs(rate - 1.0);
+    if (diff < WSOLA_DRY_DEADBAND) {
+      return 0.0;
+    }
+    if (this.wsolaWetOverride !== null) {
+      return this.wsolaWetOverride ? 1.0 : 0.0;
+    }
+    return diff >= WSOLA_AUTO_ENABLE_THRESHOLD ? 1.0 : 0.0;
+  }
+
+  private syncWsolaParams(rate: number, now: number, atTime: number, rampSec: number): void {
+    const node = this.wsolaNode;
+    const clampedRatio = this.clampWsolaRatio(rate);
+    const targetLat = this.computeTargetWsolaLatencyMix();
+    const targetWet = this.computeTargetWsolaWetMix(clampedRatio);
+
+    if (node) {
+      const pTempo = node.parameters.get('tempoRatio');
+      const pWet = node.parameters.get('wetMix');
+      const pLat = node.parameters.get('latencyMix');
+      const dur = Math.max(0.012, rampSec);
+
+      if (pTempo && Math.abs(clampedRatio - this.lastWsolaTempoRatio) > 1e-4) {
+        cancelAndRampTo(pTempo, clampedRatio, now, dur, atTime, this.lastWsolaTempoRatio);
+      }
+      if (pWet && Math.abs(targetWet - this.lastWsolaWetMix) > 1e-4) {
+        cancelAndRampTo(pWet, targetWet, now, dur, atTime, this.lastWsolaWetMix);
+      }
+      if (pLat && Math.abs(targetLat - this.lastWsolaLatencyMix) > 1e-4) {
+        cancelAndRampTo(pLat, targetLat, now, dur, atTime, this.lastWsolaLatencyMix);
+      }
+    }
+
+    this.lastWsolaTempoRatio = clampedRatio;
+    this.lastWsolaWetMix = targetWet;
+    this.lastWsolaLatencyMix = targetLat;
+  }
+
+  private scheduleWsolaTempoRamp(
+    startRate: number,
+    endRate: number,
+    now: number,
+    startTime: number,
+    endTime: number
+  ): void {
+    const node = this.wsolaNode;
+    const r0 = this.clampWsolaRatio(startRate);
+    const r1 = this.clampWsolaRatio(endRate);
+    const targetLat = this.computeTargetWsolaLatencyMix();
+    const targetWet = this.computeTargetWsolaWetMix(r1);
+
+    if (node) {
+      const pTempo = node.parameters.get('tempoRatio');
+      const pWet = node.parameters.get('wetMix');
+      const pLat = node.parameters.get('latencyMix');
+      if (pTempo) {
+        scheduleLinearSegment(pTempo, r0, r1, now, startTime, endTime);
+      }
+      if (pWet && Math.abs(targetWet - this.lastWsolaWetMix) > 1e-4) {
+        scheduleLinearSegment(
+          pWet,
+          this.lastWsolaWetMix,
+          targetWet,
+          now,
+          startTime,
+          Math.max(startTime + 0.012, Math.min(endTime, startTime + 0.018))
+        );
+      }
+      if (pLat && Math.abs(targetLat - this.lastWsolaLatencyMix) > 1e-4) {
+        scheduleLinearSegment(
+          pLat,
+          this.lastWsolaLatencyMix,
+          targetLat,
+          now,
+          startTime,
+          startTime + 0.015
+        );
+      }
+    }
+
+    this.lastWsolaTempoRatio = r1;
+    this.lastWsolaWetMix = targetWet;
+    this.lastWsolaLatencyMix = targetLat;
+  }
+
+  /**
+   * Captures complete transport + DSP + automation ownership state prior to an iOS
+   * Screen-Lock Watchdog AudioContext rebuild so zero position/EQ/epoch/keyLock state is lost.
+   */
+  public captureRecoverySnapshot(atAudioTime = this.ctx.currentTime): DeckChannelRecoverySnapshot {
+    return {
+      isPlaying: this.isPlaying,
+      playheadSec: this.getPlayheadTime(atAudioTime),
+      playbackRate: this.getInstantPlaybackRate(atAudioTime),
+      loopEnabled: this.loopEnabled,
+      loopStartSec: this.loopStartSec,
+      loopEndSec: this.loopEndSec,
+      trimLinear: this.lastTrimLinear,
+      isoLowLinear: this.lastIsoLinear.low,
+      isoMidLinear: this.lastIsoLinear.mid,
+      isoHighLinear: this.lastIsoLinear.high,
+      lpfHz: this.lastLpfHz,
+      lpfQ: this.lastLpfQ,
+      hpfHz: this.lastHpfHz,
+      hpfQ: this.lastHpfQ,
+      channelFader: this.currentChannelFader,
+      crossfaderGain: this.currentCrossfaderGain,
+      delaySend: this.lastDelaySend,
+      reverbSend: this.lastReverbSend,
+      automationEpoch: this.automationEpoch,
+      userTakeoverMask: this.userTakeoverMask,
+      keyLockMode: this.keyLockMode,
+      keyLockEcoBypass: this.keyLockEcoBypass,
+    };
+  }
+
+  /**
+   * Restores DSP parameters, Key-Lock mode, automation epoch, takeover mask, and paused playhead anchor
+   * onto a freshly rebuilt DeckAudioChannel bound to a new AudioContext.
+   */
+  public restoreRecoverySnapshot(snap: DeckChannelRecoverySnapshot): void {
+    const now = this.ctx.currentTime;
+    this.lastTrimLinear = snap.trimLinear;
+    this.lastIsoLinear.low = snap.isoLowLinear;
+    this.lastIsoLinear.mid = snap.isoMidLinear;
+    this.lastIsoLinear.high = snap.isoHighLinear;
+    this.lastLpfHz = snap.lpfHz;
+    this.lastLpfQ = snap.lpfQ;
+    this.lastHpfHz = snap.hpfHz;
+    this.lastHpfQ = snap.hpfQ;
+    this.currentChannelFader = snap.channelFader;
+    this.currentCrossfaderGain = snap.crossfaderGain;
+    this.lastDelaySend = snap.delaySend;
+    this.lastReverbSend = snap.reverbSend;
+    this.automationEpoch = snap.automationEpoch;
+    this.userTakeoverMask = snap.userTakeoverMask;
+    this.keyLockMode = snap.keyLockMode;
+    this.keyLockEcoBypass = snap.keyLockEcoBypass;
+
+    initParamSafe(this.trimGain.gain, snap.trimLinear, now);
+    initParamSafe(this.isoLowGain.gain, snap.isoLowLinear, now);
+    initParamSafe(this.isoMidGain.gain, snap.isoMidLinear, now);
+    initParamSafe(this.isoHighGain.gain, snap.isoHighLinear, now);
+    initParamSafe(this.colorLpf.frequency, snap.lpfHz, now);
+    initParamSafe(this.colorLpf.Q, snap.lpfQ, now);
+    initParamSafe(this.colorHpf.frequency, snap.hpfHz, now);
+    initParamSafe(this.colorHpf.Q, snap.hpfQ, now);
+    initParamSafe(this.channelFader.gain, snap.channelFader, now);
+    initParamSafe(this.crossfadeGain.gain, snap.crossfaderGain, now);
+    initParamSafe(this.delaySend.gain, snap.delaySend, now);
+    initParamSafe(this.reverbSend.gain, snap.reverbSend, now);
+
+    this.currentPlaybackRate = Math.max(0.05, Math.min(2.5, snap.playbackRate));
+    this.anchorTrackSec = snap.playheadSec;
+    this.anchorCtxTime = now;
+    this.updateLoopBounds(snap.loopEnabled, snap.loopStartSec, snap.loopEndSec);
+    this.syncWsolaParams(this.currentPlaybackRate, now, now, 0.012);
+  }
+
   public dispose(): void {
     this.stopSourceWithDeclick();
     this.stopScratch();
+    if (this.wsolaNode) {
+      try {
+        this.wsolaNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.wsolaNode = null;
+    }
     this.buffer = null;
     this.revScratchBuf = null;
     this.safetyLoopBuf = null;

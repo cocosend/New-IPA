@@ -5,7 +5,7 @@
  * - Single-pass unified DSP analysis (BPM/Beatgrid, Camelot Key, ITU-R BS.1770-4 LUFS,
  *   4x True Peak, 960-bin 3-band spectral waveform, phrase & structure segments).
  * - Dead full-file WAV decoding was removed in favor of 2 MB streaming decode
- *   (`wavStreamDecoder.ts`), eliminating 2.5x RAM spikes on mobile browsers.
+ *   (`StreamingWavDecoder.ts`), eliminating 2.5x RAM spikes on mobile browsers.
  */
 
 import {
@@ -61,10 +61,13 @@ self.onmessage = (event: MessageEvent<AnalysisWorkerRequest>) => {
   const msg = event.data;
   if (!msg || msg.type !== 'analyze-pcm') return;
 
+  let ch0: Float32Array | null = msg.ch0;
+  let ch1: Float32Array | null = msg.ch1 ?? ch0;
   try {
-    const ch0 = msg.ch0;
-    const ch1 = msg.ch1 ?? ch0;
     const analysis = runUnifiedTrackAnalysis(ch0, ch1, msg.sampleRate, msg.durationSec);
+    // Explicitly release transferred PCM buffers before posting result back
+    ch0 = null;
+    ch1 = null;
     const transfers = collectSpectralTransferables(analysis);
     const res: AnalyzePcmResponse = {
       type: 'analyze-pcm-result',
@@ -74,6 +77,8 @@ self.onmessage = (event: MessageEvent<AnalysisWorkerRequest>) => {
     };
     (self as unknown as WorkerPostMessageScope).postMessage(res, transfers);
   } catch (err) {
+    ch0 = null;
+    ch1 = null;
     const fail: AnalyzePcmResponse = {
       type: 'analyze-pcm-result',
       requestId: msg.requestId,

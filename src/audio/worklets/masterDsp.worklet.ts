@@ -1,14 +1,19 @@
 /**
- * ARTSS DJ CREATOR — ESM AudioWorkletProcessor: Studio Master Bus
+ * ARTSS DJ CREATOR — ESM AudioWorkletProcessor: Studio Master Bus + iOS Background Heartbeat
  *
  * Strictly zero heap allocations inside `process()`:
  * 1. Delegates all DSP to preallocated `MasterBusDspCore`:
  *    - Soft Bus Glue Compressor (12ms attack / 145ms club release)
  *    - C1-smooth Soft-Knee Analog Club Saturator (tanh/cubic upper-peak glue)
  *    - 3.0 ms Monotonic Lookahead True-Peak Limiter (-0.5 dBFS ceiling, 4x Hermite ISP, pump-free dual release)
- * 2. Reuses a single preallocated telemetry message object (`meterMsg`) + params scratch object
+ * 2. Step 10 AudioWorklet Quantum Heartbeat (0 heap allocations):
+ *    - Integer 128-sample quantum counter inside `process()`.
+ *    - Emits reusable scalar `{ type: 'hb', tick, audioTime, intervalMs }` every
+ *      8 quanta (21.33 ms @ 48 kHz) or 7 quanta (20.32 ms @ 44.1 kHz).
+ *    - Immune to iOS WebKit 1 Hz background timer throttling.
+ * 3. Reuses a single preallocated telemetry message object (`meterMsg`) + params scratch object
  *    so steady-state `process()` creates 0 GC objects on the realtime audio thread.
- * 3. Optional Int16 TPDF-dithered streaming capture for live WAV recording.
+ * 4. Optional Int16 TPDF-dithered streaming capture for live WAV recording.
  */
 
 import {
@@ -16,6 +21,10 @@ import {
   MasterBusDspCore,
   type MasterBlockMetrics,
 } from '../dsp/masterBusDsp';
+import {
+  computeHeartbeatIntervalMs,
+  computeHeartbeatQuanta,
+} from '../dsp/workletHeartbeat';
 
 interface AudioParamDescriptor {
   readonly name: string;
@@ -41,6 +50,7 @@ declare function registerProcessor(
 ): void;
 
 declare const sampleRate: number;
+declare const currentTime: number;
 
 interface WorkletControlMsg {
   type: 'rec-start' | 'rec-stop';
@@ -48,8 +58,30 @@ interface WorkletControlMsg {
 
 const REC_CHUNK_FRAMES = 4096;
 
-class ArtssMasterBusProcessor extends AudioWorkletProcessor {
+const BaseAudioWorkletProcessor: typeof AudioWorkletProcessor =
+  typeof AudioWorkletProcessor !== 'undefined'
+    ? AudioWorkletProcessor
+    : (class {
+        readonly port = {
+          onmessage: null,
+          postMessage: () => {},
+        } as unknown as MessagePort;
+      } as unknown as typeof AudioWorkletProcessor);
+
+export class ArtssMasterBusProcessor extends BaseAudioWorkletProcessor {
   private readonly dsp: MasterBusDspCore;
+
+  // Step 10 Zero-Allocation Quantum Heartbeat state
+  private readonly heartbeatQuanta: number;
+  private readonly heartbeatIntervalMs: number;
+  private quantumCounter = 0;
+  private heartbeatTick = 0;
+  private readonly heartbeatMsg = {
+    type: 'hb' as const,
+    tick: 0,
+    audioTime: 0,
+    intervalMs: 21.333333333333332,
+  };
 
   // Preallocated scratch structs for strictly zero-allocation process()
   private readonly paramsScratch = {
@@ -99,7 +131,11 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.dsp = new MasterBusDspCore(Math.max(8000, sampleRate || 44100));
+    const sr = Math.max(8000, typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000);
+    this.dsp = new MasterBusDspCore(sr);
+    this.heartbeatQuanta = computeHeartbeatQuanta(sr);
+    this.heartbeatIntervalMs = computeHeartbeatIntervalMs(sr);
+    this.heartbeatMsg.intervalMs = this.heartbeatIntervalMs;
 
     this.port.onmessage = (event: MessageEvent<WorkletControlMsg>) => {
       const msg = event.data;
@@ -113,6 +149,17 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
         this.recFrames = 0;
       }
     };
+  }
+
+  private tickQuantumHeartbeat(): void {
+    this.quantumCounter = (this.quantumCounter + 1) | 0;
+    if (this.quantumCounter >= this.heartbeatQuanta) {
+      this.quantumCounter = 0;
+      this.heartbeatTick = (this.heartbeatTick + 1) | 0;
+      this.heartbeatMsg.tick = this.heartbeatTick;
+      this.heartbeatMsg.audioTime = typeof currentTime === 'number' ? currentTime : 0;
+      this.port.postMessage(this.heartbeatMsg);
+    }
   }
 
   private nextDither(): number {
@@ -148,6 +195,10 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
     outputs: Float32Array[][],
     parameters: Record<string, Float32Array>
   ): boolean {
+    // Always advance the zero-allocation quantum Heartbeat so LookaheadScheduler
+    // remains locked to the iOS audio thread even across silent transitions/pauses.
+    this.tickQuantumHeartbeat();
+
     const input = inputs[0];
     const output = outputs[0];
     if (!output || output.length === 0) return true;
@@ -216,4 +267,8 @@ class ArtssMasterBusProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('artss-master-bus-processor', ArtssMasterBusProcessor);
+if (typeof registerProcessor === 'function') {
+  registerProcessor('artss-master-bus-processor', ArtssMasterBusProcessor);
+}
+
+export default '/assets/masterDsp.worklet.js';

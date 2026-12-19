@@ -17,6 +17,8 @@ import {
   DeckId,
   EngineState,
   FxCategory,
+  JogFeelPreset,
+  KeyLockMode,
   MasterSoundProfile,
   SpectralWaveformData,
   StemName,
@@ -29,7 +31,9 @@ import {
 import { performanceGuard, type PerformanceTier } from '../core/PerformanceGuard';
 import { TelemetrySlot, type ReadonlyTelemetryView } from '../core/telemetry';
 import { AudioCore, type AudioCoreDiagnostics } from './AudioCore';
-import type { LookaheadWindow } from './LookaheadScheduler';
+import type { NativeRecorderSinkFactory, RecorderDiagnostics } from './LiveSetRecorder';
+import type { RecorderBitDepth } from './dsp/wavRecorderFormat';
+import type { LookaheadWindow, SchedulerClockSource } from './LookaheadScheduler';
 import {
   normalizeLufsGainDb,
   type UnifiedTrackAnalysis,
@@ -46,8 +50,142 @@ import {
 import { computeSingleTrackPhraseCues } from '../automix/PhraseCuePlanner';
 import { sortQueueSmartOrder } from '../automix/SmartQueueSorter';
 
+export interface EngineSkinDiagnostics {
+  readonly activeBitmaps: number;
+  readonly estimatedVramMb: number;
+  readonly targetResolution: 0 | 384 | 512;
+  readonly deckASource: 'preset' | 'track_artwork' | 'custom_image' | 'minimal_ring';
+  readonly deckBSource: 'preset' | 'track_artwork' | 'custom_image' | 'minimal_ring';
+  readonly deferredDecodes: number;
+  readonly cacheEntries: number;
+  readonly cacheBytes: number;
+  readonly storageBackend: 'indexeddb' | 'native' | 'memory';
+}
+
+export interface EngineJogDiagnostics {
+  readonly jogOverlayVramMb: number;
+  readonly jogActiveTouch: { readonly A: boolean; readonly B: boolean };
+}
+
+export interface EngineHapticsDiagnostics {
+  readonly enabled: boolean;
+  readonly backend: 'native' | 'noop';
+  readonly preparedCount: number;
+  readonly impactCount: number;
+  readonly suppressedCount: number;
+}
+
+export interface EngineGpuProfileDiagnostics {
+  readonly platformClass: 'iphone' | 'ipad' | 'android' | 'desktop';
+  readonly ambientDpr: number;
+  readonly ambientVramMb: number;
+  readonly proMotionBoostEligible: boolean;
+  readonly proMotionBoostActive: boolean;
+  readonly offscreenJogActive: boolean;
+}
+
+export interface EngineNativeBridgeDiagnostics {
+  readonly isNativePlatform: boolean;
+  readonly platform: string;
+  readonly audioSessionState: string;
+  readonly audioSessionApiAvailable: boolean;
+  readonly nativeIpcCount: number;
+  readonly interruptionsHandled: number;
+  readonly routeChangesHandled: number;
+  readonly mediaSessionActive: boolean;
+  readonly mediaArtworkBytes: number;
+  readonly crateFolderLinked: boolean;
+  readonly crateTrackCount: number;
+  readonly nativeSkinStoreActive: boolean;
+  readonly nativeRecorderSinkActive: boolean;
+  readonly sessionHydrated: boolean;
+  readonly sessionSaveCount: number;
+}
+
+export const STRICT_WEBCONTENT_BUDGET_MB = 255;
+
+export interface EngineMemoryBudgetDiagnostics {
+  readonly audioBuffersMb: number;
+  readonly streamingScratchMb: number;
+  readonly analysisBufferMb: number;
+  readonly workletDspMb: number;
+  readonly jogSkinsMb: number;
+  readonly jogOverlayMb: number;
+  readonly ambientCanvasMb: number;
+  readonly totalEstimatedWebContentMb: number;
+  readonly strictModeBudgetMb: number;
+  readonly withinStrictBudget: boolean;
+}
+
+export function computeWebContentMemoryBudget(input: {
+  readonly audioBuffersMb: number;
+  readonly streamingScratchMb: number;
+  readonly analysisBufferMb: number;
+  readonly wsolaMemoryKb: number;
+  readonly recorderPoolMemoryKb: number;
+  readonly masterAndDelayDspMb?: number;
+  readonly jogSkinsMb: number;
+  readonly jogOverlayMb: number;
+  readonly ambientCanvasMb: number;
+  readonly strictModeBudgetMb?: number;
+}): EngineMemoryBudgetDiagnostics {
+  const safe = (v: number): number => (Number.isFinite(v) && v > 0 ? v : 0);
+  const round2 = (v: number): number => Number(v.toFixed(2));
+  const audioBuffersMb = round2(safe(input.audioBuffersMb));
+  const streamingScratchMb = round2(safe(input.streamingScratchMb));
+  const analysisBufferMb = round2(safe(input.analysisBufferMb));
+  const workletDspMb = round2(
+    safe(input.wsolaMemoryKb) / 1024 +
+      safe(input.recorderPoolMemoryKb) / 1024 +
+      safe(input.masterAndDelayDspMb ?? 2.0)
+  );
+  const jogSkinsMb = round2(safe(input.jogSkinsMb));
+  const jogOverlayMb = round2(safe(input.jogOverlayMb));
+  const ambientCanvasMb = round2(safe(input.ambientCanvasMb));
+  const totalEstimatedWebContentMb = round2(
+    audioBuffersMb +
+      streamingScratchMb +
+      analysisBufferMb +
+      workletDspMb +
+      jogSkinsMb +
+      jogOverlayMb +
+      ambientCanvasMb
+  );
+  const strictModeBudgetMb = input.strictModeBudgetMb ?? STRICT_WEBCONTENT_BUDGET_MB;
+  return {
+    audioBuffersMb,
+    streamingScratchMb,
+    analysisBufferMb,
+    workletDspMb,
+    jogSkinsMb,
+    jogOverlayMb,
+    ambientCanvasMb,
+    totalEstimatedWebContentMb,
+    strictModeBudgetMb,
+    withinStrictBudget: totalEstimatedWebContentMb <= strictModeBudgetMb,
+  };
+}
+
 export interface EngineDiagnostics {
   readonly audioCore: AudioCoreDiagnostics;
+  readonly clockSource: SchedulerClockSource;
+  readonly heartbeatIntervalMs: number;
+  readonly lookaheadHorizonMs: number;
+  readonly audioRecoveryCount: number;
+  readonly needsAudioGestureUnlock: boolean;
+  readonly keyLockMode: KeyLockMode;
+  readonly wsolaActiveDecks: { readonly A: boolean; readonly B: boolean };
+  readonly wsolaLatencyMs: number;
+  readonly wsolaMemoryKb: number;
+  readonly recorder: RecorderDiagnostics;
+  readonly skins: EngineSkinDiagnostics;
+  readonly jogFeel: JogFeelPreset;
+  readonly jogOverlayVramMb: number;
+  readonly jogActiveTouch: { readonly A: boolean; readonly B: boolean };
+  readonly haptics: EngineHapticsDiagnostics;
+  readonly gpuProfile: EngineGpuProfileDiagnostics;
+  readonly nativeBridge: EngineNativeBridgeDiagnostics;
+  readonly memoryBudget: EngineMemoryBudgetDiagnostics;
   readonly transitionEpoch: number;
   readonly autoMixFsmState: string;
   readonly performanceTier: PerformanceTier;
@@ -61,6 +199,18 @@ export interface EngineDiagnostics {
   readonly waveformCacheSurfaces: number;
   readonly visibleSurfaceCount: number;
 }
+
+const DEFAULT_SKIN_DIAGNOSTICS: EngineSkinDiagnostics = {
+  activeBitmaps: 0,
+  estimatedVramMb: 0,
+  targetResolution: 512,
+  deckASource: 'minimal_ring',
+  deckBSource: 'minimal_ring',
+  deferredDecodes: 0,
+  cacheEntries: 0,
+  cacheBytes: 0,
+  storageBackend: 'memory',
+};
 
 const STEM_NAMES: readonly StemName[] = ['drums', 'bass', 'vocals', 'music'];
 
@@ -86,7 +236,8 @@ interface MacroSavedSnapshot {
 
 type TrackAnalyzedListener = (
   file: File,
-  meta: { format: string; bpm: number; key: string; duration: number }
+  meta: { format: string; bpm: number; key: string; duration: number },
+  deckId?: DeckId
 ) => void;
 
 const DECK_IDS: readonly DeckId[] = ['A', 'B'];
@@ -98,6 +249,12 @@ export class DjReleaseEngine {
   private readonly store: EngineStateStore;
 
   private readonly trackAnalyzedListeners = new Set<TrackAnalyzedListener>();
+  private skinDiagnosticsProvider: (() => EngineSkinDiagnostics) | null = null;
+  private jogDiagnosticsProvider: (() => EngineJogDiagnostics) | null = null;
+  private hapticsDiagnosticsProvider: (() => EngineHapticsDiagnostics) | null = null;
+  private gpuProfileDiagnosticsProvider: (() => EngineGpuProfileDiagnostics) | null = null;
+  private nativeBridgeDiagnosticsProvider: (() => EngineNativeBridgeDiagnostics) | null = null;
+  private readonly jogTouchStartTime: Record<DeckId, number> = { A: 0, B: 0 };
 
   private readonly spectralCache: Record<DeckId, SpectralWaveformData | null> = {
     A: null,
@@ -132,6 +289,9 @@ export class DjReleaseEngine {
 
   private unsubLookahead: (() => void) | null = null;
   private unsubContextRecovery: (() => void) | null = null;
+  private unsubGestureUnlockState: (() => void) | null = null;
+  private unsubRecorderState: (() => void) | null = null;
+  private lastEcoKeyLockBypass = false;
 
   constructor() {
     this.core = new AudioCore();
@@ -274,7 +434,7 @@ export class DjReleaseEngine {
     // Bind LookaheadScheduler clock (strictly AudioContext.currentTime driven, zero rAF!)
     this.unsubLookahead = this.core.onLookahead((win) => this.onLookaheadWindow(win));
 
-    // Realign clocks & resync UI smoothly when iOS Safari recovers from 'interrupted' / 'suspended'
+    // Realign clocks & resync UI smoothly when iOS Safari recovers from 'interrupted' / 'suspended' / frozen currentTime
     this.unsubContextRecovery = this.core.onContextRecovery(() => {
       const now = this.core.getCurrentAudioTime();
       for (const id of DECK_IDS) {
@@ -285,8 +445,37 @@ export class DjReleaseEngine {
           this.updateDeckBeatPhase(id);
         }
       }
+      this._state.needsAudioGestureUnlock = this.core.getNeedsAudioGestureUnlock();
       this.notify();
     });
+
+    this.unsubGestureUnlockState = this.core.onGestureUnlockStateChange((needed) => {
+      this._state.needsAudioGestureUnlock = needed;
+      this.notify();
+    });
+
+    this.unsubRecorderState = this.core.onRecorderStateChange((snap) => {
+      const r = this._state.recorder;
+      r.isRecording = snap.state === 'recording';
+      r.state = snap.state;
+      r.bitDepth = snap.bitDepth;
+      r.backend = snap.backend;
+      r.chunksWritten = snap.chunksWritten;
+      r.droppedChunks = snap.droppedChunks;
+      r.bytesWritten = snap.bytesWritten;
+      r.durationSec = snap.durationSec;
+      r.poolMemoryKb = snap.poolMemoryKb;
+      r.hasRecoveredFile = snap.hasRecoveredFile;
+      r.recoveredFileName = snap.recoveredFileName;
+      r.recoveredBytes = snap.recoveredBytes;
+      r.errorMessage = snap.errorMessage;
+      r.limitReason = snap.limitReason;
+      r.pendingFileName = snap.pendingFileName;
+      this.notify();
+    });
+
+    // Check OPFS for any unfinished checkpointed WAV left after a previous tab reload/crash
+    this.core.probeRecoveredRecording();
   }
 
   private get _state(): EngineState {
@@ -320,10 +509,120 @@ export class DjReleaseEngine {
    * exposes scheduler jitter, active WAV RAM buffers, transitionEpoch, AudioContext state,
    * EMA frame time, renderWorkMs, domWritesPerSec, activeDpr, and automatic PerformanceGuard tier.
    */
+  public registerSkinDiagnosticsProvider(provider: (() => EngineSkinDiagnostics) | null): void {
+    this.skinDiagnosticsProvider = provider;
+  }
+
+  public registerJogDiagnosticsProvider(provider: (() => EngineJogDiagnostics) | null): void {
+    this.jogDiagnosticsProvider = provider;
+  }
+
+  public registerHapticsDiagnosticsProvider(
+    provider: (() => EngineHapticsDiagnostics) | null
+  ): void {
+    this.hapticsDiagnosticsProvider = provider;
+  }
+
+  public registerGpuProfileDiagnosticsProvider(
+    provider: (() => EngineGpuProfileDiagnostics) | null
+  ): void {
+    this.gpuProfileDiagnosticsProvider = provider;
+  }
+
+  public registerNativeBridgeDiagnosticsProvider(
+    provider: (() => EngineNativeBridgeDiagnostics) | null
+  ): void {
+    this.nativeBridgeDiagnosticsProvider = provider;
+  }
+
+  public registerNativeRecorderSinkFactory(factory: NativeRecorderSinkFactory | null): void {
+    this.core.liveRecorder.registerNativeSinkFactory(factory);
+  }
+
+  public setHapticsEnabled(enabled: boolean): void {
+    if (this._state.hapticsEnabled === enabled) return;
+    this._state.hapticsEnabled = enabled;
+    this.notify();
+  }
+
   public getDiagnostics(): Readonly<EngineDiagnostics> {
     const workMs = Number(performanceGuard.renderWorkMs.toFixed(2));
+    const coreDiag = this.core.getDiagnostics();
+    const skins = this.skinDiagnosticsProvider
+      ? this.skinDiagnosticsProvider()
+      : DEFAULT_SKIN_DIAGNOSTICS;
+    const jog = this.jogDiagnosticsProvider
+      ? this.jogDiagnosticsProvider()
+      : { jogOverlayVramMb: 0, jogActiveTouch: { A: false, B: false } };
+    const haptics = this.hapticsDiagnosticsProvider
+      ? this.hapticsDiagnosticsProvider()
+      : {
+          enabled: this._state.hapticsEnabled,
+          backend: 'noop' as const,
+          preparedCount: 0,
+          impactCount: 0,
+          suppressedCount: 0,
+        };
+    const gpuProfile = this.gpuProfileDiagnosticsProvider
+      ? this.gpuProfileDiagnosticsProvider()
+      : {
+          platformClass: 'desktop' as const,
+          ambientDpr: 1,
+          ambientVramMb: 0,
+          proMotionBoostEligible: false,
+          proMotionBoostActive: false,
+          offscreenJogActive: false,
+        };
+    const nativeBridge = this.nativeBridgeDiagnosticsProvider
+      ? this.nativeBridgeDiagnosticsProvider()
+      : {
+          isNativePlatform: false,
+          platform: 'web',
+          audioSessionState: 'ambient_parked',
+          audioSessionApiAvailable: false,
+          nativeIpcCount: 0,
+          interruptionsHandled: 0,
+          routeChangesHandled: 0,
+          mediaSessionActive: false,
+          mediaArtworkBytes: 0,
+          crateFolderLinked: false,
+          crateTrackCount: 0,
+          nativeSkinStoreActive: false,
+          nativeRecorderSinkActive: false,
+          sessionHydrated: false,
+          sessionSaveCount: 0,
+        };
+    const memoryBudget = computeWebContentMemoryBudget({
+      audioBuffersMb: coreDiag.wavPool.totalMegabytes,
+      streamingScratchMb: 4.0,
+      analysisBufferMb: 17.66,
+      wsolaMemoryKb: coreDiag.wsolaMemoryKb,
+      recorderPoolMemoryKb: coreDiag.recorder.poolMemoryKb,
+      masterAndDelayDspMb: 2.0,
+      jogSkinsMb: skins.estimatedVramMb,
+      jogOverlayMb: jog.jogOverlayVramMb,
+      ambientCanvasMb: gpuProfile.ambientVramMb,
+    });
     return {
-      audioCore: this.core.getDiagnostics(),
+      audioCore: coreDiag,
+      clockSource: coreDiag.clockSource,
+      heartbeatIntervalMs: coreDiag.heartbeatIntervalMs,
+      lookaheadHorizonMs: coreDiag.lookaheadHorizonMs,
+      audioRecoveryCount: coreDiag.audioRecoveryCount,
+      needsAudioGestureUnlock: coreDiag.needsAudioGestureUnlock,
+      keyLockMode: coreDiag.keyLockMode,
+      wsolaActiveDecks: coreDiag.wsolaActiveDecks,
+      wsolaLatencyMs: coreDiag.wsolaLatencyMs,
+      wsolaMemoryKb: coreDiag.wsolaMemoryKb,
+      recorder: coreDiag.recorder,
+      skins,
+      jogFeel: this._state.jogFeel,
+      jogOverlayVramMb: jog.jogOverlayVramMb,
+      jogActiveTouch: jog.jogActiveTouch,
+      haptics,
+      gpuProfile,
+      nativeBridge,
+      memoryBudget,
       transitionEpoch: this.director.getTransitionEpoch(),
       autoMixFsmState: this.director.getFsmState(),
       performanceTier: performanceGuard.tier,
@@ -354,10 +653,11 @@ export class DjReleaseEngine {
 
   private emitTrackAnalyzed(
     file: File,
-    meta: { format: string; bpm: number; key: string; duration: number }
+    meta: { format: string; bpm: number; key: string; duration: number },
+    deckId?: DeckId
   ): void {
     for (const cb of this.trackAnalyzedListeners) {
-      cb(file, meta);
+      cb(file, meta, deckId);
     }
   }
 
@@ -366,6 +666,9 @@ export class DjReleaseEngine {
     this._state.audioReady = true;
     this.applyCrossfaderToCore();
     this.core.setMasterSoundProfile(this._state.masterSoundProfile);
+    this.core.setKeyLockMode(this._state.keyLockMode);
+    this.lastEcoKeyLockBypass = performanceGuard.tier === 'eco';
+    this.core.setKeyLockEcoBypass(this.lastEcoKeyLockBypass);
     for (const id of ['A', 'B'] as const) {
       this.syncAllDeckParamsToCore(id);
     }
@@ -645,21 +948,32 @@ export class DjReleaseEngine {
 
   // ---- Jog Platter, Needle Drop, Hot Cues, Loops, BeatJump, Slip Mode ----
 
+  public setJogFeelPreset(preset: JogFeelPreset): void {
+    if (this._state.jogFeel === preset) return;
+    this._state.jogFeel = preset;
+    this.notify();
+  }
+
   public beginJogTouch(deckId: DeckId): void {
     const deck = this._state.decks[deckId];
     if (!deck.hasTrack) return;
     this.core.unlockForMobileGesture();
     this.jogTouchActive[deckId] = true;
     this.jogWasPlaying[deckId] = deck.isPlaying;
+    this.jogTouchStartTime[deckId] = deck.currentTime;
     if (deck.slipMode && deck.isPlaying) {
       deck.slipAnchorTime = deck.currentTime;
     }
     const ch = this.core.getDeckChannel(deckId);
+    // Engage WSOLA scratch-bypass with 12ms anti-click ramp so vinyl scratch sounds natural
+    ch?.setWsolaScratchBypass(true, 0.012);
     if (deck.isPlaying) {
       if (ch) deck.currentTime = ch.pausePlayback();
+      this.jogTouchStartTime[deckId] = deck.currentTime;
       this.store.transitionDeck(deckId, 'STOPPED');
     } else {
       ch?.stopScratch();
+      ch?.setWsolaScratchBypass(true, 0.012);
     }
   }
 
@@ -684,20 +998,37 @@ export class DjReleaseEngine {
   public releaseJog(deckId: DeckId): void {
     const deck = this._state.decks[deckId];
     const wasPlaying = this.jogWasPlaying[deckId];
+    const startSec = this.jogTouchStartTime[deckId];
     this.jogTouchActive[deckId] = false;
     this.jogWasPlaying[deckId] = false;
     deck.jogVelocityDegSec = 0;
-    this.core.getDeckChannel(deckId)?.stopScratch();
+    const ch = this.core.getDeckChannel(deckId);
+    ch?.stopScratch();
+    ch?.setWsolaScratchBypass(false, 0.012);
     if (!deck.hasTrack) return;
 
     if (deck.slipMode && wasPlaying) {
       deck.currentTime = clamp(deck.slipAnchorTime, 0, Math.max(0, deck.duration - 0.05));
     }
-    this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
+    // Notify AutoMixDirector ONLY on real positional displacement (avoids spurious FSM aborts on tap/hold)
+    if (Math.abs(deck.currentTime - startSec) > 0.02) {
+      this.director.handleManualSeek(deckId, deck.currentTime, this._state.mixAuto);
+    }
     if (wasPlaying) {
       void this.playDeck(deckId);
     } else {
       this.notify();
+    }
+  }
+
+  public setJogRimBend(deckId: DeckId, bendRatio: number): void {
+    const deck = this._state.decks[deckId];
+    if (!deck.hasTrack) return;
+    const maxBend = this._state.jogFeel === 'LIGHT' ? 0.08 : this._state.jogFeel === 'HEAVY' ? 0.045 : 0.06;
+    const safeBend = clamp(Number.isFinite(bendRatio) ? bendRatio : 0, -maxBend, maxBend);
+    this.rimBendRatio[deckId] = safeBend;
+    if (deck.isPlaying) {
+      this.core.getDeckChannel(deckId)?.setPlaybackRate(this.getEffectiveRate(deckId), undefined, 0.012);
     }
   }
 
@@ -706,7 +1037,8 @@ export class DjReleaseEngine {
     if (!deck.hasTrack) return;
     if (deck.isPlaying) {
       const vel = deltaDeg / Math.max(0.004, dtSec);
-      this.rimBendRatio[deckId] = clamp(vel / 1800, -0.08, 0.08);
+      const maxBend = this._state.jogFeel === 'LIGHT' ? 0.08 : this._state.jogFeel === 'HEAVY' ? 0.045 : 0.06;
+      this.rimBendRatio[deckId] = clamp(vel / 1800, -maxBend, maxBend);
       this.core.getDeckChannel(deckId)?.setPlaybackRate(this.getEffectiveRate(deckId), undefined, 0.012);
     } else {
       this.core.unlockForMobileGesture();
@@ -1089,6 +1421,18 @@ export class DjReleaseEngine {
     this.notify();
   }
 
+  public setKeyLockMode(mode: KeyLockMode): void {
+    this._state.keyLockMode = mode;
+    this.core.setKeyLockMode(mode);
+    this.notify();
+  }
+
+  public toggleKeyLockMode(): KeyLockMode {
+    const next: KeyLockMode = this._state.keyLockMode === 'AUTO' ? 'OFF' : 'AUTO';
+    this.setKeyLockMode(next);
+    return next;
+  }
+
   // ---- Performance FX & Instant Macros ----
 
   private fxCategoryFor(fx: ActiveFxName): FxCategory {
@@ -1222,6 +1566,7 @@ export class DjReleaseEngine {
     this.setDeckFilter(deckId, 0.5, true);
     this.core.getDeckChannel(deckId)?.setDelaySend(0);
     this.core.getDeckChannel(deckId)?.setReverbSend(0);
+    this.core.getDeckChannel(deckId)?.setWsolaAutoWetOverride(null);
     this.resetDeckStems(deckId, true);
   }
 
@@ -1394,12 +1739,16 @@ export class DjReleaseEngine {
       this.resetDeckTransitionDsp(deckId);
       this.refreshHarmonicLabels();
 
-      this.emitTrackAnalyzed(file, {
-        format: ext,
-        bpm: analysis.bpm,
-        key: analysis.camelotKey,
-        duration: buffer.duration,
-      });
+      this.emitTrackAnalyzed(
+        file,
+        {
+          format: ext,
+          bpm: analysis.bpm,
+          key: analysis.camelotKey,
+          duration: buffer.duration,
+        },
+        deckId
+      );
 
       this.notify();
       return true;
@@ -1838,25 +2187,29 @@ export class DjReleaseEngine {
     }));
   }
 
-  // ---- Int16 Worklet Master Recorder ----
+  // ---- Lossless Streaming Live Set Recorder (16/24-bit PCM WAV -> OPFS) ----
+
+  public setRecorderBitDepth(bitDepth: RecorderBitDepth): boolean {
+    return this.core.setRecorderBitDepth(bitDepth);
+  }
 
   public async startMasterRecording(): Promise<boolean> {
     await this.initAudio();
     if (this._state.recorder.isRecording) return false;
-    const ok = this.core.startMasterRecording();
-    if (!ok) return false;
-    this._state.recorder.isRecording = true;
-    this._state.recorder.durationSec = 0;
-    this.notify();
-    return true;
+    return this.core.startMasterRecording();
   }
 
   public async stopMasterRecording(): Promise<Blob | null> {
     if (!this._state.recorder.isRecording) return null;
-    this._state.recorder.isRecording = false;
-    const blob = await this.core.stopMasterRecording();
-    this.notify();
-    return blob;
+    return this.core.stopMasterRecording();
+  }
+
+  public async takePendingRecordingExport(): Promise<{ file: File | Blob; filename: string } | null> {
+    return this.core.takePendingRecordingExport();
+  }
+
+  public discardPendingRecording(): void {
+    this.core.discardPendingRecording();
   }
 
   // ---- LookaheadScheduler Pass (Strictly AudioContext.currentTime Clocked — Zero rAF!) ----
@@ -1881,6 +2234,13 @@ export class DjReleaseEngine {
   private onLookaheadWindow(win: LookaheadWindow): void {
     const dt = win.audioDt;
     let structuralChange = false;
+
+    // 0. Sync PerformanceGuard eco tier -> dual-deck 0-delay WSOLA bypass (15 ms ramp, zero alloc)
+    const isEcoTier = performanceGuard.tier === 'eco';
+    if (isEcoTier !== this.lastEcoKeyLockBypass) {
+      this.lastEcoKeyLockBypass = isEcoTier;
+      this.core.setKeyLockEcoBypass(isEcoTier);
+    }
 
     // 1. Sample-anchored deck playhead, brake ramp, slip anchor & jog angle
     for (let i = 0; i < DECK_IDS.length; i++) {
@@ -2037,6 +2397,10 @@ export class DjReleaseEngine {
     this.unsubLookahead = null;
     this.unsubContextRecovery?.();
     this.unsubContextRecovery = null;
+    this.unsubGestureUnlockState?.();
+    this.unsubGestureUnlockState = null;
+    this.unsubRecorderState?.();
+    this.unsubRecorderState = null;
     this.director.dispose();
     this.autoSetSessionSeq++;
     this.autoSetPreloadSeq++;
