@@ -3,16 +3,57 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const DISABLED_WS_CLIENT_STUB = `
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined') return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    if (style.parentNode) style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+const BaseEl = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
+export class ErrorOverlay extends BaseEl {}
+`;
+
 function safeDisabledWsClientPlugin(): Plugin {
   return {
     name: 'safe-disabled-ws-client',
     apply: 'serve',
-    transform(code, id) {
+    enforce: 'pre',
+    transform(_code, id) {
       if (id.includes('/vite/dist/client/client.mjs') || id.endsWith('/@vite/client')) {
-        return code.replace(
-          'ws.send(JSON.stringify(data));',
-          'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));'
-        );
+        return { code: DISABLED_WS_CLIENT_STUB, map: null };
       }
       return null;
     },
@@ -127,12 +168,14 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 3000,
+    allowedHosts: true,
     hmr: false,
     ws: false,
   },
   preview: {
     host: '0.0.0.0',
     port: 3000,
+    allowedHosts: true,
   },
   build: {
     // Strictly prevent AudioWorklet / Worker scripts from ever being inlined into data: URLs
