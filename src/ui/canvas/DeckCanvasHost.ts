@@ -726,6 +726,33 @@ export class DeckCanvasHost {
     return this.updateTransportAnchor(anchor, force);
   }
 
+  /**
+   * Immediately updates interactive touch/bend state so the render loop wakes
+   * instantaneously during scratch/bend even when the deck is paused.
+   */
+  setInteracting(
+    interacting: boolean,
+    opts?: {
+      readonly isTouchingPlatter?: boolean;
+      readonly isRimBending?: boolean;
+      readonly jogVisualOffsetRad?: number;
+    }
+  ): void {
+    if (this.disposed) return;
+    const isInteracting = Boolean(interacting);
+    const nextAnchor: TransportRenderAnchor = {
+      ...this.anchor,
+      isInteracting,
+      isTouchingPlatter: isInteracting ? Boolean(opts?.isTouchingPlatter ?? true) : false,
+      isRimBending: isInteracting ? Boolean(opts?.isRimBending ?? false) : false,
+      jogVisualOffsetRad:
+        opts?.jogVisualOffsetRad !== undefined && Number.isFinite(opts.jogVisualOffsetRad)
+          ? opts.jogVisualOffsetRad
+          : this.anchor.jogVisualOffsetRad,
+    };
+    this.updateTransportAnchor(nextAnchor, true);
+  }
+
   getMode(): CanvasRenderMode {
     return this.mode;
   }

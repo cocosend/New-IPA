@@ -37,8 +37,10 @@ export interface PhraseCandidate {
   readonly chromaRepeatScore: number;
 }
 
+export type PhraseSlotIndex = 0 | 1 | 2 | 3;
+
 export interface PhraseSlot {
-  readonly slotIndex: 0 | 1 | 2 | 3;
+  readonly slotIndex: PhraseSlotIndex;
   readonly archetype: PhraseArchetype;
   readonly label: PhraseArchetypeLabel;
   readonly startSec: number;
@@ -53,6 +55,15 @@ export interface PhraseSlot {
   readonly triggerMode: PhraseTriggerMode;
   readonly state: PhraseSlotState;
   readonly alternatives: readonly PhraseCandidate[];
+  readonly activeAlternativeIndex?: number;
+  readonly loop?: boolean;
+  readonly queuedTargetCtxTime?: number | null;
+  readonly playingStartedCtxTime?: number | null;
+  readonly playingDurationSec?: number;
+  readonly sourceTrackId?: string | null;
+  readonly sourceBpm?: number;
+  readonly sourceDurationSec?: number;
+  readonly sourceBeatOffsetSec?: number;
 }
 
 export const MIR_ANALYSIS_SCHEMA_VERSION = 1;

@@ -215,9 +215,20 @@ export type PointerControlId =
   | `jog:${DeckId}`
   | `eq:${DeckId}:${EqBand}`
   | `eq-kill:${DeckId}:${EqBand}`
+  | `eq-mode:${DeckId}`
   | `fader:${DeckId}`
   | `pitch:${DeckId}`
   | `phrase:${DeckId}:${0 | 1 | 2 | 3}`
+  | `phrase-pad:${DeckId}:${0 | 1 | 2 | 3}`
+  | `phrase-pin:${DeckId}:${0 | 1 | 2 | 3}`
+  | `phrase-alt:${DeckId}:${0 | 1 | 2 | 3}`
+  | `phrase-nudge:${DeckId}:${0 | 1 | 2 | 3}:${'prev' | 'next'}`
+  | `phrase-len:${DeckId}:${0 | 1 | 2 | 3}:${2 | 4 | 8}`
+  | `phrase-mode:${DeckId}:${0 | 1 | 2 | 3}`
+  | `phrase-loop:${DeckId}:${0 | 1 | 2 | 3}`
+  | `quantize:${QuantizeDivision}`
+  | 'phrase-ducking'
+  | 'phrase-sub-protect'
   | 'crossfader';
 
 export type HapticEventType =

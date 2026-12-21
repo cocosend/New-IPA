@@ -1,0 +1,262 @@
+/*
+ * ARTSS DJ CREATOR — Obsidian Auto-Phrase Pads & Quantize Bar Styles (Step 12 of 15)
+ *
+ * Strict Obsidian Hardware Minimalism (#0A0A0C / #131317):
+ *  - Compact 2x2 pad grid tuned for iPhone 375–390 px (min-height >= 56px per pad)
+ *  - GPU-composited progress fill strictly via transform: scaleX(var(--pad-progress, 0))
+ *  - Zero heavy blur layers, zero colored dev skins, WCAG 2.1 AA artwork accent inheritance
+ */
+
+.obsidian-phrases-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--obsidian-gap-sm, 8px);
+  width: 100%;
+  background: var(--obsidian-bg-base, #0A0A0C);
+  color: var(--obsidian-text-primary, #F2F2F5);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Compact Quantize & Bus Settings Bar */
+.obsidian-quantize-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--obsidian-bg-surface, #131317);
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  border-radius: var(--obsidian-radius-md, 10px);
+  font-family: var(--obsidian-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.obsidian-quantize-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.obsidian-quantize-btn,
+.obsidian-bus-btn {
+  appearance: none;
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  background: var(--obsidian-bg-well, #070709);
+  color: var(--obsidian-text-secondary, #8E8E98);
+  border-radius: var(--obsidian-radius-sm, 6px);
+  min-height: 30px;
+  padding: 0 7px;
+  font-family: var(--obsidian-font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.obsidian-quantize-btn[data-active='true'],
+.obsidian-bus-btn[data-active='true'] {
+  background: var(--obsidian-bg-elevated, #1C1C22);
+  color: var(--obsidian-text-primary, #F2F2F5);
+  border-color: var(--obsidian-border-strong, rgba(255, 255, 255, 0.16));
+}
+
+.obsidian-pool-meter {
+  position: relative;
+  overflow: hidden;
+  padding: 3px 7px;
+  border-radius: var(--obsidian-radius-sm, 6px);
+  background: var(--obsidian-bg-well, #070709);
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  color: var(--obsidian-text-secondary, #8E8E98);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.obsidian-pool-meter::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--obsidian-signal-ok, #D6D6DC);
+  transform-origin: left center;
+  transform: scaleX(var(--pool-ratio, 0));
+  will-change: transform;
+  pointer-events: none;
+}
+
+.obsidian-pool-meter[data-near-limit='true'] {
+  color: var(--obsidian-signal-warn, #F0B45A);
+  border-color: var(--obsidian-signal-warn, #F0B45A);
+}
+
+.obsidian-pool-meter[data-near-limit='true']::after {
+  background: var(--obsidian-signal-warn, #F0B45A);
+}
+
+/* 2x2 Auto-Phrase Grid per Deck (iPhone 375–390 px ergonomics) */
+.obsidian-phrase-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--obsidian-gap-sm, 8px);
+  width: 100%;
+}
+
+.obsidian-phrase-grid[data-deck='A'] {
+  --phrase-deck-accent: var(--deck-a-accent, #E4E4E8);
+  --phrase-deck-accent-dim: var(--deck-a-accent-dim, rgba(228, 228, 232, 0.22));
+  --phrase-deck-on-accent: var(--deck-a-on-accent, #0A0A0C);
+}
+
+.obsidian-phrase-grid[data-deck='B'] {
+  --phrase-deck-accent: var(--deck-b-accent, #E4E4E8);
+  --phrase-deck-accent-dim: var(--deck-b-accent-dim, rgba(228, 228, 232, 0.22));
+  --phrase-deck-on-accent: var(--deck-b-on-accent, #0A0A0C);
+}
+
+.obsidian-phrase-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--obsidian-bg-surface, #131317);
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  border-radius: var(--obsidian-radius-md, 10px);
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* GPU-composited progress bar strictly via scaleX (zero layout reflow) */
+.obsidian-phrase-progress-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--phrase-deck-accent, #E4E4E8);
+  transform-origin: left center;
+  transform: scaleX(var(--pad-progress, 0));
+  will-change: transform;
+  pointer-events: none;
+}
+
+.obsidian-phrase-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  min-height: 56px;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.obsidian-phrase-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+}
+
+.obsidian-phrase-label {
+  font-family: var(--obsidian-font-sans, sans-serif);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--obsidian-text-primary, #F2F2F5);
+}
+
+.obsidian-phrase-meta {
+  font-family: var(--obsidian-font-mono, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--obsidian-text-secondary, #8E8E98);
+}
+
+/* Pad Lifecycle States */
+.obsidian-phrase-card[data-state='empty'] {
+  opacity: 0.48;
+}
+
+.obsidian-phrase-card[data-state='analyzing'] {
+  border-color: var(--obsidian-border-strong, rgba(255, 255, 255, 0.16));
+}
+
+.obsidian-phrase-card[data-state='ready'] {
+  border-color: var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+}
+
+.obsidian-phrase-card[data-state='queued'] {
+  border-color: var(--phrase-deck-accent, #E4E4E8);
+  background: var(--obsidian-bg-elevated, #1C1C22);
+}
+
+.obsidian-phrase-card[data-state='playing'] {
+  border-color: var(--phrase-deck-accent, #E4E4E8);
+  background: var(--obsidian-bg-elevated, #1C1C22);
+}
+
+.obsidian-phrase-card[data-state='playing'] .obsidian-phrase-label {
+  color: var(--phrase-deck-accent, #E4E4E8);
+}
+
+/* PIN Survival Indicator */
+.obsidian-phrase-card[data-pinned='true'] {
+  border-color: var(--phrase-deck-accent-dim, rgba(228, 228, 232, 0.22));
+}
+
+.obsidian-phrase-pin-badge {
+  font-family: var(--obsidian-font-mono, monospace);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--phrase-deck-accent, #E4E4E8);
+}
+
+/* Compact Micro Action Strip (PIN / ALT / -1B / +1B / 2B|4B|8B / GATE|LATCH) */
+.obsidian-phrase-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 6px 6px;
+  border-top: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  background: var(--obsidian-bg-well, #070709);
+}
+
+.obsidian-phrase-action-btn {
+  appearance: none;
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  background: var(--obsidian-bg-surface, #131317);
+  color: var(--obsidian-text-secondary, #8E8E98);
+  border-radius: 4px;
+  min-height: 24px;
+  padding: 0 5px;
+  font-family: var(--obsidian-font-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.obsidian-phrase-action-btn[data-active='true'] {
+  background: var(--phrase-deck-accent, #E4E4E8);
+  color: var(--phrase-deck-on-accent, #0A0A0C);
+  border-color: var(--phrase-deck-accent, #E4E4E8);
+}

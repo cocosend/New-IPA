@@ -104,6 +104,35 @@ export interface NativeHapticsPluginLike {
   isSupported(): Promise<{ supported?: boolean }>;
 }
 
+export type CapacitorHapticsImpactStyle = 'HEAVY' | 'MEDIUM' | 'LIGHT';
+
+export interface CapacitorHapticsPluginLike {
+  impact(options: { readonly style: CapacitorHapticsImpactStyle }): Promise<void> | void;
+  selectionStart(): Promise<void> | void;
+  selectionChanged(): Promise<void> | void;
+  selectionEnd(): Promise<void> | void;
+}
+
+/**
+ * Runtime accessor for `@capacitor/haptics` (`window.Capacitor?.Plugins?.Haptics`)
+ * with zero static npm imports so `package.json` / `bun.lock` remain untouched.
+ */
+export function getNativeHapticsPlugin(
+  cap?: CapacitorRuntimeLike | null
+): CapacitorHapticsPluginLike | null {
+  const raw = getCapacitorPlugin<Partial<CapacitorHapticsPluginLike>>('Haptics', cap);
+  if (
+    !raw ||
+    typeof raw.impact !== 'function' ||
+    typeof raw.selectionStart !== 'function' ||
+    typeof raw.selectionChanged !== 'function' ||
+    typeof raw.selectionEnd !== 'function'
+  ) {
+    return null;
+  }
+  return raw as CapacitorHapticsPluginLike;
+}
+
 export interface NativeCrateTrackItem {
   readonly id: string;
   readonly name: string;

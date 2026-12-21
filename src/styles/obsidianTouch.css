@@ -1,0 +1,75 @@
+/*
+ * ARTSS DJ CREATOR — Zero-Latency Multi-Touch Hardware Surface Rules (Step 11 of 15)
+ *
+ * Applied DIRECTLY to every interactive DJ control because `-webkit-touch-callout`
+ * does not reliably inherit across nested targets in iOS Safari / WKWebView.
+ */
+
+.dj-touch-surface {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+
+/* Ergonomic 44x44 pt minimum hardware hit target for instant EQ Kill buttons */
+.dj-kill-btn {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--obsidian-bg-elevated, #1C1C22);
+  color: var(--obsidian-text-primary, #F2F2F5);
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  border-radius: var(--obsidian-radius-sm, 6px);
+  font-family: var(--obsidian-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.dj-kill-btn[data-killed="true"] {
+  background: var(--obsidian-bg-well, #070709);
+  color: var(--obsidian-signal-clip, #EB5E55);
+  border-color: var(--obsidian-signal-clip, #EB5E55);
+}
+
+/* Precision vertical/horizontal fader hit corridor */
+.dj-fader-track {
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--obsidian-bg-well, #070709);
+  border: 1px solid var(--obsidian-border-hairline, rgba(255, 255, 255, 0.09));
+  border-radius: var(--obsidian-radius-sm, 6px);
+}
+
+/* Rotary EQ knob generous touch surface for 375–390 px iPhone screens */
+.dj-knob-hit {
+  position: relative;
+  min-width: 52px;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+
+/* Capacitive vinyl jog platter touch surface */
+.dj-jog-hit {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

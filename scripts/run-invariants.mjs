@@ -30,6 +30,8 @@ const SUITES = [
   'step20_08_mir_phrase_engine',
   'step20_09_canvas_engine',
   'step20_10_theme_artwork',
+  'step20_11_multitouch_haptics',
+  'step20_12_phrase_pads',
 ];
 
 const root = process.cwd();
