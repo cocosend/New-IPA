@@ -156,26 +156,26 @@ jobs:
             exit 1
           fi
 
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$GITHUB_WORKSPACE/release"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$GITHUB_WORKSPACE/release/ios"
           cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/App.app"
           rm -rf "$RUNNER_TEMP/ipa/Payload/App.app/_CodeSignature"
           (
             cd "$RUNNER_TEMP/ipa"
-            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa" Payload
+            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa" Payload
           )
-          IPA_KB="$(du -sk "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa" | awk '{print $1}')"
+          IPA_KB="$(du -sk "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa" | awk '{print $1}')"
           echo "Unsigned IPA size: ${IPA_KB} KB"
           if [ "$IPA_KB" -ge 25600 ]; then
             echo "ERROR: IPA exceeds 25 MB budget (${IPA_KB} KB)!"
             exit 1
           fi
-          shasum -a 256 "$GITHUB_WORKSPACE/release/ARTSS-DJ-CREATOR-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: ARTSS-DJ-CREATOR-unsigned-IPA
-          path: release/ARTSS-DJ-CREATOR-unsigned.ipa
+          path: release/ios/ARTSS-DJ-CREATOR-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
 
@@ -187,12 +187,12 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
           TAG="ios-v${VERSION}-${SHORT_SHA}"
-          NOTES="Unsigned iOS IPA (Wave 3, 17/17 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
+          NOTES="Unsigned iOS IPA (Wave 3, 29/29 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/ARTSS-DJ-CREATOR-unsigned.ipa --clobber
+            gh release upload "$TAG" release/ios/ARTSS-DJ-CREATOR-unsigned.ipa --clobber
           else
-            gh release create "$TAG" release/ARTSS-DJ-CREATOR-unsigned.ipa \
+            gh release create "$TAG" release/ios/ARTSS-DJ-CREATOR-unsigned.ipa \
               --target "$GITHUB_SHA" \
               --title "ARTSS DJ iOS ${VERSION} (${SHORT_SHA})" \
               --notes "$NOTES"

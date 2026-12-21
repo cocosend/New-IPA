@@ -12,5 +12,10 @@
     "backgroundColor": "#0A0A0C",
     "preferredContentMode": "mobile",
     "webContentsDebuggingEnabled": false
+  },
+  "android": {
+    "backgroundColor": "#0A0A0C",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
   }
 }
