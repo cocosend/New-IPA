@@ -552,7 +552,24 @@ function testRenderDietAndStaticHygiene(): void {
     }
   }
 
-  // dist/ size & preview asset exclusion check if dist/ exists
+  // Native Capacitor WKWebView Service Worker guard (prevent stale cached UI inside .ipa)
+  const pwaTxt = fs.readFileSync(path.join(root, 'src/ui/PwaManager.ts'), 'utf8');
+  assert.ok(
+    pwaTxt.includes('isCapacitorNativePlatform') && pwaTxt.includes("protocol === 'capacitor:'"),
+    'PwaManager must detect native Capacitor WebView (Capacitor.isNativePlatform or capacitor: protocol)'
+  );
+  assert.ok(
+    pwaTxt.includes('getRegistrations') && pwaTxt.includes('.unregister()'),
+    'PwaManager must unregister any stale Service Workers in native Capacitor WebView'
+  );
+
+  // CI workflow must verify final UI markers and remove sw.js from native iOS public bundle
+  const iosWfTxt = fs.readFileSync(path.join(root, '.github/workflows/ios-ipa-release.yml'), 'utf8');
+  assert.ok(iosWfTxt.includes('CREATOR_PRINT'), 'ios-ipa-release.yml must verify CREATOR_PRINT in built bundle');
+  assert.ok(iosWfTxt.includes('ВОЛНА'), 'ios-ipa-release.yml must verify Russian UI marker in built bundle');
+  assert.ok(iosWfTxt.includes('ios/App/App/public/sw.js'), 'ios-ipa-release.yml must strip sw.js from native IPA bundle');
+
+  // dist/ size, preview asset exclusion & final Step 19.5 UI marker check if dist/ exists
   const distDir = path.join(root, 'dist');
   if (fs.existsSync(distDir)) {
     assert.ok(
@@ -568,6 +585,17 @@ function testRenderDietAndStaticHygiene(): void {
       totalBytes <= 5 * 1024 * 1024,
       `dist/ exceeds 5 MB release budget (${(totalBytes / (1024 * 1024)).toFixed(2)} MB)`
     );
+
+    const assetsDir = path.join(distDir, 'assets');
+    if (fs.existsSync(assetsDir)) {
+      const indexFile = fs.readdirSync(assetsDir).sort().find((f) => /^index-[^/]+\.js$/.test(f));
+      assert.ok(Boolean(indexFile), 'dist/assets must contain index-*.js');
+      const indexCode = fs.readFileSync(path.join(assetsDir, indexFile!), 'utf8');
+      for (const marker of ['CREATOR_PRINT', 'ВОЛНА · ЗАГРУЗИТЕ ТРЕК', 'АВТО', 'КЛУБ', 'ФЛОУ', 'ВЫХОД']) {
+        assert.ok(indexCode.includes(marker), `Production index bundle missing final UI marker: ${marker}`);
+      }
+      assert.ok(!indexCode.includes('HARDWARE SETUP'), 'Legacy HARDWARE SETUP string must not exist in production bundle');
+    }
   }
 }
 

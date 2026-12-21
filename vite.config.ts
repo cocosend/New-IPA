@@ -78,92 +78,138 @@ function excludePreviewAssetsPlugin(): Plugin {
   };
 }
 
+function noopVirtualPwaPlugin(): Plugin {
+  const virtualId = 'virtual:pwa-register';
+  const resolvedId = '\0virtual:pwa-register';
+  return {
+    name: 'noop-virtual-pwa-register',
+    resolveId(id) {
+      if (id === virtualId) return resolvedId;
+      return null;
+    },
+    load(id) {
+      if (id === resolvedId) {
+        return 'export function registerSW() { return async () => {}; }\n';
+      }
+      return null;
+    },
+  };
+}
+
+function readPackageVersion(): string {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: string };
+    return typeof parsed.version === 'string' && parsed.version.length > 0 ? parsed.version : '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+const isCapacitorIosOrPwaDisabled =
+  process.env.CAPACITOR_IOS_BUILD === '1' || process.env.DISABLE_PWA === '1';
+
+const buildMetaPayload = {
+  version: readPackageVersion(),
+  builtAt: new Date().toISOString(),
+  releaseTag: process.env.RELEASE_TAG || 'dev',
+  iosNativeBuild: isCapacitorIosOrPwaDisabled,
+};
+
 export default defineConfig({
+  base: './',
+  define: {
+    __BUILD_META__: JSON.stringify(buildMetaPayload),
+  },
   plugins: [
     safeDisabledWsClientPlugin(),
     excludePreviewAssetsPlugin(),
-    VitePWA({
-      registerType: 'prompt',
-      injectRegister: false,
-      includeAssets: [
-        'icon.svg',
-        'apple-touch-icon.png',
-        'pwa-192x192.png',
-        'pwa-512x512.png',
-        'pwa-maskable-512x512.png',
-      ],
-      manifest: {
-        id: '/',
-        name: 'ARTSS DJ Creator',
-        short_name: 'ARTSS DJ',
-        description:
-          'Zero-latency touch-first dual-deck DJ workstation with harmonic AutoMix, 3-band EQ isolator, and 16-pad sampler.',
-        theme_color: '#111214',
-        background_color: '#111214',
-        display: 'standalone',
-        orientation: 'any',
-        start_url: '/',
-        scope: '/',
-        icons: [
-          {
-            src: '/pwa-192x192.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/pwa-maskable-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-        ],
-      },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,woff,woff2}'],
-        globIgnores: ['**/assets/aistudio/**'],
-        cleanupOutdatedCaches: true,
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
+    ...(isCapacitorIosOrPwaDisabled
+      ? [noopVirtualPwaPlugin()]
+      : [
+          VitePWA({
+            registerType: 'prompt',
+            injectRegister: false,
+            includeAssets: [
+              'icon.svg',
+              'apple-touch-icon.png',
+              'pwa-192x192.png',
+              'pwa-512x512.png',
+              'pwa-maskable-512x512.png',
+            ],
+            manifest: {
+              id: '/',
+              name: 'ARTSS DJ Creator',
+              short_name: 'ARTSS DJ',
+              description:
+                'Zero-latency touch-first dual-deck DJ workstation with harmonic AutoMix, 3-band EQ isolator, and 16-pad sampler.',
+              theme_color: '#0A0A0C',
+              background_color: '#0A0A0C',
+              display: 'standalone',
+              orientation: 'any',
+              start_url: '/',
+              scope: '/',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+                {
+                  src: '/pwa-512x512.png',
+                  sizes: '512x512',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+                {
+                  src: '/pwa-maskable-512x512.png',
+                  sizes: '512x512',
+                  type: 'image/png',
+                  purpose: 'maskable',
+                },
+              ],
             },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'gstatic-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
+            workbox: {
+              globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,woff,woff2}'],
+              globIgnores: ['**/assets/aistudio/**'],
+              cleanupOutdatedCaches: true,
+              runtimeCaching: [
+                {
+                  urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+                  handler: 'CacheFirst',
+                  options: {
+                    cacheName: 'google-fonts-cache',
+                    expiration: {
+                      maxEntries: 10,
+                      maxAgeSeconds: 60 * 60 * 24 * 365,
+                    },
+                    cacheableResponse: {
+                      statuses: [0, 200],
+                    },
+                  },
+                },
+                {
+                  urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+                  handler: 'CacheFirst',
+                  options: {
+                    cacheName: 'gstatic-fonts-cache',
+                    expiration: {
+                      maxEntries: 10,
+                      maxAgeSeconds: 60 * 60 * 24 * 365,
+                    },
+                    cacheableResponse: {
+                      statuses: [0, 200],
+                    },
+                  },
+                },
+              ],
             },
-          },
-        ],
-      },
-      devOptions: {
-        enabled: false,
-      },
-    }),
+            devOptions: {
+              enabled: false,
+            },
+          }),
+        ]),
   ],
   server: {
     host: '0.0.0.0',
@@ -178,6 +224,7 @@ export default defineConfig({
     allowedHosts: true,
   },
   build: {
+    target: 'safari15',
     // Strictly prevent AudioWorklet / Worker scripts from ever being inlined into data: URLs
     // (WebKit / Capacitor WKWebView rejects or flakes on data: URL AudioWorklet modules).
     assetsInlineLimit: 0,

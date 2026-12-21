@@ -1066,8 +1066,14 @@ export class JogSkinManager {
       buffer: job.buffer,
     };
 
-    const runPromise = this.workerAvailable && this.worker
-      ? this.sendToWorker(req, job.persistToCache)
+    const usedWorker = Boolean(this.workerAvailable && this.worker);
+    const runPromise = usedWorker
+      ? this.sendToWorker(req, job.persistToCache).catch((err) => {
+          if (!req.buffer || req.buffer.byteLength > 0) {
+            return this.runFallbackDecode(req);
+          }
+          throw err;
+        })
       : this.runFallbackDecode(req);
 
     void runPromise

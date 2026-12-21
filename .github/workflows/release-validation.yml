@@ -56,6 +56,17 @@ jobs:
             echo "ERROR: Forbidden data: URL JS/Worklet found in dist/assets/*.js!"
             exit 1
           fi
+          INDEX_JS="$(find dist/assets -maxdepth 1 -name 'index-*.js' | head -n 1)"
+          if [ -z "$INDEX_JS" ]; then
+            echo "ERROR: Missing dist/assets/index-*.js!"
+            exit 1
+          fi
+          for marker in "CREATOR_PRINT" "ВОЛНА" "АВТО" "КЛУБ" "ФЛОУ" "ВЫХОД"; do
+            if ! grep -qF "$marker" "$INDEX_JS"; then
+              echo "ERROR: Final Wave 3 / Step 19.5 UI marker missing from $INDEX_JS: $marker"
+              exit 1
+            fi
+          done
 
-      - name: Run all 16 invariant suites
+      - name: Run all 17 invariant suites
         run: npm run test:invariants

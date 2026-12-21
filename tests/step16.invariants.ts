@@ -66,10 +66,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
     false,
     'ios.webContentsDebuggingEnabled must be false'
   );
-  assert.equal(
-    capConfig.ios?.backgroundColor?.toLowerCase(),
-    '#0b0d10',
-    'ios.backgroundColor must be #0b0d10'
+  const bgHex = capConfig.ios?.backgroundColor?.toLowerCase();
+  assert.ok(
+    bgHex === '#0a0a0c' || bgHex === '#0b0d10',
+    `ios.backgroundColor must be obsidian dark (#0A0A0C or #0b0d10), got ${String(bgHex)}`
   );
 
   // 2. SceneDelegate.swift

@@ -20,6 +20,16 @@ const SUITES = [
   'step17',
   'step18',
   'step19',
+  'step20_01_contracts',
+  'step20_02_storage_memory',
+  'step20_03_audio_context_host',
+  'step20_04_lr4_isolator',
+  'step20_05_dual_deck_engine',
+  'step20_06_quantize_scheduler',
+  'step20_07_master_phrase_bus',
+  'step20_08_mir_phrase_engine',
+  'step20_09_canvas_engine',
+  'step20_10_theme_artwork',
 ];
 
 const root = process.cwd();

@@ -1,0 +1,68 @@
+/*
+ * ARTSS DJ CREATOR — Obsidian Monochrome Design Tokens (Step 10 of 15)
+ *
+ * Strict single dark hardware base (#0A0A0C) with WCAG 2.1 AA (>= 4.5:1)
+ * artwork-driven per-deck accents and Edge-to-Edge iOS Safe Area insets.
+ */
+
+:root {
+  /* Core Obsidian Hardware Surfaces */
+  --obsidian-bg-base: #0A0A0C;
+  --obsidian-bg-surface: #131317;
+  --obsidian-bg-elevated: #1C1C22;
+  --obsidian-bg-well: #070709;
+  --obsidian-border-hairline: rgba(255, 255, 255, 0.09);
+  --obsidian-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Monochrome Typography Hierarchy */
+  --obsidian-text-primary: #F2F2F5;
+  --obsidian-text-secondary: #8E8E98;
+  --obsidian-text-muted: #62626C;
+  --obsidian-font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
+  --obsidian-font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Deck A & B Dynamic WCAG-Clamped Accents (Default Neutral #E4E4E8 = 15.60:1) */
+  --deck-a-accent: #E4E4E8;
+  --deck-a-accent-dim: rgba(228, 228, 232, 0.22);
+  --deck-a-accent-glow: rgba(228, 228, 232, 0.35);
+  --deck-a-on-accent: #0A0A0C;
+
+  --deck-b-accent: #E4E4E8;
+  --deck-b-accent-dim: rgba(228, 228, 232, 0.22);
+  --deck-b-accent-glow: rgba(228, 228, 232, 0.35);
+  --deck-b-on-accent: #0A0A0C;
+
+  /* Functional Hardware Signals (Peak / Clip / Quantize Active) */
+  --obsidian-signal-ok: #D6D6DC;
+  --obsidian-signal-warn: #F0B45A;
+  --obsidian-signal-clip: #EB5E55;
+
+  /* Geometry & Radii */
+  --obsidian-radius-sm: 6px;
+  --obsidian-radius-md: 10px;
+  --obsidian-radius-lg: 14px;
+  --obsidian-gap-xs: 4px;
+  --obsidian-gap-sm: 8px;
+  --obsidian-gap-md: 12px;
+
+  /* Lightweight GPU-Safe Accent Transitions (color & border-color only) */
+  --obsidian-accent-transition: color 220ms ease, border-color 220ms ease;
+
+  /* Universal Edge-to-Edge Safe Area Insets (Capacitor 8/9 + iOS Dynamic Island & Home Indicator) */
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+}
+
+.obsidian-accent-a {
+  color: var(--deck-a-accent);
+  border-color: var(--deck-a-accent-dim);
+  transition: var(--obsidian-accent-transition);
+}
+
+.obsidian-accent-b {
+  color: var(--deck-b-accent);
+  border-color: var(--deck-b-accent-dim);
+  transition: var(--obsidian-accent-transition);
+}

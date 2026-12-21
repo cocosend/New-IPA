@@ -1,4 +1,13 @@
 import { registerSW } from 'virtual:pwa-register';
+import { isCapacitorNativePlatform } from '../platform/capacitorRuntime';
+
+export function isNativeCapacitorWebView(): boolean {
+  if (isCapacitorNativePlatform()) return true;
+  if (typeof window !== 'undefined' && window.location?.protocol === 'capacitor:') {
+    return true;
+  }
+  return false;
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -32,7 +41,7 @@ export class PwaManager {
   private readonly abort = new AbortController();
 
   constructor() {
-    this.isInstalled = this.detectStandalone();
+    this.isInstalled = isNativeCapacitorWebView() || this.detectStandalone();
     this.isIOS = this.detectIOS();
     this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
@@ -117,8 +126,51 @@ export class PwaManager {
     }
   }
 
+  private cleanupStaleNativeServiceWorkers(): void {
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => {
+            for (const reg of regs) {
+              void reg.unregister().catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore WKWebView SW cleanup restrictions
+    }
+    try {
+      if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+        void caches
+          .keys()
+          .then((keys) => {
+            for (const key of keys) {
+              if (
+                key.includes('workbox') ||
+                key.includes('precache') ||
+                key.includes('vite-pwa')
+              ) {
+                void caches.delete(key).catch(() => {});
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore CacheStorage cleanup restrictions
+    }
+  }
+
   private registerServiceWorker(): void {
     try {
+      // Native Capacitor WKWebView serves all assets locally from App.app/public/.
+      // Never register a Service Worker there; unregister any stale SW so updates take effect immediately.
+      if (isNativeCapacitorWebView()) {
+        this.cleanupStaleNativeServiceWorkers();
+        return;
+      }
       if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
       if (!import.meta.env.PROD) {
         void navigator.serviceWorker

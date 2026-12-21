@@ -6,9 +6,11 @@
     "hostname": "localhost"
   },
   "ios": {
-    "contentInset": "never",
+    "scrollEnabled": false,
     "allowsLinkPreview": false,
-    "backgroundColor": "#0b0d10",
+    "contentInset": "never",
+    "backgroundColor": "#0A0A0C",
+    "preferredContentMode": "mobile",
     "webContentsDebuggingEnabled": false
   }
 }
