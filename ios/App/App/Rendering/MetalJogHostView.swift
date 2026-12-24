@@ -1,0 +1,191 @@
+import SwiftUI
+import UIKit
+import QuartzCore
+
+/// Dedicated opaque `HighPrecisionJogTouchView` subclass hosting `MetalJogRenderer` on a single `CAMetalLayer`.
+/// Zero CoreGraphics, zero `draw(_:)`, zero SwiftUI `DragGesture`, zero duplicate layers.
+public final class MetalJogHostView: HighPrecisionJogTouchView {
+    public private(set) var renderer: MetalJogRenderer?
+    private let deckSide: JogDeckSide
+    private var currentSelection: JogSkinSelection
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
+    public init(
+        deckSide: JogDeckSide,
+        initialSelection: JogSkinSelection,
+        physicsEngine: JogPhysicsEngine = JogPhysicsEngine()
+    ) {
+        self.deckSide = deckSide
+        self.currentSelection = initialSelection
+        super.init(physicsEngine: physicsEngine)
+
+        self.renderer = MetalJogRenderer(
+            deckSide: deckSide,
+            metalLayer: metalLayer,
+            hostView: self,
+            initialSelection: initialSelection,
+            physicsEngine: physicsEngine
+        )
+
+        self.onInteractionBegan = { [weak self] in
+            self?.renderer?.notifyInteractionBegan()
+        }
+
+        installLifecycleObservers()
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported for MetalJogHostView")
+    }
+
+    deinit {
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        syncDrawableGeometry()
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDrawableGeometry()
+        renderer?.setPaused(window == nil)
+    }
+
+    public func applySelection(_ selection: JogSkinSelection) {
+        currentSelection = selection
+        renderer?.updateSelection(selection)
+    }
+
+    public func applyPlaybackTelemetry(
+        isPlaying: Bool,
+        audioEnergy: Float,
+        pitchDelta: Float,
+        beatPhase: Float
+    ) {
+        renderer?.updatePlaybackTelemetry(
+            isPlaying: isPlaying,
+            audioEnergy: audioEnergy,
+            pitchDelta: pitchDelta,
+            beatPhase: beatPhase
+        )
+    }
+
+    public func applyWaveformSamples(_ samples: [Float]) {
+        renderer?.updateWaveformSamples(samples)
+    }
+
+    public func setTelemetryObserver(_ observer: ((JogPhysicsSnapshot) -> Void)?) {
+        renderer?.onTelemetrySnapshot = observer
+    }
+
+    private func syncDrawableGeometry() {
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        renderer?.updateDrawableSize(bounds.size, scale: scale)
+    }
+
+    private func installLifecycleObservers() {
+        let center = NotificationCenter.default
+        let resign = center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.renderer?.setPaused(true)
+        }
+
+        let background = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.renderer?.setPaused(true)
+        }
+
+        let active = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.renderer?.setPaused(self.window == nil)
+        }
+
+        lifecycleObservers = [resign, background, active]
+    }
+}
+
+/// Canonical alias exposing the unified `CAMetalLayer` + high-precision UIKit multitouch surface.
+public typealias MetalJogSurfaceView = MetalJogHostView
+
+/// SwiftUI bridge embedding `MetalJogHostView` into `StudioShellRootView` (zero SwiftUI `DragGesture`).
+public struct MetalJogDeckRepresentable: UIViewRepresentable {
+    public let deckSide: JogDeckSide
+    public let selection: JogSkinSelection
+    public let physicsEngine: JogPhysicsEngine
+    public let isPlaying: Bool
+    public let audioEnergy: Float
+    public let pitchFactor: Float
+    public let beatPhase: Float
+    public let waveformSamples: [Float]?
+    public let onTelemetrySnapshot: ((JogPhysicsSnapshot) -> Void)?
+
+    public init(
+        deckSide: JogDeckSide,
+        selection: JogSkinSelection,
+        physicsEngine: JogPhysicsEngine = JogPhysicsEngine(),
+        isPlaying: Bool = false,
+        audioEnergy: Float = 0.0,
+        pitchFactor: Float = 0.0,
+        beatPhase: Float = 0.0,
+        waveformSamples: [Float]? = nil,
+        onTelemetrySnapshot: ((JogPhysicsSnapshot) -> Void)? = nil
+    ) {
+        self.deckSide = deckSide
+        self.selection = selection
+        self.physicsEngine = physicsEngine
+        self.isPlaying = isPlaying
+        self.audioEnergy = audioEnergy
+        self.pitchFactor = pitchFactor
+        self.beatPhase = beatPhase
+        self.waveformSamples = waveformSamples
+        self.onTelemetrySnapshot = onTelemetrySnapshot
+    }
+
+    public func makeUIView(context: Context) -> MetalJogHostView {
+        let host = MetalJogHostView(
+            deckSide: deckSide,
+            initialSelection: selection,
+            physicsEngine: physicsEngine
+        )
+        host.setTelemetryObserver(onTelemetrySnapshot)
+        host.applyPlaybackTelemetry(
+            isPlaying: isPlaying,
+            audioEnergy: audioEnergy,
+            pitchDelta: pitchFactor,
+            beatPhase: beatPhase
+        )
+        if let samples = waveformSamples {
+            host.applyWaveformSamples(samples)
+        }
+        return host
+    }
+
+    public func updateUIView(_ uiView: MetalJogHostView, context: Context) {
+        uiView.setTelemetryObserver(onTelemetrySnapshot)
+        uiView.applySelection(selection)
+        uiView.applyPlaybackTelemetry(
+            isPlaying: isPlaying,
+            audioEnergy: audioEnergy,
+            pitchDelta: pitchFactor,
+            beatPhase: beatPhase
+        )
+        if let samples = waveformSamples {
+            uiView.applyWaveformSamples(samples)
+        }
+    }
+}

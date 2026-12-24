@@ -206,7 +206,7 @@ function testHardenedIosAndBuildConfigs(): void {
   assert.equal(cap.ios?.scrollEnabled, false, 'ios.scrollEnabled must be false');
   assert.equal(cap.ios?.allowsLinkPreview, false, 'ios.allowsLinkPreview must be false');
   assert.equal(cap.ios?.contentInset, 'never', 'ios.contentInset must be "never"');
-  assert.equal(cap.ios?.backgroundColor, '#0A0A0C', 'ios.backgroundColor must be "#0A0A0C"');
+  assert.equal(cap.ios?.backgroundColor, '#FFFFFF', 'ios.backgroundColor must be "#FFFFFF"');
   assert.equal(cap.ios?.preferredContentMode, 'mobile', 'ios.preferredContentMode must be "mobile"');
 
   // 2. index.html

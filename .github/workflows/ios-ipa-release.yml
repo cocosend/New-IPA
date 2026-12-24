@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build-ipa:
-    name: Build and publish unsigned iOS IPA
+    name: Test (1,000+ AppTests), Build & Publish Fresh Unsigned iOS IPA
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -40,6 +40,7 @@ jobs:
           swift --version
           node -v
           bun -v
+          xcrun simctl list devices available | head -n 40
 
       - name: Install locked web dependencies
         run: bun install
@@ -51,7 +52,7 @@ jobs:
             @capacitor/cli@9.2.0 \
             @capacitor/ios@9.2.0
 
-      - name: Release Gate — Typecheck, Lint, Build, Dist Hygiene
+      - name: Release Gate 1 — Typecheck, Lint, Production Build & Dist Hygiene
         run: |
           set -euo pipefail
           npx tsc --noEmit
@@ -93,110 +94,72 @@ jobs:
           fi
           echo "Verified final Wave 3 + Step 19.5 UI markers in $INDEX_JS"
 
-      - name: Release Gate — Run all 17 invariant suites
+      - name: Release Gate 2 — Run all 29/29 Invariant Suites
         run: npm run test:invariants
 
-      - name: Validate iOS plists, entitlements, and pure-SPM project
+      - name: Sync Capacitor iOS Dependencies & Guard Native Pure-White Overrides
         run: |
           set -euo pipefail
-          plutil -lint ios/App/App/Info.plist ios/App/App/App.entitlements
+          npx cap sync ios
+          rm -f ios/App/App/public/sw.js ios/App/App/public/workbox-*.js
+
+          if [ -d "ios/App/App/public/assets/aistudio" ]; then
+            echo "ERROR: ios/App/App/public/assets/aistudio must NOT exist after cap sync!"
+            exit 1
+          fi
           if grep -nE "COCOAPODS" ios/App/App.xcodeproj/project.pbxproj; then
             echo "ERROR: Dead COCOAPODS reference found in project.pbxproj!"
             exit 1
           fi
 
-      - name: Sync Capacitor iOS project (pure SPM)
+          # Strictly verify cap sync did NOT clobber Pure White / ProMotion / Fingerprint / Native entrypoints
+          PLIST_BUDDY="/usr/libexec/PlistBuddy"
+          test "$("$PLIST_BUDDY" -c "Print :UIUserInterfaceStyle" ios/App/App/Info.plist)" = "Light"
+          test "$("$PLIST_BUDDY" -c "Print :CADisableMinimumFrameDurationOnPhone" ios/App/App/Info.plist)" = "true"
+          test "$("$PLIST_BUDDY" -c "Print :AppBuildFingerprint" ios/App/App/Info.plist)" = '$(APP_BUILD_FINGERPRINT)'
+          test "$("$PLIST_BUDDY" -c "Print :CFBundleVersion" ios/App/App/Info.plist)" = '$(CURRENT_PROJECT_VERSION)'
+          grep -qF "PureWhiteShellHostingController" ios/App/App/SceneDelegate.swift
+          test -f ios/App/App/Rendering/Shaders/JogShaders.metal
+          test -f ios/App/AppTests/JogPhysicsFuzzTests.swift
+          test -f ios/App/AppTests/MetalShaderAuditTests.swift
+          test -f ios/App/AppTests/PureWhiteShellAndDecouplingTests.swift
+          test -f ios/App/AppTests/PerformanceAndHitchTests.swift
+          test -f ios/App/AppTests/AudioLockFreeStressTests.swift
+          plutil -lint ios/App/App/Info.plist ios/App/AppTests/Info.plist ios/App/App/App.entitlements
+          echo "Verified post-sync native Pure White, ProMotion, Fingerprint, Metal & AppTests integrity."
+
+      - name: Release Gate 3 — Run 1,000+ AppTests, Clean ARM64 Archive & 6-Point IPA Audit
         run: |
           set -euo pipefail
-          npx cap sync ios
-          rm -f ios/App/App/public/sw.js ios/App/App/public/workbox-*.js
-          if [ -d "ios/App/App/public/assets/aistudio" ]; then
-            echo "ERROR: ios/App/App/public/assets/aistudio must NOT exist after cap sync!"
-            exit 1
-          fi
-          SYNCED_INDEX_JS="$(find ios/App/App/public/assets -maxdepth 1 -name 'index-*.js' | head -n 1)"
-          if [ -z "$SYNCED_INDEX_JS" ]; then
-            echo "ERROR: Missing ios/App/App/public/assets/index-*.js after cap sync!"
-            exit 1
-          fi
-          grep -qF "CREATOR_PRINT" "$SYNCED_INDEX_JS"
-          grep -qF "ВОЛНА" "$SYNCED_INDEX_JS"
-          echo "Verified synced iOS bundle: $SYNCED_INDEX_JS (0 sw.js, final UI confirmed)"
+          chmod +x scripts/build-unsigned-ipa.sh
+          ./scripts/build-unsigned-ipa.sh
 
-      - name: Build unsigned iOS Release app
-        run: |
-          set -euo pipefail
-          xcodebuild -resolvePackageDependencies \
-            -project ios/App/App.xcodeproj \
-            -scheme App \
-            -configuration Release
-          xcodebuild \
-            -project ios/App/App.xcodeproj \
-            -scheme App \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            PRODUCT_BUNDLE_IDENTIFIER="com.artss.djcreator" \
-            MARKETING_VERSION="$(node -p "require('./package.json').version")" \
-            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-            build
+          # Export build passport variables for artifact upload & release publishing
+          cat release/ios/ipa-manifest.env >> "$GITHUB_ENV"
+          cat release/ios/IPA_PASSPORT.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Package unsigned IPA
-        run: |
-          set -euo pipefail
-          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
-          if [ ! -d "$APP_PATH" ]; then
-            APP_PATH="$(find build/Build/Products -type d -name '*.app' -print -quit)"
-          fi
-          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
-            echo "No iOS .app bundle was produced."
-            exit 1
-          fi
-
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$GITHUB_WORKSPACE/release/ios"
-          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/App.app"
-          rm -rf "$RUNNER_TEMP/ipa/Payload/App.app/_CodeSignature"
-          (
-            cd "$RUNNER_TEMP/ipa"
-            /usr/bin/zip -qry "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa" Payload
-          )
-          IPA_KB="$(du -sk "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa" | awk '{print $1}')"
-          echo "Unsigned IPA size: ${IPA_KB} KB"
-          if [ "$IPA_KB" -ge 25600 ]; then
-            echo "ERROR: IPA exceeds 25 MB budget (${IPA_KB} KB)!"
-            exit 1
-          fi
-          shasum -a 256 "$GITHUB_WORKSPACE/release/ios/ARTSS-DJ-CREATOR-unsigned.ipa"
-
-      - name: Upload IPA artifact
+      - name: Upload Fresh Unsigned IPA & Passport Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ARTSS-DJ-CREATOR-unsigned-IPA
-          path: release/ios/ARTSS-DJ-CREATOR-unsigned.ipa
+          name: ARTSS-DJ-PureWhite-Unsigned-IPA-${{ env.APP_BUILD_FINGERPRINT }}
+          path: |
+            ${{ env.IPA_PATH }}
+            release/ios/IPA_PASSPORT.md
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release with Fresh IPA & Passport
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./package.json').version")"
-          SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
-          TAG="ios-v${VERSION}-${SHORT_SHA}"
-          NOTES="Unsigned iOS IPA (Wave 3, 29/29 invariant suites passed) built from main at commit ${GITHUB_SHA}. Sign the IPA with your Apple Developer certificate or sideload before installing."
+          TAG="ios-v${MARKETING_VERSION}-${CURRENT_PROJECT_VERSION}-${SHORT_SHA}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/ios/ARTSS-DJ-CREATOR-unsigned.ipa --clobber
+            gh release upload "$TAG" "$IPA_PATH" release/ios/IPA_PASSPORT.md --clobber
           else
-            gh release create "$TAG" release/ios/ARTSS-DJ-CREATOR-unsigned.ipa \
+            gh release create "$TAG" "$IPA_PATH" release/ios/IPA_PASSPORT.md \
               --target "$GITHUB_SHA" \
-              --title "ARTSS DJ iOS ${VERSION} (${SHORT_SHA})" \
-              --notes "$NOTES"
+              --title "ARTSS DJ iOS ${MARKETING_VERSION} (${APP_BUILD_FINGERPRINT})" \
+              --notes-file release/ios/IPA_PASSPORT.md
           fi
-
-          echo "## iOS IPA release" >> "$GITHUB_STEP_SUMMARY"
-          echo "Published \`ARTSS-DJ-CREATOR-unsigned.ipa\` from commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,238 @@
+import AVFoundation
+import Foundation
+import XCTest
+@testable import App
+
+/// Stage 6 — Suite 5: Lock-free CoreAudio scratch stress tests (1,000 rapid direction reversals
+/// + seeks across Deck A & Deck B) and 50-notification `AVAudioSession.routeChangeNotification`
+/// reconfiguration resilience audit.
+final class AudioLockFreeStressTests: XCTestCase {
+
+    // MARK: - 1. 1,000 Rapid Scratch Direction Reversals & Seeks Across Deck A & Deck B
+
+    func test1000RapidScratchReversalsProduceZeroNaNAndBoundedPCM() {
+        let suiteName = "com.artss.tests.audio.stress.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let engine = LockFreeScratchAudioEngine(userDefaults: defaults, autoStart: false)
+
+        let ratePattern: [Double] = [1.0, -3.5, 0.0, 6.0, -1.2]
+        let framesPerIteration = 128
+        let iterations = 1000
+
+        let outLeftA = UnsafeMutablePointer<Float>.allocate(capacity: framesPerIteration)
+        let outRightA = UnsafeMutablePointer<Float>.allocate(capacity: framesPerIteration)
+        let outLeftB = UnsafeMutablePointer<Float>.allocate(capacity: framesPerIteration)
+        let outRightB = UnsafeMutablePointer<Float>.allocate(capacity: framesPerIteration)
+        let ringBuffer = UnsafeMutablePointer<Float>.allocate(capacity: Int(ARTSS_WAVEFORM_RING_COUNT))
+        defer {
+            outLeftA.deallocate()
+            outRightA.deallocate()
+            outLeftB.deallocate()
+            outRightB.deallocate()
+            ringBuffer.deallocate()
+        }
+
+        var totalSamplesA = 0
+        var totalSamplesB = 0
+        var peakAbsA: Float = 0.0
+        var peakAbsB: Float = 0.0
+        var hostTick: UInt64 = 1_000_000
+
+        for i in 0..<iterations {
+            let rateA = ratePattern[i % ratePattern.count]
+            let rateB = ratePattern[(i + 2) % ratePattern.count]
+
+            let cmdA = ArtssAudioInputCommand(
+                targetRate: rateA,
+                targetPlatterAngle: Double(i) * 0.25,
+                gain: 1.0,
+                isPlaying: 1,
+                isScratching: 1,
+                isTouching: 1
+            )
+            let cmdB = ArtssAudioInputCommand(
+                targetRate: rateB,
+                targetPlatterAngle: -Double(i) * 0.19,
+                gain: 1.0,
+                isPlaying: 1,
+                isScratching: 1,
+                isTouching: 1
+            )
+
+            engine.publishDirectCommand(cmdA, for: .deckA)
+            engine.publishDirectCommand(cmdB, for: .deckB)
+
+            // Inject periodic seeks (including boundary wrap points) to exercise 64-sample cosine de-click ramp
+            if i % 10 == 0 {
+                let seekPosA = Double((i * 1997) % 350_000)
+                let seekPosB = Double((i * 3181) % 350_000)
+                engine.requestSeek(samplePosition: seekPosA, for: .deckA)
+                engine.requestSeek(samplePosition: seekPosB, for: .deckB)
+            }
+
+            hostTick &+= 2_666_667
+            engine.renderOfflineTestFrames(
+                deck: .deckA,
+                frameCount: framesPerIteration,
+                hostTimeAnchor: hostTick,
+                outLeft: outLeftA,
+                outRight: outRightA
+            )
+            engine.renderOfflineTestFrames(
+                deck: .deckB,
+                frameCount: framesPerIteration,
+                hostTimeAnchor: hostTick,
+                outLeft: outLeftB,
+                outRight: outRightB
+            )
+
+            for s in 0..<framesPerIteration {
+                let la = outLeftA[s]
+                let ra = outRightA[s]
+                let lb = outLeftB[s]
+                let rb = outRightB[s]
+
+                XCTAssertTrue(la.isFinite && ra.isFinite, "Deck A emitted NaN/Inf at iter=\(i) sample=\(s)")
+                XCTAssertTrue(lb.isFinite && rb.isFinite, "Deck B emitted NaN/Inf at iter=\(i) sample=\(s)")
+                XCTAssertGreaterThanOrEqual(la, -1.0, "Deck A L clipped below -1.0 at iter=\(i)")
+                XCTAssertLessThanOrEqual(la, 1.0, "Deck A L clipped above +1.0 at iter=\(i)")
+                XCTAssertGreaterThanOrEqual(ra, -1.0, "Deck A R clipped below -1.0 at iter=\(i)")
+                XCTAssertLessThanOrEqual(ra, 1.0, "Deck A R clipped above +1.0 at iter=\(i)")
+                XCTAssertGreaterThanOrEqual(lb, -1.0, "Deck B L clipped below -1.0 at iter=\(i)")
+                XCTAssertLessThanOrEqual(lb, 1.0, "Deck B L clipped above +1.0 at iter=\(i)")
+                XCTAssertGreaterThanOrEqual(rb, -1.0, "Deck B R clipped below -1.0 at iter=\(i)")
+                XCTAssertLessThanOrEqual(rb, 1.0, "Deck B R clipped above +1.0 at iter=\(i)")
+
+                peakAbsA = max(peakAbsA, max(abs(la), abs(ra)))
+                peakAbsB = max(peakAbsB, max(abs(lb), abs(rb)))
+            }
+
+            totalSamplesA += framesPerIteration
+            totalSamplesB += framesPerIteration
+        }
+
+        XCTAssertGreaterThanOrEqual(totalSamplesA, 128_000, "Must audit >= 128,000 samples on Deck A")
+        XCTAssertGreaterThanOrEqual(totalSamplesB, 128_000, "Must audit >= 128,000 samples on Deck B")
+        XCTAssertGreaterThan(peakAbsA, 0.05, "Deck A demo loop must produce real non-silent PCM signal")
+        XCTAssertGreaterThan(peakAbsB, 0.05, "Deck B demo loop must produce real non-silent PCM signal")
+
+        // Verify 64-bin circular waveform ring telemetry for both decks
+        for deck in [JogDeckSide.deckA, JogDeckSide.deckB] {
+            let copied = engine.copyWaveformRing(for: deck, into: ringBuffer)
+            XCTAssertTrue(copied, "Failed to read lock-free 64-bin waveformRing for \(deck.label)")
+            var maxBin: Float = 0.0
+            for idx in 0..<Int(ARTSS_WAVEFORM_RING_COUNT) {
+                let bin = ringBuffer[idx]
+                XCTAssertTrue(bin.isFinite, "waveformRing[\(idx)] is NaN/Inf on \(deck.label)")
+                XCTAssertGreaterThanOrEqual(bin, 0.0, "waveformRing[\(idx)] negative on \(deck.label)")
+                XCTAssertLessThanOrEqual(bin, 1.0, "waveformRing[\(idx)] exceeded 1.0 on \(deck.label)")
+                maxBin = max(maxBin, bin)
+            }
+            XCTAssertGreaterThan(maxBin, 0.01, "waveformRing should carry non-zero audio energy on \(deck.label)")
+        }
+    }
+
+    // MARK: - 2. 50 Sequential AVAudioSession.routeChangeNotification Stress Test
+
+    func test50SequentialRouteChangeNotificationsRecoverCleanly() {
+        let suiteName = "com.artss.tests.audio.route.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let engine = LockFreeScratchAudioEngine(userDefaults: defaults, autoStart: false)
+        let physics = JogPhysicsEngine(initialPlaying: true)
+
+        let reasons: [AVAudioSession.RouteChangeReason] = [
+            .newDeviceAvailable,
+            .oldDeviceUnavailable,
+            .categoryChange,
+            .override,
+        ]
+
+        let burstCount = 50
+        let frameBlock = 128
+        let outL = UnsafeMutablePointer<Float>.allocate(capacity: frameBlock)
+        let outR = UnsafeMutablePointer<Float>.allocate(capacity: frameBlock)
+        defer {
+            outL.deallocate()
+            outR.deallocate()
+        }
+
+        for idx in 0..<burstCount {
+            let reason = reasons[idx % reasons.count]
+            let snap = physics.step(toHostTime: 1.0 + Double(idx) * (1.0 / 60.0))
+            engine.publishPhysicsState(snap, for: .deckA)
+            engine.publishPhysicsState(snap, for: .deckB)
+
+            NotificationCenter.default.post(
+                name: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(),
+                userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue]
+            )
+
+            // Concurrently exercise lock-free render kernel while controlQueue reconfigures session
+            engine.renderOfflineTestFrames(
+                deck: .deckA,
+                frameCount: frameBlock,
+                hostTimeAnchor: UInt64(idx + 1) * 1_000_000,
+                outLeft: outL,
+                outRight: outR
+            )
+            for s in 0..<frameBlock {
+                XCTAssertTrue(outL[s].isFinite && outR[s].isFinite, "NaN/Inf during routeChange #\(idx)")
+                XCTAssertLessThanOrEqual(abs(outL[s]), 1.0)
+                XCTAssertLessThanOrEqual(abs(outR[s]), 1.0)
+            }
+        }
+
+        // Synchronously drain controlQueue and flush main-thread @Published updates
+        engine.waitForPendingControlOperations()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        XCTAssertEqual(
+            engine.routeChangeReconfigurationCount,
+            burstCount,
+            "All 50 routeChangeNotification reconfigurations must complete without drops or deadlocks"
+        )
+        XCTAssertGreaterThan(engine.activeSampleRate, 0.0, "Sample rate must remain valid after 50 route changes")
+        XCTAssertGreaterThan(engine.activeIOBufferDuration, 0.0, "activeIOBufferDuration must be > 0")
+        XCTAssertGreaterThanOrEqual(engine.activeOutputLatency, 0.0, "activeOutputLatency must be >= 0")
+
+        // Post-recovery 512-frame stereo audit on both decks
+        let verifyFrames = 512
+        let verifyL = UnsafeMutablePointer<Float>.allocate(capacity: verifyFrames)
+        let verifyR = UnsafeMutablePointer<Float>.allocate(capacity: verifyFrames)
+        defer {
+            verifyL.deallocate()
+            verifyR.deallocate()
+        }
+
+        let playCmd = ArtssAudioInputCommand(
+            targetRate: 1.0,
+            targetPlatterAngle: 0.5,
+            gain: 1.0,
+            isPlaying: 1,
+            isScratching: 0,
+            isTouching: 0
+        )
+        for deck in [JogDeckSide.deckA, JogDeckSide.deckB] {
+            engine.publishDirectCommand(playCmd, for: deck)
+            engine.renderOfflineTestFrames(
+                deck: deck,
+                frameCount: verifyFrames,
+                hostTimeAnchor: 999_000_000,
+                outLeft: verifyL,
+                outRight: verifyR
+            )
+            for s in 0..<verifyFrames {
+                XCTAssertTrue(verifyL[s].isFinite && verifyR[s].isFinite, "Post-reconfig NaN/Inf on \(deck.label)")
+                XCTAssertGreaterThanOrEqual(verifyL[s], -1.0)
+                XCTAssertLessThanOrEqual(verifyL[s], 1.0)
+                XCTAssertGreaterThanOrEqual(verifyR[s], -1.0)
+                XCTAssertLessThanOrEqual(verifyR[s], 1.0)
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
 import UIKit
 import Capacitor
 
-/// UIWindowSceneDelegate for Capacitor 8.5+ / Xcode 27 UIScene lifecycle.
-/// Instantiates exactly ONE `MainViewController` (no `UISceneStoryboardFile`).
+/// UIWindowSceneDelegate for iOS 16–26 UIScene lifecycle.
+/// Enforces permanent Light Mode, opaque `#FFFFFF` window surface, and mounts
+/// the Pure White Studio SwiftUI shell root controller.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
@@ -12,9 +13,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        AppShellAppearance.applyOpaquePureWhiteChrome()
+
         let win = UIWindow(windowScene: windowScene)
-        win.backgroundColor = UIColor(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1.0)
-        win.rootViewController = MainViewController()
+        win.overrideUserInterfaceStyle = .light
+        win.backgroundColor = .white
+        win.isOpaque = true
+        AppShellAppearance.enforcePureWhiteWindow(win)
+        win.rootViewController = PureWhiteShellHostingController()
         self.window = win
         win.makeKeyAndVisible()
 

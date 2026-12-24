@@ -157,9 +157,14 @@ function runCiWorkflowChecks(): void {
   assert.ok(wf.includes('plutil -lint'), 'CI workflow must lint Info.plist and App.entitlements');
   assert.ok(wf.includes('COCOAPODS'), 'CI workflow must guard against dead COCOAPODS flags');
   assert.ok(wf.includes('test:invariants'), 'CI workflow must run test:invariants');
-  assert.ok(wf.includes('CODE_SIGNING_ALLOWED=NO'), 'CI workflow must build unsigned app');
-  assert.ok(wf.includes('Payload'), 'CI workflow must package Payload/');
-  assert.ok(wf.includes('ARTSS-DJ-CREATOR-unsigned.ipa'), 'CI workflow must emit ARTSS-DJ-CREATOR-unsigned.ipa');
+  const buildScript = readText('scripts/build-unsigned-ipa.sh');
+  assert.ok(wf.includes('./scripts/build-unsigned-ipa.sh'), 'CI workflow must execute ./scripts/build-unsigned-ipa.sh');
+  assert.ok(buildScript.includes('CODE_SIGNING_ALLOWED=NO'), 'Release script must build unsigned app');
+  assert.ok(buildScript.includes('Payload'), 'Release script must package Payload/');
+  assert.ok(
+    buildScript.includes('_unsigned.ipa') && wf.includes('IPA_PASSPORT.md'),
+    'Release pipeline must emit fresh timestamped *_unsigned.ipa and IPA_PASSPORT.md'
+  );
   assert.ok(wf.includes('dist/assets/aistudio'), 'CI workflow must verify dist/assets/aistudio absence');
   assert.ok(wf.includes('ios/App/App/public/assets/aistudio'), 'CI workflow must verify synced public/assets/aistudio absence');
 

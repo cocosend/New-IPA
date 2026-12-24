@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -67,14 +68,26 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'ios.webContentsDebuggingEnabled must be false'
   );
   const bgHex = capConfig.ios?.backgroundColor?.toLowerCase();
-  assert.ok(
-    bgHex === '#0a0a0c' || bgHex === '#0b0d10',
-    `ios.backgroundColor must be obsidian dark (#0A0A0C or #0b0d10), got ${String(bgHex)}`
+  assert.equal(
+    bgHex,
+    '#ffffff',
+    `ios.backgroundColor must be pure white (#FFFFFF), got ${String(bgHex)}`
   );
 
-  // 2. SceneDelegate.swift
+  // 2. SceneDelegate.swift (Pure White Studio Light Mode root)
   const sceneDelegate = stripComments(readText('ios/App/App/SceneDelegate.swift'));
-  assert.ok(sceneDelegate.includes('MainViewController()'), 'SceneDelegate must instantiate MainViewController()');
+  assert.ok(
+    sceneDelegate.includes('PureWhiteShellHostingController()'),
+    'SceneDelegate must mount PureWhiteShellHostingController()'
+  );
+  assert.ok(
+    sceneDelegate.includes('overrideUserInterfaceStyle = .light'),
+    'SceneDelegate must force window.overrideUserInterfaceStyle = .light'
+  );
+  assert.ok(
+    sceneDelegate.includes('backgroundColor = .white'),
+    'SceneDelegate must force window.backgroundColor = .white'
+  );
   assert.ok(sceneDelegate.includes('SceneDelegateProxy.shared.scene('), 'SceneDelegate must forward events via SceneDelegateProxy.shared.scene(...)');
   assert.ok(!sceneDelegate.includes('SceneDelegateProxy.shared.handle('), 'SceneDelegate must NOT call nonexistent SceneDelegateProxy.shared.handle(...)');
 
@@ -111,6 +124,18 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'Info.plist must enable audio background mode'
   );
   assert.ok(!infoPlist.includes('UISceneStoryboardFile'), 'Info.plist must NOT specify UISceneStoryboardFile');
+  assert.ok(
+    /<key>UIUserInterfaceStyle<\/key>\s*<string>Light<\/string>/.test(infoPlist),
+    'Info.plist must force UIUserInterfaceStyle = Light'
+  );
+  assert.ok(
+    infoPlist.includes('<key>AppBuildFingerprint</key>'),
+    'Info.plist must declare AppBuildFingerprint'
+  );
+  assert.ok(
+    !infoPlist.includes('UIDesignRequiresCompatibility'),
+    'Info.plist must NOT use deprecated UIDesignRequiresCompatibility'
+  );
 
   // 6. CapApp-SPM/Package.swift (pure SPM, iOS >= 15, zero CocoaPods)
   const pkgSwift = readText('ios/App/CapApp-SPM/Package.swift');
@@ -145,11 +170,465 @@ async function runStaticIosProjectChecks(): Promise<void> {
   // 9. project.pbxproj registration & pure SPM (no dead COCOAPODS flag)
   const pbxproj = readText('ios/App/App.xcodeproj/project.pbxproj');
   assert.ok(!/COCOAPODS/i.test(pbxproj), 'project.pbxproj must NOT contain dead COCOAPODS flags');
-  for (const file of ['MainViewController.swift', 'ArtssAudioSessionPlugin.swift', 'ArtssHapticsPlugin.swift']) {
+  for (const file of [
+    'MainViewController.swift',
+    'ArtssAudioSessionPlugin.swift',
+    'ArtssHapticsPlugin.swift',
+    'BuildFingerprint.swift',
+    'AppShellTheme.swift',
+    'AppShellThemePreview.swift',
+    'JogSkinSlot.swift',
+    'AppShellPersonalizationView.swift',
+    'StudioShellRootView.swift',
+    'JogSkinCatalog.swift',
+    'JogRenderUniforms.swift',
+    'ThermalGovernor.swift',
+    'JogPipelineLibrary.swift',
+    'MetalJogRenderer.swift',
+    'MetalJogHostView.swift',
+    'StaticSkinBaker.swift',
+    'JogShaders.metal',
+    'JogPhysicsEngine.swift',
+    'HighPrecisionJogTouchView.swift',
+    'LockFreeAudioBridge.c',
+    'LockFreeScratchAudioEngine.swift',
+    'JogHapticsController.swift',
+  ]) {
     const occurrences = pbxproj.split(file).length - 1;
     assert.ok(
       occurrences >= 4,
       `${file} must appear in PBXBuildFile, PBXFileReference, PBXGroup, and PBXSourcesBuildPhase (found ${occurrences})`
+    );
+  }
+  assert.ok(
+    pbxproj.includes('path = LockFreeAudioBridge.h;'),
+    'LockFreeAudioBridge.h must be registered in project.pbxproj'
+  );
+  assert.ok(
+    pbxproj.includes('SWIFT_OBJC_BRIDGING_HEADER = App/Audio/LockFreeAudioBridge.h;'),
+    'SWIFT_OBJC_BRIDGING_HEADER must point to App/Audio/LockFreeAudioBridge.h'
+  );
+  assert.ok(
+    pbxproj.includes('lastKnownFileType = sourcecode.metal; path = JogShaders.metal;'),
+    'JogShaders.metal must be registered with lastKnownFileType = sourcecode.metal'
+  );
+
+  // 9b. Pure White Shell strict hygiene (0 materials/blurs, 0 jog refs in AppShellThemePreview)
+  const forbiddenMaterialsRe =
+    /\b(UIVisualEffectView|UIBlurEffect|UIDesignRequiresCompatibility|systemGroupedBackground|secondarySystemBackground)\b|\.(ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial)\b/;
+  for (const swiftRel of listFilesRecursive('ios/App/App', ['.swift'])) {
+    const rawSwift = readText(swiftRel);
+    assert.ok(
+      !forbiddenMaterialsRe.test(rawSwift),
+      `Forbidden material/blur/flag found in ${swiftRel}`
+    );
+  }
+  const previewSrc = readText('ios/App/App/DesignSystem/AppShellThemePreview.swift');
+  assert.ok(
+    !/JogSkin|Platter|Vinyl|Circle\s*\(/i.test(previewSrc),
+    'AppShellThemePreview must NOT render jogs, discs, vinyl, or Circle()'
+  );
+  const jogSlotSrc = stripComments(readText('ios/App/App/DesignSystem/JogSkinSlot.swift'));
+  assert.ok(
+    !/AppShellThemeStore|AppShellThemeVariant/.test(jogSlotSrc),
+    'JogSkinSlot must remain architecturally isolated from AppShellThemeStore/Variant'
+  );
+
+  // 9c. Stage 2 JogCatalog (strictly 4 families + 7 MiniDisc colors) & Apple Metal TBDR invariants
+  const catalogSrc = stripComments(readText('ios/App/App/JogCatalog/JogSkinCatalog.swift'));
+  for (const fam of ['case silkFlow', 'case autoCluster', 'case miniDiscNeon', 'case miniDiscObsidian']) {
+    assert.ok(catalogSrc.includes(fam), `JogSkinCatalog missing family: ${fam}`);
+  }
+  for (const neon of [
+    'case hotPink',
+    'case electricCyan',
+    'case acidEmerald',
+    'case ultravioletPurple',
+    'case solarYellow',
+    'case crimsonRed',
+    'case tangerineOrange',
+  ]) {
+    assert.ok(catalogSrc.includes(neon), `JogSkinCatalog missing MiniDisc neon color: ${neon}`);
+  }
+
+  const metalFiles = listFilesRecursive('ios/App/App/Rendering', ['.swift', '.metal']);
+  for (const rel of metalFiles) {
+    const code = stripComments(readText(rel));
+    assert.ok(!code.includes('displaySyncEnabled'), `Forbidden macOS-only displaySyncEnabled in ${rel}`);
+    assert.ok(!/\bUIGraphics|\bdraw\s*\(\s*_\s+rect|\bCanvas\s*\(/.test(code), `Forbidden CPU jog drawing in ${rel}`);
+  }
+  const rendererSrc = stripComments(readText('ios/App/App/Rendering/MetalJogRenderer.swift'));
+  assert.ok(rendererSrc.includes('storageMode = .memoryless'), 'MetalJogRenderer must use .memoryless MSAA');
+  assert.ok(rendererSrc.includes('.multisampleResolve'), 'MetalJogRenderer must use .multisampleResolve');
+  assert.ok(rendererSrc.includes('extendedLinearDisplayP3'), 'MetalJogRenderer must use extendedLinearDisplayP3');
+  assert.ok(rendererSrc.includes('wantsExtendedDynamicRangeContent = true'), 'MetalJogRenderer must enable EDR');
+  assert.ok(rendererSrc.includes('maximumDrawableCount = Self.maxInFlightFrames') || rendererSrc.includes('maximumDrawableCount = 3'), 'MetalJogRenderer must set maximumDrawableCount = 3');
+  assert.ok(rendererSrc.includes('CAMetalDisplayLink'), 'MetalJogRenderer must use CAMetalDisplayLink on iOS 17+');
+
+  const pipelineLibSrc = stripComments(readText('ios/App/App/Rendering/JogPipelineLibrary.swift'));
+  assert.ok(pipelineLibSrc.includes('MTLBinaryArchive'), 'JogPipelineLibrary must use MTLBinaryArchive');
+
+  const thermalSrc = stripComments(readText('ios/App/App/Rendering/ThermalGovernor.swift'));
+  assert.ok(thermalSrc.includes('recoveryHysteresisSeconds: TimeInterval = 10.0'), 'ThermalGovernor must enforce >= 10.0s hysteresis');
+
+  const studioRootSrc = stripComments(readText('ios/App/App/DesignSystem/StudioShellRootView.swift'));
+  assert.ok(studioRootSrc.includes('MetalJogDeckRepresentable'), 'StudioShellRootView must embed MetalJogDeckRepresentable');
+  assert.ok(!/\bUIGraphics|\bCanvas\s*\(|StudioJogBayPlaceholder/.test(studioRootSrc), 'StudioShellRootView must not use CPU jog placeholders');
+  assert.ok(studioRootSrc.includes('StudioJogTelemetryOverlay'), 'StudioShellRootView must include StudioJogTelemetryOverlay');
+  assert.ok(studioRootSrc.includes('.allowsHitTesting(false)'), 'StudioJogTelemetryOverlay must enforce .allowsHitTesting(false)');
+  assert.ok(studioRootSrc.includes('.monospacedDigit()'), 'StudioJogTelemetryOverlay must use .monospacedDigit()');
+  assert.ok(studioRootSrc.includes('ECO PRO • READY'), 'AutoCluster overlay must include ECO PRO • READY readout');
+  assert.ok(studioRootSrc.includes('SPORT • P'), 'AutoCluster overlay must include SPORT • P readout');
+
+  // 9d. Stage 3 StaticSkinBaker (.private GPU cache) + Full Physical JogShaders.metal
+  const bakerSrc = stripComments(readText('ios/App/App/Rendering/StaticSkinBaker.swift'));
+  assert.ok(bakerSrc.includes('storageMode = .private'), 'StaticSkinBaker must allocate MTLStorageMode.private textures');
+  assert.ok(bakerSrc.includes('didReceiveMemoryWarningNotification'), 'StaticSkinBaker must observe didReceiveMemoryWarningNotification');
+  assert.ok(bakerSrc.includes('cachedTexture = nil'), 'StaticSkinBaker must deterministically release previous texture before re-baking');
+
+  assert.ok(rendererSrc.includes('StaticSkinBaker'), 'MetalJogRenderer must integrate StaticSkinBaker');
+  assert.ok(rendererSrc.includes('obtainBakedTexture('), 'MetalJogRenderer must call staticSkinBaker.obtainBakedTexture(...)');
+  assert.ok(rendererSrc.includes('setFragmentTexture(staticSkinTexture, index: 0)'), 'MetalJogRenderer must bind staticSkinTexture at index 0');
+  assert.ok(rendererSrc.includes('setFragmentSamplerState(linearSampler, index: 0)'), 'MetalJogRenderer must bind linearSampler at index 0');
+  assert.ok(rendererSrc.includes('setFragmentBuffer(waveformBuffer, offset: 0, index: 1)'), 'MetalJogRenderer must bind waveformBuffer at index 1');
+
+  const shaderSrc = stripComments(readText('ios/App/App/Rendering/Shaders/JogShaders.metal'));
+  for (const requiredToken of [
+    '0.08f',
+    '0.42f',
+    'D_GGX_Aniso',
+    'G_Smith_Aniso',
+    'F_Schlick',
+    'seamlessPolarScratchNoise',
+    'spectral_zucconi6',
+    '1600.0f',
+    'n <= 8',
+    'applyEDREmissive',
+    'evaluateCircularWaveform',
+    'evaluateCarbon2x2',
+    'jogBakeSilkFlowFragment',
+    'jogBakeAutoClusterFragment',
+    'jogBakeMiniDiscNeonFragment',
+    'jogBakeMiniDiscObsidianFragment',
+    'jogSilkFlowFragment',
+    'jogAutoClusterFragment',
+    'jogMiniDiscNeonFragment',
+    'jogMiniDiscObsidianFragment',
+    'const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);',
+    'return half4(pureWhite, 1.0h);',
+  ]) {
+    assert.ok(shaderSrc.includes(requiredToken), `JogShaders.metal missing required Stage 3 symbol/constant: ${requiredToken}`);
+  }
+
+  // 9e. Stage 4 240 Hz Deterministic Physics & High-Precision UIKit Multitouch
+  const physicsSrc = stripComments(readText('ios/App/App/Physics/JogPhysicsEngine.swift'));
+  for (const requiredPhysicsToken of [
+    'fixedDt: Double = 1.0 / 240.0',
+    'maxFrameDt: Double = 0.05',
+    'omega0: Double = 3.490658503988659',
+    'tauMotor: Double = 0.1167',
+    'tauBackspin: Double = 0.65',
+    'coulombStopThreshold: Double = 0.08',
+    'maxAngularVelocity: Double = 85.0',
+    'deadzoneRad: Double = 0.002',
+    'maxPitchBendDelta: Double = 0.08',
+    'platterAngle += safeDelta',
+    'value.isFinite',
+    'struct JogPhysicsSnapshot',
+    'enum JogMechanicalEvent',
+    'case platterGrabbed',
+    'case cueMarkerCrossed(direction: Int)',
+    'case slowScrubBeatTick(stepIndex: Int)',
+    'case pitchBendZeroDetent',
+  ]) {
+    assert.ok(
+      physicsSrc.includes(requiredPhysicsToken),
+      `JogPhysicsEngine.swift missing required Stage 4 invariant: ${requiredPhysicsToken}`
+    );
+  }
+  assert.ok(
+    !physicsSrc.includes('DragGesture'),
+    'JogPhysicsEngine.swift must not reference SwiftUI DragGesture'
+  );
+
+  const touchViewSrc = stripComments(readText('ios/App/App/Input/HighPrecisionJogTouchView.swift'));
+  for (const requiredTouchToken of [
+    'isMultipleTouchEnabled = true',
+    'isExclusiveTouch = false',
+    'coalescedTouches(for:',
+    'predictedTouches(for:',
+    'baseRadiusRatio: CGFloat = 0.46',
+    'vinylScratchZoneRatio: CGFloat = 0.82',
+    'pitchBendRimOuterRatio: CGFloat = 1.05',
+    'spindleDeadRadiusPt: CGFloat = 6.0',
+    'func wrapPi(',
+  ]) {
+    assert.ok(
+      touchViewSrc.includes(requiredTouchToken),
+      `HighPrecisionJogTouchView.swift missing required Stage 4 invariant: ${requiredTouchToken}`
+    );
+  }
+  assert.ok(!touchViewSrc.includes('DragGesture'), 'HighPrecisionJogTouchView must NOT use SwiftUI DragGesture');
+
+  const hostViewSrc = stripComments(readText('ios/App/App/Rendering/MetalJogHostView.swift'));
+  assert.ok(
+    hostViewSrc.includes('class MetalJogHostView: HighPrecisionJogTouchView'),
+    'MetalJogHostView must inherit from HighPrecisionJogTouchView (single CAMetalLayer hierarchy)'
+  );
+  assert.ok(
+    hostViewSrc.includes('typealias MetalJogSurfaceView = MetalJogHostView'),
+    'MetalJogHostView.swift must export MetalJogSurfaceView typealias'
+  );
+  assert.ok(!hostViewSrc.includes('DragGesture'), 'MetalJogHostView must NOT use SwiftUI DragGesture');
+
+  assert.ok(
+    rendererSrc.includes('physicsEngine.step(toHostTime: targetPresentationTimestamp)'),
+    'MetalJogRenderer must step JogPhysicsEngine strictly at targetPresentationTimestamp'
+  );
+  assert.ok(
+    rendererSrc.includes('Float(snapshot.renderAngle)'),
+    'MetalJogRenderer must pass snapshot.renderAngle into uniforms.platterAngle'
+  );
+  assert.ok(
+    studioRootSrc.includes('deckAEngine') && studioRootSrc.includes('deckBEngine'),
+    'StudioShellRootView must provide independent JogPhysicsEngine instances for Deck A and Deck B'
+  );
+  assert.ok(
+    !studioRootSrc.includes('DragGesture'),
+    'StudioShellRootView must NOT attach SwiftUI DragGesture to jog decks'
+  );
+
+  // 9f. Stage 5 Lock-Free CoreAudio (AVAudioEngine + AVAudioSourceNode + C11 stdatomic) & CoreHaptics
+  const bridgeH = stripComments(readText('ios/App/App/Audio/LockFreeAudioBridge.h'));
+  const bridgeC = stripComments(readText('ios/App/App/Audio/LockFreeAudioBridge.c'));
+  assert.ok(bridgeH.includes('ARTSS_DECLICK_RAMP_SAMPLES 64'), 'LockFreeAudioBridge.h must define 64-sample de-click ramp');
+  assert.ok(bridgeC.includes('#include <stdatomic.h>'), 'LockFreeAudioBridge.c must use C11 stdatomic.h');
+  assert.ok(bridgeC.includes('hermite4('), 'LockFreeAudioBridge.c must implement 4-point Cubic Hermite interpolation');
+  assert.ok(bridgeC.includes('tanhf('), 'LockFreeAudioBridge.c must soft-limit output samples');
+  assert.ok(bridgeC.includes('isfinite('), 'LockFreeAudioBridge.c must sanitize NaN/Inf');
+
+  // Strict real-time lock-free audit of artss_deck_render_frames(...)
+  const renderFnStart = bridgeC.indexOf('void artss_deck_render_frames(');
+  assert.ok(renderFnStart >= 0, 'LockFreeAudioBridge.c must define artss_deck_render_frames');
+  const renderFnBody = bridgeC.slice(renderFnStart);
+  assert.ok(
+    !/\b(malloc|calloc|realloc|free|printf|fprintf|NSLog|pthread_mutex|os_unfair_lock|DispatchQueue)\b/.test(renderFnBody),
+    'artss_deck_render_frames must contain ZERO locks, heap allocations, or logging'
+  );
+
+  const audioEngineSrc = stripComments(readText('ios/App/App/Audio/LockFreeScratchAudioEngine.swift'));
+  for (const requiredAudioToken of [
+    'setCategory(.playback',
+    'setPreferredIOBufferDuration(',
+    '0.0029',
+    'session.ioBufferDuration',
+    'session.outputLatency',
+    'routeChangeNotification',
+    'interruptionNotification',
+    'AVAudioEngineConfigurationChange',
+    'AVAudioSourceNode',
+    'AVAudioTime.seconds(forHostTime:',
+    'bluetoothA2DPOffsetMs',
+    'renderOfflineTestFrames(',
+    'artss_deck_render_frames(',
+  ]) {
+    assert.ok(
+      audioEngineSrc.includes(requiredAudioToken),
+      `LockFreeScratchAudioEngine.swift missing required Stage 5 symbol: ${requiredAudioToken}`
+    );
+  }
+  assert.ok(!audioEngineSrc.includes('.mixWithOthers'), 'Club playback audio session must NOT set .mixWithOthers');
+
+  // Strict lock-free audit inside makeLockFreeSourceNode render closure
+  const sourceNodeMatch = audioEngineSrc.match(/private func makeLockFreeSourceNode[\s\S]*?\n    \}/);
+  assert.ok(sourceNodeMatch, 'LockFreeScratchAudioEngine must define makeLockFreeSourceNode');
+  assert.ok(
+    !/\b(DispatchQueue|NSLock|os_unfair_lock|pthread_mutex|Task\s*\{|actor\s+|print\(|NSLog|os_log)\b/.test(sourceNodeMatch[0]),
+    'AVAudioSourceNode render closure must contain ZERO locks, queues, tasks, actors, or logging'
+  );
+
+  const hapticsSrc = stripComments(readText('ios/App/App/Haptics/JogHapticsController.swift'));
+  for (const requiredHapticToken of [
+    'CHHapticEngine(audioSession: AVAudioSession.sharedInstance())',
+    'isMutedForAudio = true',
+    '.hapticTransient',
+    'baseHapticSharpness: Float = 0.85',
+    'stoppedHandler',
+    'resetHandler',
+    'didBecomeActiveNotification',
+  ]) {
+    assert.ok(
+      hapticsSrc.includes(requiredHapticToken),
+      `JogHapticsController.swift missing required Stage 5 symbol: ${requiredHapticToken}`
+    );
+  }
+
+  const personalizationSrc = stripComments(readText('ios/App/App/DesignSystem/AppShellPersonalizationView.swift'));
+  assert.ok(personalizationSrc.includes('АУДИО И ТАКТИЛЬНОСТЬ'), 'AppShellPersonalizationView must include Audio & Haptics section');
+  assert.ok(personalizationSrc.includes('220 мс'), 'AppShellPersonalizationView must expose 220 ms Bluetooth A2DP preset');
+
+  // 9g. Stage 6 Native XCTest Target (AppTests), Shared Scheme & 5 Comprehensive Verification Suites
+  const appTestsInfoPlist = readText('ios/App/AppTests/Info.plist');
+  assert.ok(appTestsInfoPlist.includes('<string>BNDL</string>'), 'AppTests/Info.plist must declare CFBundlePackageType = BNDL');
+
+  const appSchemeXml = readText('ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme');
+  assert.ok(appSchemeXml.includes('BlueprintIdentifier = "504EC3031FED79650016851F"'), 'App.xcscheme must reference App target');
+  assert.ok(appSchemeXml.includes('BlueprintIdentifier = "A24000000000000000000010"'), 'App.xcscheme must reference AppTests target');
+  assert.ok(appSchemeXml.includes('skipped = "NO"'), 'App.xcscheme must enable AppTests TestableReference (skipped = "NO")');
+
+  const pbxStage6 = readText('ios/App/App.xcodeproj/project.pbxproj');
+  for (const requiredPbxStage6 of [
+    'com.apple.product-type.bundle.unit-test',
+    'AppTests.xctest',
+    'ENABLE_TESTABILITY = YES;',
+    'com.artss.djcreator.tests',
+    'AppTests/Info.plist',
+    'JogPhysicsFuzzTests.swift',
+    'MetalShaderAuditTests.swift',
+    'PureWhiteShellAndDecouplingTests.swift',
+    'PerformanceAndHitchTests.swift',
+    'AudioLockFreeStressTests.swift',
+  ]) {
+    assert.ok(
+      pbxStage6.includes(requiredPbxStage6),
+      `ios/App/App.xcodeproj/project.pbxproj missing required Stage 6 AppTests registration: ${requiredPbxStage6}`
+    );
+  }
+
+  const suite1 = stripComments(readText('ios/App/AppTests/JogPhysicsFuzzTests.swift'));
+  for (const token of ['SplitMix64', '0..<500', '0..<250', '0.001', '0.005', '325.0', '375.0', '0.0005', 'XCTAssertLessThan']) {
+    assert.ok(suite1.includes(token), `JogPhysicsFuzzTests.swift missing Stage 6 assertion token: ${token}`);
+  }
+
+  const suite2 = stripComments(readText('ios/App/AppTests/MetalShaderAuditTests.swift'));
+  for (const token of ['default.metallib', 'rgba16Float', 'getBytes', '0.995', '1.05', 'bakePipelineState', 'halfBitsToFloat', 'XCTAssertGreaterThan']) {
+    assert.ok(suite2.includes(token), `MetalShaderAuditTests.swift missing Stage 6 assertion token: ${token}`);
+  }
+
+  const suite3 = stripComments(readText('ios/App/AppTests/PureWhiteShellAndDecouplingTests.swift'));
+  for (const token of ['UIVisualEffectView', 'AppShellThemePreview', '254', '.dark', 'JogSkinCatalog.allFamilies', 'MiniDiscNeonColor.allCases']) {
+    assert.ok(suite3.includes(token), `PureWhiteShellAndDecouplingTests.swift missing Stage 6 assertion token: ${token}`);
+  }
+
+  const suite4 = stripComments(readText('ios/App/AppTests/PerformanceAndHitchTests.swift'));
+  for (const token of [
+    'com.artss.djcreator.perf',
+    'DualDeckScratchAndSkinSwitch',
+    'os_signpost(.animationBegin',
+    'os_signpost(.animationEnd',
+    'XCTOSSignpostMetric',
+    '5.0',
+    '0..<500',
+    'phys_footprint',
+    '24 * 1024 * 1024',
+  ]) {
+    assert.ok(suite4.includes(token), `PerformanceAndHitchTests.swift missing Stage 6 assertion token: ${token}`);
+  }
+
+  const suite5 = stripComments(readText('ios/App/AppTests/AudioLockFreeStressTests.swift'));
+  for (const token of [
+    'renderOfflineTestFrames(',
+    '128_000',
+    'ARTSS_WAVEFORM_RING_COUNT',
+    'routeChangeNotification',
+    'routeChangeReconfigurationCount',
+    'waitForPendingControlOperations()',
+    'activeIOBufferDuration',
+    'activeOutputLatency',
+  ]) {
+    assert.ok(suite5.includes(token), `AudioLockFreeStressTests.swift missing Stage 6 assertion token: ${token}`);
+  }
+
+  // No fake stub assertions in any Stage 6 XCTest file
+  for (const testRel of listFilesRecursive('ios/App/AppTests', ['.swift'])) {
+    const testCode = stripComments(readText(testRel));
+    assert.ok(!/XCTAssertTrue\s*\(\s*true\s*\)/.test(testCode), `Fake stub XCTAssertTrue(true) forbidden in ${testRel}`);
+    assert.ok(!/\/\/\s*TODO\b/.test(readText(testRel)), `Forbidden TODO in ${testRel}`);
+  }
+
+  // 9h. Stage 7 Clean Release Pipeline (scripts/build-unsigned-ipa.sh), Workflow & Cold-Start Pure White Audit
+  const buildScriptRel = 'scripts/build-unsigned-ipa.sh';
+  const buildScriptAbs = path.resolve(process.cwd(), buildScriptRel);
+  const buildScriptSrc = readText(buildScriptRel);
+  const buildScriptMode = fs.statSync(buildScriptAbs).mode;
+  assert.ok((buildScriptMode & 0o111) !== 0, 'scripts/build-unsigned-ipa.sh must have executable (+x) bit set');
+  execFileSync('bash', ['-n', buildScriptAbs], { stdio: 'pipe' });
+
+  for (const requiredScriptToken of [
+    'set -euo pipefail',
+    'xcodebuild test',
+    'JogPhysicsFuzzTests',
+    'MetalShaderAuditTests',
+    'PureWhiteShellAndDecouplingTests',
+    'PerformanceAndHitchTests',
+    'AudioLockFreeStressTests',
+    'xcodebuild clean archive',
+    '-sdk iphoneos',
+    'ARCHS=arm64',
+    'CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"',
+    'APP_BUILD_FINGERPRINT="$APP_BUILD_FINGERPRINT"',
+    '_CodeSignature',
+    'lipo -archs',
+    'x86_64',
+    'PlistBuddy',
+    'CADisableMinimumFrameDurationOnPhone',
+    'default.metallib',
+    'jogFullscreenVertex',
+    'BUILD_START_EPOCH',
+    'shasum -a 256',
+    'IPA_PASSPORT.md',
+  ]) {
+    assert.ok(
+      buildScriptSrc.includes(requiredScriptToken),
+      `scripts/build-unsigned-ipa.sh missing required Stage 7 token: ${requiredScriptToken}`
+    );
+  }
+
+  // Cold-start iPhone entry point guarantees: PureWhiteShellHostingController mounted directly, 0 WebView override
+  const appPlist = readText('ios/App/App/Info.plist');
+  assert.ok(appPlist.includes('<string>$(CURRENT_PROJECT_VERSION)</string>'), 'Info.plist CFBundleVersion must use $(CURRENT_PROJECT_VERSION)');
+  assert.ok(appPlist.includes('<string>$(APP_BUILD_FINGERPRINT)</string>'), 'Info.plist AppBuildFingerprint must use $(APP_BUILD_FINGERPRINT)');
+  assert.ok(appPlist.includes('<string>Light</string>'), 'Info.plist UIUserInterfaceStyle must be Light');
+  assert.ok(appPlist.includes('<string>arm64</string>'), 'Info.plist UIRequiredDeviceCapabilities must require arm64');
+  assert.ok(!appPlist.includes('UIMainStoryboardFile'), 'Info.plist must NOT specify legacy UIMainStoryboardFile');
+
+  const sceneDelegateSrc = stripComments(readText('ios/App/App/SceneDelegate.swift'));
+  assert.ok(
+    sceneDelegateSrc.includes('win.rootViewController = PureWhiteShellHostingController()'),
+    'SceneDelegate must mount PureWhiteShellHostingController() as window rootViewController on cold start'
+  );
+  assert.ok(
+    !/\b(MainViewController|CapacitorView|WKWebView)\b/.test(sceneDelegateSrc),
+    'SceneDelegate must never mount legacy WebView/Capacitor controllers'
+  );
+
+  // Ensure zero read-only SwiftUI EnvironmentValues.backgroundMaterial writes remain anywhere in ios/App/App
+  for (const swiftRel of listFilesRecursive('ios/App/App', ['.swift'])) {
+    const swiftCode = stripComments(readText(swiftRel));
+    assert.ok(
+      !swiftCode.includes('\\.backgroundMaterial'),
+      `Invalid read-only SwiftUI .environment(\\.backgroundMaterial, ...) found in ${swiftRel}`
+    );
+  }
+
+  // GitHub Actions macos-26 release workflow checks
+  const workflowSrc = readText('.github/workflows/ios-ipa-release.yml');
+  for (const requiredWorkflowToken of [
+    'runs-on: macos-26',
+    'npm run test:invariants',
+    'npx cap sync ios',
+    'UIUserInterfaceStyle',
+    'CADisableMinimumFrameDurationOnPhone',
+    'AppBuildFingerprint',
+    'PureWhiteShellHostingController',
+    './scripts/build-unsigned-ipa.sh',
+    'IPA_PASSPORT.md',
+    'GITHUB_STEP_SUMMARY',
+    'actions/upload-artifact@v4',
+  ]) {
+    assert.ok(
+      workflowSrc.includes(requiredWorkflowToken),
+      `.github/workflows/ios-ipa-release.yml missing required Stage 7 token: ${requiredWorkflowToken}`
     );
   }
 
