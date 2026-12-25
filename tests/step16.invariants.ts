@@ -454,6 +454,14 @@ async function runStaticIosProjectChecks(): Promise<void> {
   );
 
   const audioEngineSrc = stripComments(readText('ios/App/App/Audio/LockFreeScratchAudioEngine.swift'));
+  assert.ok(
+    audioEngineSrc.includes('OpaquePointer'),
+    'LockFreeScratchAudioEngine must use OpaquePointer for the C bridge deck handle'
+  );
+  assert.ok(
+    !audioEngineSrc.includes('UnsafeMutablePointer<ArtssLockFreeAudioDeck>'),
+    'LockFreeScratchAudioEngine must not reference the incomplete C struct type directly'
+  );
   for (const requiredAudioToken of [
     'setCategory(.playback',
     'setPreferredIOBufferDuration(',
@@ -1004,6 +1012,17 @@ async function runStaticIosProjectChecks(): Promise<void> {
       `Metal3JogBackend.swift missing required Part 4 symbol: ${requiredM3Token}`
     );
   }
+
+  assert.ok(
+    m4BackendSrc.startsWith('#if ARTSS_METAL4_SDK_AVAILABLE')
+      && m4BackendSrc.includes('\n#endif'),
+    'Metal4JogBackend must be SDK-gated so SDKs without MTL4 declarations can compile the Metal 3 fallback'
+  );
+  assert.ok(
+    buildScriptSrc.includes('MTL4CommandQueue')
+      && buildScriptSrc.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS'),
+    'Release build script must detect MTL4 SDK support and pass the Swift compilation flag'
+  );
 
   for (const requiredM4Token of [
     '@available(iOS 26.0, *)',
