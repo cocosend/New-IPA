@@ -114,7 +114,23 @@ final class MetalShaderAuditTests: XCTestCase {
             ),
         ]
 
-        for edition in MiniDiscCollectorEdition.allCases {
+        let expectedCollectorEditions: [MiniDiscCollectorEdition] = [
+            .crystalFrost,
+            .goldPro,
+            .deepCobalt,
+            .ultraviolet74,
+            .cyberCyan,
+            .acidEmerald,
+            .solarTangerine,
+            .rubyCrimson,
+        ]
+        XCTAssertEqual(
+            MiniDiscCollectorEdition.allCases,
+            expectedCollectorEditions,
+            "MiniDiscCollectorEdition must match the exact 8 Part 1 collector editions"
+        )
+
+        for edition in expectedCollectorEditions {
             cases.append(
                 AuditCase(
                     label: "MiniDiscCollector.\(edition.rawValue)",
@@ -293,19 +309,65 @@ final class MetalShaderAuditTests: XCTestCase {
             sampler: linearSampler
         )
 
-        // Validate corners >= 0.995 & zero NaN/Inf on both cover passes
+        let pureCoverEdrPixels = try renderAndReadback(
+            selection: silverCyan,
+            deckSide: .deckA,
+            edrHeadroom: 2.0,
+            coverTexture: syntheticCoverA,
+            hasCustomCover: true,
+            coverTintEnabled: false,
+            baker: bakerA,
+            pipelineLibrary: pipelineLibrary,
+            commandQueue: commandQueue,
+            offscreenTexture: offscreenTexture,
+            uniformBuffer: uniformBuffer,
+            waveformBuffer: waveformBuffer,
+            sampler: linearSampler
+        )
+
+        let tintedCoverEdrPixels = try renderAndReadback(
+            selection: silverCyan,
+            deckSide: .deckA,
+            edrHeadroom: 2.0,
+            coverTexture: syntheticCoverA,
+            hasCustomCover: true,
+            coverTintEnabled: true,
+            baker: bakerA,
+            pipelineLibrary: pipelineLibrary,
+            commandQueue: commandQueue,
+            offscreenTexture: offscreenTexture,
+            uniformBuffer: uniformBuffer,
+            waveformBuffer: waveformBuffer,
+            sampler: linearSampler
+        )
+
+        // Validate corners >= 0.995, zero NaN/Inf, Display P3 gamut & EDR > 1.05 lift on PURE & TINTED cover passes
         validatePixelBuffer(
             pureCoverPixels,
-            label: "SilverCarbon.CustomCover.Pure",
-            expectWideGamutP3: false,
+            label: "SilverCarbon.CustomCover.PURE [EDR=1.0]",
+            expectWideGamutP3: true,
             expectEDRLift: false,
             expectStrictMonochrome: false
         )
         validatePixelBuffer(
             tintedCoverPixels,
-            label: "SilverCarbon.CustomCover.Tinted",
-            expectWideGamutP3: false,
+            label: "SilverCarbon.CustomCover.TINTED [EDR=1.0]",
+            expectWideGamutP3: true,
             expectEDRLift: false,
+            expectStrictMonochrome: false
+        )
+        validatePixelBuffer(
+            pureCoverEdrPixels,
+            label: "SilverCarbon.CustomCover.PURE [EDR=2.0]",
+            expectWideGamutP3: false,
+            expectEDRLift: true,
+            expectStrictMonochrome: false
+        )
+        validatePixelBuffer(
+            tintedCoverEdrPixels,
+            label: "SilverCarbon.CustomCover.TINTED [EDR=2.0]",
+            expectWideGamutP3: false,
+            expectEDRLift: true,
             expectStrictMonochrome: false
         )
 
@@ -348,7 +410,7 @@ final class MetalShaderAuditTests: XCTestCase {
         // Verify all remaining 3 families render cleanly with custom cover active (0 NaN, #FFFFFF exterior)
         let otherFamilies: [JogSkinSelection] = [
             JogSkinSelection(family: .silkFlow, silkVariant: .silkCrimson),
-            JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: .mdSonicCyan),
+            JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: .cyberCyan),
             JogSkinSelection(family: .miniDiscObsidian),
         ]
         for sel in otherFamilies {
@@ -373,6 +435,204 @@ final class MetalShaderAuditTests: XCTestCase {
                 expectWideGamutP3: false,
                 expectEDRLift: false,
                 expectStrictMonochrome: false
+            )
+        }
+    }
+
+    // MARK: - 4. Pixel-Exact Metal 4 vs Metal 3 Offscreen Parity (< 1e-3 FP16 Tolerance)
+
+    func testMetal4AndMetal3OffscreenParity() throws {
+        if #available(iOS 26.0, *) {
+            try runMetal4AndMetal3OffscreenParityAudit()
+        } else {
+            throw XCTSkip("Metal 4 offscreen parity requires iOS 26.0+")
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func runMetal4AndMetal3OffscreenParityAudit() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
+        guard device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal device does not support MTLGPUFamily.metal4")
+        }
+
+        let appBundle = Bundle(for: MetalJogRenderer.self)
+        let pipelineLibrary = JogPipelineLibrary(device: device, bundle: appBundle)
+        let metal4Backend = try XCTUnwrap(
+            Metal4JogBackend(device: device, pipelineLibrary: pipelineLibrary, deckLabel: "ParityM4"),
+            "Metal4JogBackend failed to initialize on Metal 4 capable device"
+        )
+        let metal3Backend = try XCTUnwrap(
+            Metal3JogBackend(device: device, pipelineLibrary: pipelineLibrary, deckLabel: "ParityM3"),
+            "Metal3JogBackend failed to initialize"
+        )
+        defer {
+            metal4Backend.shutdown()
+            metal3Backend.shutdown()
+        }
+
+        let samplerDesc = MTLSamplerDescriptor()
+        samplerDesc.minFilter = .linear
+        samplerDesc.magFilter = .linear
+        samplerDesc.mipFilter = .notMipmapped
+        samplerDesc.sAddressMode = .clampToEdge
+        samplerDesc.tAddressMode = .clampToEdge
+        let linearSampler = try XCTUnwrap(device.makeSamplerState(descriptor: samplerDesc))
+
+        let targetDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: renderSize,
+            height: renderSize,
+            mipmapped: false
+        )
+        targetDesc.storageMode = .shared
+        targetDesc.usage = [.renderTarget, .shaderRead]
+        let targetM4 = try XCTUnwrap(device.makeTexture(descriptor: targetDesc))
+        let targetM3 = try XCTUnwrap(device.makeTexture(descriptor: targetDesc))
+
+        let uniformBuffer = try XCTUnwrap(
+            device.makeBuffer(length: MemoryLayout<JogFrameUniforms>.stride, options: .storageModeShared)
+        )
+        let waveformBuffer = try XCTUnwrap(
+            device.makeBuffer(length: JogWaveformRing.byteSize, options: .storageModeShared)
+        )
+        let wavePtr = waveformBuffer.contents().assumingMemoryBound(to: Float.self)
+        for idx in 0..<JogWaveformRing.sampleCount {
+            wavePtr[idx] = 0.35 + 0.55 * abs(sin(Float(idx) * 0.25))
+        }
+
+        let placeholderCoverTex = try XCTUnwrap(
+            DeckCoverTextureStore.makePlaceholderCoverTexture(device: device),
+            "Failed to create placeholder cover texture for parity audit"
+        )
+        let bakerM4 = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckA)
+        let bakerM3 = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckA)
+        defer {
+            bakerM4.invalidate()
+            bakerM3.invalidate()
+        }
+
+        let paritySelections: [JogSkinSelection] = [
+            JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCyan),
+            JogSkinSelection(family: .silkFlow, silkVariant: .silkCrimson),
+            JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: .cyberCyan),
+            JogSkinSelection(family: .miniDiscObsidian),
+        ]
+
+        let maxAllowedDiff: Float = 1e-3
+
+        for (slotIndex, selection) in paritySelections.enumerated() {
+            let palette = selection.palette
+            let flags: JogRenderFlags = [.isPlaying]
+
+            var uniforms = JogFrameUniforms(
+                platterAngle: 0.72,
+                angularVelocity: Float(JogPhysicsEngine.omega0),
+                edrHeadroom: 1.0,
+                audioEnergy: 0.85,
+                pitchDelta: 0.04,
+                beatPhase: 0.25,
+                timeSeconds: 1.25,
+                flags: flags.rawValue,
+                skinFamilyId: selection.family.rawValue,
+                skinVariantId: selection.variantId,
+                viewportSize: SIMD2<Float>(Float(renderSize), Float(renderSize)),
+                primaryColorP3: palette.primaryColorP3,
+                secondaryColorP3: palette.secondaryColorP3,
+                emissiveAccentP3: palette.emissiveAccentP3
+            )
+            memcpy(uniformBuffer.contents(), &uniforms, MemoryLayout<JogFrameUniforms>.stride)
+
+            let bakeM4 = try XCTUnwrap(
+                bakerM4.reserveBakedTexture(
+                    selection: selection,
+                    width: renderSize,
+                    height: renderSize,
+                    pixelFormat: .rgba16Float
+                ),
+                "Failed to reserve Metal 4 static bake texture for \(selection.displayName)"
+            )
+            let bakeM3 = try XCTUnwrap(
+                bakerM3.reserveBakedTexture(
+                    selection: selection,
+                    width: renderSize,
+                    height: renderSize,
+                    pixelFormat: .rgba16Float
+                ),
+                "Failed to reserve Metal 3 static bake texture for \(selection.displayName)"
+            )
+
+            let packetM4 = JogRenderFramePacket(
+                slotIndex: slotIndex,
+                skinFamily: selection.family,
+                pixelFormat: .rgba16Float,
+                sampleCount: 1,
+                uniformBuffer: uniformBuffer,
+                waveformBuffer: waveformBuffer,
+                bakedStaticTexture: bakeM4.texture,
+                coverTexture: placeholderCoverTex,
+                linearSampler: linearSampler,
+                msaaTexture: nil,
+                targetMinFrameDuration: 1.0 / 60.0,
+                requiresStaticBake: bakeM4.requiresBake,
+                staticBakeTarget: bakeM4.requiresBake ? bakeM4.texture : nil
+            )
+            let packetM3 = JogRenderFramePacket(
+                slotIndex: slotIndex,
+                skinFamily: selection.family,
+                pixelFormat: .rgba16Float,
+                sampleCount: 1,
+                uniformBuffer: uniformBuffer,
+                waveformBuffer: waveformBuffer,
+                bakedStaticTexture: bakeM3.texture,
+                coverTexture: placeholderCoverTex,
+                linearSampler: linearSampler,
+                msaaTexture: nil,
+                targetMinFrameDuration: 1.0 / 60.0,
+                requiresStaticBake: bakeM3.requiresBake,
+                staticBakeTarget: bakeM3.requiresBake ? bakeM3.texture : nil
+            )
+
+            XCTAssertTrue(
+                metal4Backend.renderOffscreen(targetTexture: targetM4, packet: packetM4),
+                "Metal4JogBackend.renderOffscreen failed for \(selection.displayName)"
+            )
+            XCTAssertTrue(
+                metal3Backend.renderOffscreen(targetTexture: targetM3, packet: packetM3),
+                "Metal3JogBackend.renderOffscreen failed for \(selection.displayName)"
+            )
+
+            let pixelsM4 = readbackRGBA16Float(targetM4)
+            let pixelsM3 = readbackRGBA16Float(targetM3)
+            XCTAssertEqual(pixelsM4.count, pixelsM3.count)
+
+            var maxAbsDiffRGB: Float = 0.0
+            var worstCoord: (Int, Int) = (0, 0)
+            for y in 0..<renderSize {
+                for x in 0..<renderSize {
+                    let idx = y * renderSize + x
+                    let px4 = pixelsM4[idx]
+                    let px3 = pixelsM3[idx]
+                    XCTAssertTrue(
+                        px4.x.isFinite && px4.y.isFinite && px4.z.isFinite && px4.w.isFinite,
+                        "Metal 4 emitted NaN/Inf for \(selection.displayName) at (\(x),\(y)): \(px4)"
+                    )
+                    XCTAssertTrue(
+                        px3.x.isFinite && px3.y.isFinite && px3.z.isFinite && px3.w.isFinite,
+                        "Metal 3 emitted NaN/Inf for \(selection.displayName) at (\(x),\(y)): \(px3)"
+                    )
+                    let diffRGB = max(abs(px4.x - px3.x), max(abs(px4.y - px3.y), abs(px4.z - px3.z)))
+                    if diffRGB > maxAbsDiffRGB {
+                        maxAbsDiffRGB = diffRGB
+                        worstCoord = (x, y)
+                    }
+                }
+            }
+
+            XCTAssertLessThan(
+                maxAbsDiffRGB,
+                maxAllowedDiff,
+                "Metal 4 vs Metal 3 offscreen parity exceeded \(maxAllowedDiff) for \(selection.displayName): maxAbsDiffRGB=\(maxAbsDiffRGB) at \(worstCoord)"
             )
         }
     }
@@ -457,10 +717,14 @@ final class MetalShaderAuditTests: XCTestCase {
         commandBuffer.waitUntilCompleted()
         XCTAssertNil(commandBuffer.error, "GPU commandBuffer error: \(String(describing: commandBuffer.error))")
 
+        return readbackRGBA16Float(offscreenTexture)
+    }
+
+    private func readbackRGBA16Float(_ texture: MTLTexture) -> [SIMD4<Float>] {
         let pixelCount = renderSize * renderSize
         var rawHalfs = [UInt16](repeating: 0, count: pixelCount * 4)
         let bytesPerRow = renderSize * 4 * MemoryLayout<UInt16>.stride
-        offscreenTexture.getBytes(
+        texture.getBytes(
             &rawHalfs,
             bytesPerRow: bytesPerRow,
             from: MTLRegionMake2D(0, 0, renderSize, renderSize),

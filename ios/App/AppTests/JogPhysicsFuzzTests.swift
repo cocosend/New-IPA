@@ -270,6 +270,120 @@ final class JogPhysicsFuzzTests: XCTestCase {
         }
     }
 
+    // MARK: - 4. 100 Pitch-Bend Rim Return Profiles (pitchBendDelta -> 0.0% in < 150 ms)
+
+    func testPitchBendDeltaReturnsToZeroWithin150Ms() {
+        var rng = SplitMix64(seed: 0xA775_0004_2400_0100)
+
+        for profileIndex in 0..<100 {
+            let basePitchFactor = rng.nextDouble(in: -0.08...0.08)
+            let engine = JogPhysicsEngine(initialPlaying: true, initialPitchFactor: basePitchFactor)
+
+            var zeroDetentEvents = 0
+            engine.onMechanicalEvent = { event in
+                if event == .pitchBendZeroDetent {
+                    zeroDetentEvents += 1
+                }
+            }
+
+            var hostTime = 1.0
+            _ = engine.step(toHostTime: hostTime)
+            engine.beginTouch(zone: .pitchBendRim, timestamp: hostTime)
+
+            let direction = (profileIndex % 2 == 0) ? 1.0 : -1.0
+            let nudgeSteps = 1 + (profileIndex % 4)
+            for _ in 0..<nudgeSteps {
+                let dt = rng.nextDouble(in: 0.006...0.012)
+                hostTime += dt
+                let dTheta = direction * rng.nextDouble(in: 0.04...0.16)
+                engine.applyPitchBendDelta(dTheta: dTheta, dt: dt, timestamp: hostTime)
+                _ = engine.step(toHostTime: hostTime)
+            }
+
+            let bentSnap = engine.currentSnapshot()
+            let peakBendDelta = bentSnap.pitchDelta - basePitchFactor
+            assertFiniteSnapshot(bentSnap, context: "pitchBend peak profile=\(profileIndex)")
+            XCTAssertGreaterThan(
+                abs(peakBendDelta),
+                0.005,
+                "Outer rim nudge must produce measurable pitchBendDelta at profile=\(profileIndex)"
+            )
+            XCTAssertLessThanOrEqual(
+                abs(peakBendDelta),
+                JogPhysicsEngine.maxPitchBendDelta + 1e-9,
+                "pitchBendDelta exceeded ±8% limit at profile=\(profileIndex)"
+            )
+
+            // Release rim and verify pitchBendDelta returns to 0.0% strictly within < 150 ms
+            let releaseTime = hostTime
+            engine.endTouch(timestamp: releaseTime)
+
+            var returnMs: Double?
+            if abs(engine.currentSnapshot().pitchDelta - basePitchFactor) < 1e-6 {
+                returnMs = 0.0
+            }
+
+            let stepDt = 1.0 / 120.0
+            for frame in 1...18 {
+                hostTime = releaseTime + Double(frame) * stepDt
+                let snap = engine.step(toHostTime: hostTime)
+                assertFiniteSnapshot(snap, context: "pitchBend return profile=\(profileIndex) frame=\(frame)")
+                let remainingBend = abs(snap.pitchDelta - basePitchFactor)
+                if returnMs == nil && remainingBend < 1e-6 {
+                    returnMs = (hostTime - releaseTime) * 1000.0
+                }
+                XCTAssertEqual(
+                    snap.pitchDelta,
+                    basePitchFactor,
+                    accuracy: 1e-9,
+                    "pitchBendDelta must remain strictly 0.0% after release at profile=\(profileIndex) frame=\(frame)"
+                )
+            }
+
+            let measuredReturnMs = returnMs ?? Double.greatestFiniteMagnitude
+            XCTAssertLessThan(
+                measuredReturnMs,
+                150.0,
+                "pitchBendDelta failed to return to 0.0% within 150 ms (measured=\(measuredReturnMs) ms, profile=\(profileIndex))"
+            )
+            XCTAssertGreaterThanOrEqual(
+                zeroDetentEvents,
+                1,
+                "Releasing non-zero rim pitch bend must emit .pitchBendZeroDetent at profile=\(profileIndex)"
+            )
+        }
+
+        // Also verify stationary-finger decay on .pitchBendRim converges cleanly back to 0.0% without NaN/Inf
+        let holdEngine = JogPhysicsEngine(initialPlaying: true, initialPitchFactor: 0.0)
+        var holdDetents = 0
+        holdEngine.onMechanicalEvent = { event in
+            if event == .pitchBendZeroDetent {
+                holdDetents += 1
+            }
+        }
+        var holdTime = 5.0
+        _ = holdEngine.step(toHostTime: holdTime)
+        holdEngine.beginTouch(zone: .pitchBendRim, timestamp: holdTime)
+        holdTime += 0.01
+        holdEngine.applyPitchBendDelta(dTheta: 0.10, dt: 0.01, timestamp: holdTime)
+        let initialHoldBend = abs(holdEngine.currentSnapshot().pitchDelta)
+        XCTAssertGreaterThan(initialHoldBend, 0.01)
+
+        // Advance motionless on rim and confirm smooth monotonic decay to 0.0%
+        var bendAt150Ms = initialHoldBend
+        for frame in 1...40 {
+            holdTime += (1.0 / 120.0)
+            let snap = holdEngine.step(toHostTime: holdTime)
+            assertFiniteSnapshot(snap, context: "pitchBend stationary hold frame=\(frame)")
+            if frame == 18 {
+                bendAt150Ms = abs(snap.pitchDelta)
+            }
+        }
+        XCTAssertLessThan(bendAt150Ms, initialHoldBend * 0.15, "Stationary rim hold must decay > 85% within 150 ms")
+        XCTAssertEqual(holdEngine.currentSnapshot().pitchDelta, 0.0, accuracy: 1e-9, "Stationary rim hold must settle cleanly to 0.0%")
+        XCTAssertGreaterThanOrEqual(holdDetents, 1, "Stationary rim zero return must emit .pitchBendZeroDetent")
+    }
+
     // MARK: - Helpers
 
     private func assertFiniteSnapshot(_ snap: JogPhysicsSnapshot, context: String) {

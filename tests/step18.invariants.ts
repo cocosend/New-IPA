@@ -141,39 +141,39 @@ function runIosConfigAndEntitlementsChecks(): void {
 
 function runCiWorkflowChecks(): void {
   const wfDir = path.resolve(process.cwd(), '.github/workflows');
-  const ymlFiles = fs.readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f));
-  const iosWorkflows = ymlFiles.filter((f) => /ios|ipa/i.test(f));
+  const ymlFiles = fs.readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f)).sort();
   assert.deepEqual(
-    iosWorkflows,
-    ['ios-ipa-release.yml'],
-    `Expected strictly 1 iOS workflow, found: ${iosWorkflows.join(', ')}`
+    ymlFiles,
+    ['ci-build-test-ipa.yml', 'release-on-workflow-complete.yml'],
+    `Expected strictly 2 linked Part 6 workflows, found: ${ymlFiles.join(', ')}`
   );
 
-  const wf = readText('.github/workflows/ios-ipa-release.yml');
+  const wf = readText('.github/workflows/ci-build-test-ipa.yml');
+  assert.ok(!wf.includes('\t'), 'ci-build-test-ipa.yml must contain 0 tab characters');
   assert.ok(wf.includes('runs-on: macos-26'), 'CI workflow must run on macos-26');
-  assert.ok(wf.includes('workflow_dispatch'), 'CI workflow must use manual workflow_dispatch');
+  assert.ok(wf.includes('workflow_dispatch'), 'CI workflow must support manual workflow_dispatch');
+  assert.ok(wf.includes('push:'), 'CI workflow must trigger on push to main');
   assert.ok(wf.includes('tsc --noEmit'), 'CI workflow must run tsc --noEmit');
   assert.ok(wf.includes('eslint'), 'CI workflow must run eslint');
   assert.ok(wf.includes('plutil -lint'), 'CI workflow must lint Info.plist and App.entitlements');
   assert.ok(wf.includes('COCOAPODS'), 'CI workflow must guard against dead COCOAPODS flags');
   assert.ok(wf.includes('test:invariants'), 'CI workflow must run test:invariants');
-  const buildScript = readText('scripts/build-unsigned-ipa.sh');
-  assert.ok(wf.includes('./scripts/build-unsigned-ipa.sh'), 'CI workflow must execute ./scripts/build-unsigned-ipa.sh');
+  const buildScript = readText('scripts/build_unsigned_ipa.sh');
+  assert.ok(wf.includes('./scripts/build_unsigned_ipa.sh'), 'CI workflow must execute ./scripts/build_unsigned_ipa.sh');
   assert.ok(buildScript.includes('CODE_SIGNING_ALLOWED=NO'), 'Release script must build unsigned app');
   assert.ok(buildScript.includes('Payload'), 'Release script must package Payload/');
   assert.ok(
-    buildScript.includes('_unsigned.ipa') && wf.includes('IPA_PASSPORT.md'),
-    'Release pipeline must emit fresh timestamped *_unsigned.ipa and IPA_PASSPORT.md'
+    buildScript.includes('_unsigned.ipa') && buildScript.includes('SHA256SUMS.txt') && buildScript.includes('release-manifest.json') && wf.includes('IPA_PASSPORT.md'),
+    'Release pipeline must emit fresh timestamped *_unsigned.ipa, SHA256SUMS.txt, release-manifest.json, and IPA_PASSPORT.md'
   );
   assert.ok(wf.includes('dist/assets/aistudio'), 'CI workflow must verify dist/assets/aistudio absence');
   assert.ok(wf.includes('ios/App/App/public/assets/aistudio'), 'CI workflow must verify synced public/assets/aistudio absence');
 
-  const prWf = readText('.github/workflows/release-validation.yml');
-  assert.ok(prWf.includes('pull_request'), 'PR validation workflow must run on pull_request');
-  assert.ok(prWf.includes('tsc --noEmit'), 'PR validation workflow must run tsc --noEmit');
-  assert.ok(prWf.includes('eslint'), 'PR validation workflow must run eslint');
-  assert.ok(prWf.includes('test:invariants'), 'PR validation workflow must run test:invariants');
-  assert.ok(prWf.includes('dist/assets/aistudio'), 'PR validation workflow must verify dist/assets/aistudio absence');
+  const releaseWf = readText('.github/workflows/release-on-workflow-complete.yml');
+  assert.ok(!releaseWf.includes('\t'), 'release-on-workflow-complete.yml must contain 0 tab characters');
+  assert.ok(releaseWf.includes('workflow_run:'), 'Release workflow must trigger strictly via workflow_run');
+  assert.ok(releaseWf.includes('shasum -a 256 -c SHA256SUMS.txt'), 'Release workflow must independently verify SHA256SUMS.txt');
+  assert.ok(releaseWf.includes('gh release create'), 'Release workflow must publish via gh release create');
 }
 
 function runDistAudit(): void {

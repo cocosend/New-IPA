@@ -118,7 +118,26 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
 
     func testCatalogCountsAndStrictShellVsJogDecoupling() {
         XCTAssertEqual(JogSkinCatalog.allFamilies.count, 4, "Catalog must contain strictly 4 canonical jog families")
+        XCTAssertEqual(
+            JogSkinCatalog.allFamilies,
+            [.silverCarbon, .silkFlow, .miniDiscCollector, .miniDiscObsidian],
+            "Catalog must expose strictly silverCarbon, silkFlow, miniDiscCollector, and miniDiscObsidian"
+        )
         XCTAssertEqual(MiniDiscCollectorEdition.allCases.count, 8, "MiniDiscCollector must expose strictly 8 editions")
+        XCTAssertEqual(
+            MiniDiscCollectorEdition.allCases,
+            [
+                .crystalFrost,
+                .goldPro,
+                .deepCobalt,
+                .ultraviolet74,
+                .cyberCyan,
+                .acidEmerald,
+                .solarTangerine,
+                .rubyCrimson,
+            ],
+            "MiniDiscCollectorEdition must match all 8 canonical Part 1 editions"
+        )
 
         let suiteName = "com.artss.tests.decoupling"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
@@ -145,10 +164,110 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         }
     }
 
+    func testZeroAutomotiveSpeedometerTokensAcrossCatalogAndUI() {
+        // Construct legacy automotive cluster patterns dynamically so test source itself holds zero forbidden literals.
+        let forbiddenTokens: [String] = [
+            ["km", "h"].joined(separator: "/"),
+            ["1", "min"].joined(separator: "/"),
+            ["1", "min x 1000"].joined(separator: "/"),
+            ["ECO", "PRO"].joined(separator: " "),
+            ["SP", "ORT"].joined(),
+        ]
+
+        var auditedStrings: [String] = []
+        for family in JogSkinCatalog.allFamilies {
+            auditedStrings.append(contentsOf: [
+                family.title,
+                family.summary,
+                family.badgeText,
+                family.metalFragmentFunctionName,
+                family.metalBakeFunctionName,
+            ])
+        }
+        for variant in SilverCarbonVariant.allCases {
+            auditedStrings.append(contentsOf: [variant.title, variant.subtitle])
+            auditedStrings.append(JogSkinSelection(family: .silverCarbon, silverCarbonVariant: variant).displayName)
+        }
+        for variant in SilkFlowVariant.allCases {
+            auditedStrings.append(contentsOf: [variant.title, variant.subtitle])
+            auditedStrings.append(JogSkinSelection(family: .silkFlow, silkVariant: variant).displayName)
+        }
+        for edition in MiniDiscCollectorEdition.allCases {
+            auditedStrings.append(contentsOf: [edition.title, edition.swatchHexP3])
+            auditedStrings.append(JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition).displayName)
+        }
+        auditedStrings.append(JogSkinSelection(family: .miniDiscObsidian).displayName)
+
+        for shellVariant in AppShellThemeVariant.allCases {
+            auditedStrings.append(contentsOf: [shellVariant.displayName, shellVariant.subtitle, shellVariant.rawValue])
+        }
+        for mode in PerformancePadMode.allCases {
+            auditedStrings.append(mode.rawValue)
+        }
+        for macro in PerformanceMacroAction.allCases {
+            auditedStrings.append(macro.title)
+        }
+        for spec in AutoLoopPadSpec.all {
+            auditedStrings.append(spec.label)
+        }
+        for spec in BeatJumpPadSpec.all {
+            auditedStrings.append(spec.label)
+        }
+        for tint in DeckCoverTintMode.allCases {
+            auditedStrings.append(tint.title)
+        }
+
+        // Also inspect live UIKit/SwiftUI view hierarchies for any rendered labels or accessibility strings.
+        let hostController = PureWhiteShellHostingController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        AppShellAppearance.enforcePureWhiteWindow(window)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        hostController.view.frame = window.bounds
+        hostController.view.setNeedsLayout()
+        hostController.view.layoutIfNeeded()
+        auditedStrings.append(contentsOf: collectVisibleStrings(in: hostController.view))
+
+        let suiteName = "com.artss.tests.zeroAutoTokens"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defaults.removePersistentDomain(forName: suiteName)
+        let sheetHost = UIHostingController(
+            rootView: AppShellPersonalizationView(
+                shellThemeStore: AppShellThemeStore(userDefaults: defaults),
+                jogSkinStore: JogSkinSelectionStore(userDefaults: defaults),
+                initialSection: .jog,
+                buildFingerprint: .current,
+                onDismiss: {}
+            )
+        )
+        sheetHost.overrideUserInterfaceStyle = .light
+        sheetHost.view.frame = window.bounds
+        sheetHost.view.setNeedsLayout()
+        sheetHost.view.layoutIfNeeded()
+        auditedStrings.append(contentsOf: collectVisibleStrings(in: sheetHost.view))
+
+        XCTAssertGreaterThan(auditedStrings.count, 40, "Expected comprehensive set of UI and catalog strings to audit")
+
+        for candidate in auditedStrings {
+            let lowered = candidate.lowercased()
+            for token in forbiddenTokens {
+                XCTAssertFalse(
+                    lowered.contains(token.lowercased()),
+                    "Forbidden automotive speedometer token '\(token)' leaked into UI/catalog string: '\(candidate)'"
+                )
+            }
+        }
+    }
+
     // MARK: - 4. iPad Pro (.regular) Console & Tactile Performance Pads Pure White Audit
 
     func testIPadRegularLayoutAndPerformancePadsStayPureWhite() {
         XCTAssertEqual(PerformancePadMode.allCases.count, 4, "Performance Pads must expose strictly 4 canonical modes")
+        XCTAssertEqual(
+            PerformancePadMode.allCases,
+            [.hotCue, .autoLoop, .beatJump, .fxMacro],
+            "Performance Pads must expose .hotCue, .autoLoop, .beatJump, and .fxMacro"
+        )
         XCTAssertEqual(AutoLoopPadSpec.all.count, 8, "Auto Loop bank must expose strictly 8 pads (1/8..8B + EXIT)")
         XCTAssertEqual(BeatJumpPadSpec.all.count, 8, "Beat Jump bank must expose strictly 8 pads (-8B..+8B)")
         XCTAssertEqual(PerformanceMacroAction.allCases.count, 8, "FX/Macro bank must expose strictly 8 pads")
@@ -205,40 +324,45 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
             "iPad .regular console under forced dark parent must contain 0 UIVisualEffectView instances"
         )
 
-        // Verify standalone PerformancePadBankView across all 4 modes has 0 UIVisualEffectView
+        // Verify standalone PerformancePadBankView across all 4 modes (both iPad regular & compact heights) has 0 UIVisualEffectView
         for mode in PerformancePadMode.allCases {
-            var state = DeckPerformancePadState()
-            state.mode = mode
-            state.hotCues[0] = 44_100.0
-            state.activeLoopIndex = 3
-            let bankView = PerformancePadBankView(
-                deckSide: .deckA,
-                state: state,
-                compactHeight: false,
-                onSelectMode: { _ in },
-                onHotCueTap: { _ in },
-                onHotCueClear: { _ in },
-                onAutoLoopTap: { _ in },
-                onBeatJumpTap: { _ in },
-                onMacroTap: { _ in }
-            )
-            .frame(width: 360, height: 180)
-            .background(Color.white)
+            for compactHeight in [false, true] {
+                var state = DeckPerformancePadState()
+                state.mode = mode
+                state.hotCues[0] = 44_100.0
+                state.activeLoopIndex = 3
+                let bankView = PerformancePadBankView(
+                    deckSide: .deckA,
+                    state: state,
+                    compactHeight: compactHeight,
+                    onSelectMode: { _ in },
+                    onHotCueTap: { _ in },
+                    onHotCueClear: { _ in },
+                    onAutoLoopTap: { _ in },
+                    onBeatJumpTap: { _ in },
+                    onMacroTap: { _ in }
+                )
+                .frame(width: 360, height: compactHeight ? 136 : 180)
+                .background(Color.white)
 
-            let hosting = UIHostingController(rootView: bankView)
-            hosting.overrideUserInterfaceStyle = .light
-            hosting.view.backgroundColor = .white
-            hosting.view.isOpaque = true
-            hosting.view.frame = CGRect(x: 0, y: 0, width: 360, height: 180)
-            hosting.view.setNeedsLayout()
-            hosting.view.layoutIfNeeded()
+                let hosting = UIHostingController(rootView: bankView)
+                hosting.overrideUserInterfaceStyle = .light
+                hosting.view.backgroundColor = .white
+                hosting.view.isOpaque = true
+                hosting.view.frame = CGRect(x: 0, y: 0, width: 360, height: compactHeight ? 136 : 180)
+                hosting.view.setNeedsLayout()
+                hosting.view.layoutIfNeeded()
 
-            XCTAssertEqual(
-                findViews(ofType: UIVisualEffectView.self, in: hosting.view).count,
-                0,
-                "PerformancePadBankView(\(mode.rawValue)) must contain 0 UIVisualEffectView instances"
-            )
-            assertCanvasMarginsPureWhite(in: hosting.view, context: "PerformancePadBankView [\(mode.rawValue)]")
+                XCTAssertEqual(
+                    findViews(ofType: UIVisualEffectView.self, in: hosting.view).count,
+                    0,
+                    "PerformancePadBankView(\(mode.rawValue), compact=\(compactHeight)) must contain 0 UIVisualEffectView instances"
+                )
+                assertCanvasMarginsPureWhite(
+                    in: hosting.view,
+                    context: "PerformancePadBankView [\(mode.rawValue), compact=\(compactHeight)]"
+                )
+            }
         }
     }
 
@@ -311,5 +435,22 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
             matches.append(contentsOf: findViews(ofType: type, in: subview))
         }
         return matches
+    }
+
+    private func collectVisibleStrings(in root: UIView) -> [String] {
+        var collected: [String] = []
+        if let label = root as? UILabel, let text = label.text, !text.isEmpty {
+            collected.append(text)
+        }
+        if let button = root as? UIButton, let title = button.currentTitle, !title.isEmpty {
+            collected.append(title)
+        }
+        if let accessibilityLabel = root.accessibilityLabel, !accessibilityLabel.isEmpty {
+            collected.append(accessibilityLabel)
+        }
+        for subview in root.subviews {
+            collected.append(contentsOf: collectVisibleStrings(in: subview))
+        }
+        return collected
     }
 }

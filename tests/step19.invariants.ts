@@ -564,10 +564,10 @@ function testRenderDietAndStaticHygiene(): void {
   );
 
   // CI workflow must verify final UI markers and remove sw.js from native iOS public bundle
-  const iosWfTxt = fs.readFileSync(path.join(root, '.github/workflows/ios-ipa-release.yml'), 'utf8');
-  assert.ok(iosWfTxt.includes('CREATOR_PRINT'), 'ios-ipa-release.yml must verify CREATOR_PRINT in built bundle');
-  assert.ok(iosWfTxt.includes('ВОЛНА'), 'ios-ipa-release.yml must verify Russian UI marker in built bundle');
-  assert.ok(iosWfTxt.includes('ios/App/App/public/sw.js'), 'ios-ipa-release.yml must strip sw.js from native IPA bundle');
+  const iosWfTxt = fs.readFileSync(path.join(root, '.github/workflows/ci-build-test-ipa.yml'), 'utf8');
+  assert.ok(iosWfTxt.includes('CREATOR_PRINT'), 'ci-build-test-ipa.yml must verify CREATOR_PRINT in built bundle');
+  assert.ok(iosWfTxt.includes('ВОЛНА'), 'ci-build-test-ipa.yml must verify Russian UI marker in built bundle');
+  assert.ok(iosWfTxt.includes('ios/App/App/public/sw.js'), 'ci-build-test-ipa.yml must strip sw.js from native IPA bundle');
 
   // dist/ size, preview asset exclusion & final Step 19.5 UI marker check if dist/ exists
   const distDir = path.join(root, 'dist');

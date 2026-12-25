@@ -1,28 +1,24 @@
-name: Build iOS IPA
+name: CI Build Test Unsigned IPA
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: ios-ipa-release
+  group: ci-build-test-ipa-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build-ipa:
-    name: Test (1,000+ AppTests), Build & Publish Fresh Unsigned iOS IPA
+  build-test-ipa:
+    name: Web Gates + 1,100+ AppTests + Clean ARM64 Unsigned IPA (macos-26)
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - name: Require the latest main branch
-        run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "Run this release workflow from the main branch."
-            exit 1
-          fi
-
       - name: Check out source
         uses: actions/checkout@v4
 
@@ -34,7 +30,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Diagnose runner toolchain
+      - name: Diagnose Xcode 26 & runner toolchain
         run: |
           xcodebuild -version
           swift --version
@@ -52,7 +48,7 @@ jobs:
             @capacitor/cli@9.2.0 \
             @capacitor/ios@9.2.0
 
-      - name: Release Gate 1 — Typecheck, Lint, Production Build & Dist Hygiene
+      - name: Gate 1 — Typecheck, ESLint, Production Build & Dist Hygiene
         run: |
           set -euo pipefail
           npx tsc --noEmit
@@ -92,12 +88,12 @@ jobs:
             echo "ERROR: Legacy UI marker 'HARDWARE SETUP' leaked into $INDEX_JS!"
             exit 1
           fi
-          echo "Verified final Wave 3 + Step 19.5 UI markers in $INDEX_JS"
+          echo "Verified Wave 3 + Step 19.5 UI markers in $INDEX_JS"
 
-      - name: Release Gate 2 — Run all 29/29 Invariant Suites
+      - name: Gate 2 — Run all 29/29 Invariant Suites
         run: npm run test:invariants
 
-      - name: Sync Capacitor iOS Dependencies & Guard Native Pure-White Overrides
+      - name: Gate 3 — Capacitor iOS Sync & Native Integrity Guard
         run: |
           set -euo pipefail
           npx cap sync ios
@@ -112,54 +108,43 @@ jobs:
             exit 1
           fi
 
-          # Strictly verify cap sync did NOT clobber Pure White / ProMotion / Fingerprint / Native entrypoints
           PLIST_BUDDY="/usr/libexec/PlistBuddy"
           test "$("$PLIST_BUDDY" -c "Print :UIUserInterfaceStyle" ios/App/App/Info.plist)" = "Light"
           test "$("$PLIST_BUDDY" -c "Print :CADisableMinimumFrameDurationOnPhone" ios/App/App/Info.plist)" = "true"
           test "$("$PLIST_BUDDY" -c "Print :AppBuildFingerprint" ios/App/App/Info.plist)" = '$(APP_BUILD_FINGERPRINT)'
           test "$("$PLIST_BUDDY" -c "Print :CFBundleVersion" ios/App/App/Info.plist)" = '$(CURRENT_PROJECT_VERSION)'
+          if "$PLIST_BUDDY" -c "Print :UIDesignRequiresCompatibility" ios/App/App/Info.plist >/dev/null 2>&1; then
+            echo "ERROR: Deprecated UIDesignRequiresCompatibility found in ios/App/App/Info.plist!"
+            exit 1
+          fi
+
           grep -qF "PureWhiteShellHostingController" ios/App/App/SceneDelegate.swift
+          test -f ios/App/App/Rendering/Metal4JogBackend.swift
           test -f ios/App/App/Rendering/Shaders/JogShaders.metal
+          test -f ios/App/App/DesignSystem/PerformancePadBankView.swift
           test -f ios/App/AppTests/JogPhysicsFuzzTests.swift
           test -f ios/App/AppTests/MetalShaderAuditTests.swift
           test -f ios/App/AppTests/PureWhiteShellAndDecouplingTests.swift
           test -f ios/App/AppTests/PerformanceAndHitchTests.swift
           test -f ios/App/AppTests/AudioLockFreeStressTests.swift
           plutil -lint ios/App/App/Info.plist ios/App/AppTests/Info.plist ios/App/App/App.entitlements
-          echo "Verified post-sync native Pure White, ProMotion, Fingerprint, Metal & AppTests integrity."
+          echo "Verified post-sync Pure White, Metal 4, Performance Pads & AppTests integrity."
 
-      - name: Release Gate 3 — Run 1,000+ AppTests, Clean ARM64 Archive & 6-Point IPA Audit
+      - name: Gate 4 — Run 1,100+ AppTests, Clean ARM64 Archive & 6-Point Audit
         run: |
           set -euo pipefail
-          chmod +x scripts/build-unsigned-ipa.sh
-          ./scripts/build-unsigned-ipa.sh
-
-          # Export build passport variables for artifact upload & release publishing
-          cat release/ios/ipa-manifest.env >> "$GITHUB_ENV"
+          chmod +x scripts/build_unsigned_ipa.sh
+          ./scripts/build_unsigned_ipa.sh
           cat release/ios/IPA_PASSPORT.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Fresh Unsigned IPA & Passport Artifacts
+      - name: Upload unsigned-ipa-release-drop artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ARTSS-DJ-PureWhite-Unsigned-IPA-${{ env.APP_BUILD_FINGERPRINT }}
+          name: unsigned-ipa-release-drop
           path: |
-            ${{ env.IPA_PATH }}
+            release/ios/*.ipa
+            release/ios/SHA256SUMS.txt
+            release/ios/release-manifest.json
             release/ios/IPA_PASSPORT.md
           if-no-files-found: error
           retention-days: 30
-
-      - name: Publish GitHub Release with Fresh IPA & Passport
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="ios-v${MARKETING_VERSION}-${CURRENT_PROJECT_VERSION}-${SHORT_SHA}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA_PATH" release/ios/IPA_PASSPORT.md --clobber
-          else
-            gh release create "$TAG" "$IPA_PATH" release/ios/IPA_PASSPORT.md \
-              --target "$GITHUB_SHA" \
-              --title "ARTSS DJ iOS ${MARKETING_VERSION} (${APP_BUILD_FINGERPRINT})" \
-              --notes-file release/ios/IPA_PASSPORT.md
-          fi

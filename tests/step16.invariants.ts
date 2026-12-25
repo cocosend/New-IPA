@@ -583,13 +583,24 @@ async function runStaticIosProjectChecks(): Promise<void> {
     assert.ok(!/\/\/\s*TODO\b/.test(readText(testRel)), `Forbidden TODO in ${testRel}`);
   }
 
-  // 9h. Stage 7 Clean Release Pipeline (scripts/build-unsigned-ipa.sh), Workflow & Cold-Start Pure White Audit
-  const buildScriptRel = 'scripts/build-unsigned-ipa.sh';
+  // 9h. Stage 7 / Part 6 Clean Release Pipeline (scripts/build_unsigned_ipa.sh + delegate), Workflow & Cold-Start Pure White Audit
+  const buildScriptRel = 'scripts/build_unsigned_ipa.sh';
   const buildScriptAbs = path.resolve(process.cwd(), buildScriptRel);
   const buildScriptSrc = readText(buildScriptRel);
   const buildScriptMode = fs.statSync(buildScriptAbs).mode;
-  assert.ok((buildScriptMode & 0o111) !== 0, 'scripts/build-unsigned-ipa.sh must have executable (+x) bit set');
+  assert.ok((buildScriptMode & 0o111) !== 0, 'scripts/build_unsigned_ipa.sh must have executable (+x) bit set');
   execFileSync('bash', ['-n', buildScriptAbs], { stdio: 'pipe' });
+
+  const legacyDelegateRel = 'scripts/build-unsigned-ipa.sh';
+  const legacyDelegateAbs = path.resolve(process.cwd(), legacyDelegateRel);
+  const legacyDelegateSrc = readText(legacyDelegateRel);
+  const legacyDelegateMode = fs.statSync(legacyDelegateAbs).mode;
+  assert.ok((legacyDelegateMode & 0o111) !== 0, 'scripts/build-unsigned-ipa.sh delegate must have executable (+x) bit set');
+  execFileSync('bash', ['-n', legacyDelegateAbs], { stdio: 'pipe' });
+  assert.ok(
+    legacyDelegateSrc.includes('build_unsigned_ipa.sh'),
+    'scripts/build-unsigned-ipa.sh must delegate cleanly to scripts/build_unsigned_ipa.sh'
+  );
 
   for (const requiredScriptToken of [
     'set -euo pipefail',
@@ -602,8 +613,8 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'xcodebuild clean archive',
     '-sdk iphoneos',
     'ARCHS=arm64',
-    'CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"',
-    'APP_BUILD_FINGERPRINT="$APP_BUILD_FINGERPRINT"',
+    'CURRENT_PROJECT_VERSION="${BUILD_TS}"',
+    'APP_BUILD_FINGERPRINT="${BUILD_FINGERPRINT}"',
     '_CodeSignature',
     'lipo -archs',
     'x86_64',
@@ -617,7 +628,7 @@ async function runStaticIosProjectChecks(): Promise<void> {
   ]) {
     assert.ok(
       buildScriptSrc.includes(requiredScriptToken),
-      `scripts/build-unsigned-ipa.sh missing required Stage 7 token: ${requiredScriptToken}`
+      `scripts/build_unsigned_ipa.sh missing required release pipeline token: ${requiredScriptToken}`
     );
   }
 
@@ -648,8 +659,8 @@ async function runStaticIosProjectChecks(): Promise<void> {
     );
   }
 
-  // GitHub Actions macos-26 release workflow checks
-  const workflowSrc = readText('.github/workflows/ios-ipa-release.yml');
+  // GitHub Actions macos-26 CI build & test workflow checks
+  const workflowSrc = readText('.github/workflows/ci-build-test-ipa.yml');
   for (const requiredWorkflowToken of [
     'runs-on: macos-26',
     'npm run test:invariants',
@@ -658,14 +669,14 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'CADisableMinimumFrameDurationOnPhone',
     'AppBuildFingerprint',
     'PureWhiteShellHostingController',
-    './scripts/build-unsigned-ipa.sh',
+    './scripts/build_unsigned_ipa.sh',
     'IPA_PASSPORT.md',
     'GITHUB_STEP_SUMMARY',
     'actions/upload-artifact@v4',
   ]) {
     assert.ok(
       workflowSrc.includes(requiredWorkflowToken),
-      `.github/workflows/ios-ipa-release.yml missing required Stage 7 token: ${requiredWorkflowToken}`
+      `.github/workflows/ci-build-test-ipa.yml missing required CI token: ${requiredWorkflowToken}`
     );
   }
 
@@ -1094,6 +1105,208 @@ async function runStaticIosProjectChecks(): Promise<void> {
     assert.ok(
       !forbiddenOs27Re.test(iosCode),
       `Forbidden deprecated OS 27 Metal/UIKit API found in ${iosFile}`
+    );
+  }
+
+  // 9l. Part 5 of 6 — AppTests Expansion (8 Collector MD, Cover PURE/TINTED + EDR, Metal 4 vs Metal 3 Parity < 1e-3, 1,000+ Fuzz & Zero Stubs/Auto Tokens)
+  const collectorEditionsP5 = [
+    '.crystalFrost',
+    '.goldPro',
+    '.deepCobalt',
+    '.ultraviolet74',
+    '.cyberCyan',
+    '.acidEmerald',
+    '.solarTangerine',
+    '.rubyCrimson',
+  ];
+  for (const editionToken of collectorEditionsP5) {
+    assert.ok(
+      suite2.includes(editionToken),
+      `MetalShaderAuditTests.swift missing Part 5 MiniDiscCollector edition: ${editionToken}`
+    );
+    assert.ok(
+      suite3P3.includes(editionToken),
+      `PureWhiteShellAndDecouplingTests.swift missing Part 5 MiniDiscCollector edition: ${editionToken}`
+    );
+  }
+
+  for (const requiredParityToken of [
+    'testMetal4AndMetal3OffscreenParity',
+    '@available(iOS 26.0, *)',
+    'device.supportsFamily(.metal4)',
+    'Metal4JogBackend(',
+    'Metal3JogBackend(',
+    'metal4Backend.renderOffscreen(',
+    'metal3Backend.renderOffscreen(',
+    '1e-3',
+    'family: .silverCarbon',
+    'family: .miniDiscCollector',
+    'family: .miniDiscObsidian',
+    'SilverCarbon.CustomCover.PURE [EDR=2.0]',
+    'SilverCarbon.CustomCover.TINTED [EDR=2.0]',
+    'expectWideGamutP3: true',
+    'expectEDRLift: true',
+  ]) {
+    assert.ok(
+      suite2.includes(requiredParityToken),
+      `MetalShaderAuditTests.swift missing Part 5 parity/cover token: ${requiredParityToken}`
+    );
+  }
+
+  for (const requiredShellTestToken of [
+    '[.silverCarbon, .silkFlow, .miniDiscCollector, .miniDiscObsidian]',
+    'MiniDiscCollectorEdition.allCases.count, 8',
+    'testZeroAutomotiveSpeedometerTokensAcrossCatalogAndUI',
+    '[.hotCue, .autoLoop, .beatJump, .fxMacro]',
+    'UIVisualEffectView',
+    'AppShellThemePreview',
+  ]) {
+    assert.ok(
+      suite3P3.includes(requiredShellTestToken),
+      `PureWhiteShellAndDecouplingTests.swift missing Part 5 token: ${requiredShellTestToken}`
+    );
+  }
+
+  for (const requiredFuzzP5Token of [
+    'testPitchBendDeltaReturnsToZeroWithin150Ms',
+    '0..<100',
+    '150.0',
+    '.pitchBendZeroDetent',
+  ]) {
+    assert.ok(
+      suite1.includes(requiredFuzzP5Token),
+      `JogPhysicsFuzzTests.swift missing Part 5 pitch-bend return token: ${requiredFuzzP5Token}`
+    );
+  }
+
+  const forbiddenPart5TestAutoRe = /\b(km\/h|ECO PRO|SPORT|autoCluster|AutoCluster|autoEcoPro|autoSport|miniDiscNeon|MiniDiscNeonColor|mdSonicCyan)\b|1\/min/;
+  for (const appTestRel of listFilesRecursive('ios/App/AppTests', ['.swift'])) {
+    const rawTest = readText(appTestRel);
+    const cleanTest = stripComments(rawTest);
+    assert.ok(
+      !forbiddenPart5TestAutoRe.test(rawTest),
+      `Part 5 audit: forbidden automotive or legacy collector token found in ${appTestRel}`
+    );
+    assert.ok(
+      !/XCTAssertTrue\s*\(\s*true\s*\)/.test(cleanTest),
+      `Part 5 audit: forbidden stub XCTAssertTrue(true) found in ${appTestRel}`
+    );
+    assert.ok(
+      !/\/\/\s*TODO\b/.test(rawTest),
+      `Part 5 audit: forbidden TODO marker found in ${appTestRel}`
+    );
+  }
+
+  // 9m. Part 6 of 6 — Unified Clean Unsigned IPA Script & Two-Stage workflow_run IPA Release Drop
+  for (const requiredP6ScriptToken of [
+    'BUILD_TS="$(date -u +%Y%m%d%H%M%S)"',
+    'BUILD_UUID="$(uuidgen | cut -c1-8 | tr \'[:upper:]\' \'[:lower:]\')"',
+    'FULL_GIT_SHA=',
+    'SHORT_SHA=',
+    'BUILD_FINGERPRINT="${BUILD_TS}-${SHORT_SHA}-${BUILD_UUID}"',
+    'build_release_*',
+    'CODE_SIGN_ENTITLEMENTS=""',
+    'unzip -tq "${IPA_PATH}"',
+    'lipo -archs',
+    'lipo -info',
+    'UIDesignRequiresCompatibility',
+    'embedded.mobileprovision',
+    'ls -lhT "${IPA_PATH}"',
+    'SHA256SUMS.txt',
+    'release-manifest.json',
+    'IPA_PASSPORT.md',
+    '"git_sha"',
+    '"short_sha"',
+    '"build_timestamp"',
+    '"build_uuid"',
+    '"cf_bundle_version"',
+    '"app_build_fingerprint"',
+    '"ipa_filename"',
+    '"ipa_sha256"',
+    '"ipa_size_bytes"',
+    '"metal4_supported"',
+    '"device_families"',
+    '"tests_passed"',
+  ]) {
+    assert.ok(
+      buildScriptSrc.includes(requiredP6ScriptToken),
+      `scripts/build_unsigned_ipa.sh missing required Part 6 token: ${requiredP6ScriptToken}`
+    );
+  }
+
+  const wfDirP6 = path.resolve(process.cwd(), '.github/workflows');
+  const workflowFilesP6 = fs
+    .readdirSync(wfDirP6)
+    .filter((f) => /\.ya?ml$/i.test(f))
+    .sort();
+  assert.deepEqual(
+    workflowFilesP6,
+    ['ci-build-test-ipa.yml', 'release-on-workflow-complete.yml'],
+    `Part 6 audit: .github/workflows/ must contain strictly 2 linked workflows, found: ${workflowFilesP6.join(', ')}`
+  );
+
+  const ciWfP6 = readText('.github/workflows/ci-build-test-ipa.yml');
+  const relWfP6 = readText('.github/workflows/release-on-workflow-complete.yml');
+  assert.ok(!ciWfP6.includes('\t'), 'ci-build-test-ipa.yml must contain 0 tab characters');
+  assert.ok(!relWfP6.includes('\t'), 'release-on-workflow-complete.yml must contain 0 tab characters');
+
+  for (const requiredCiToken of [
+    'name: CI Build Test Unsigned IPA',
+    'push:',
+    'workflow_dispatch:',
+    'runs-on: macos-26',
+    'xcodebuild -version',
+    'contents: read',
+    'npx tsc --noEmit',
+    'npx eslint .',
+    'npm run build',
+    'npm run test:invariants',
+    'npx cap sync ios',
+    'UIUserInterfaceStyle',
+    'CADisableMinimumFrameDurationOnPhone',
+    'AppBuildFingerprint',
+    'CFBundleVersion',
+    'PureWhiteShellHostingController',
+    'Metal4JogBackend',
+    'JogShaders.metal',
+    'PerformancePadBankView',
+    './scripts/build_unsigned_ipa.sh',
+    'unsigned-ipa-release-drop',
+    'release/ios/SHA256SUMS.txt',
+    'release/ios/release-manifest.json',
+    'release/ios/IPA_PASSPORT.md',
+    'GITHUB_STEP_SUMMARY',
+  ]) {
+    assert.ok(
+      ciWfP6.includes(requiredCiToken),
+      `.github/workflows/ci-build-test-ipa.yml missing required Part 6 token: ${requiredCiToken}`
+    );
+  }
+
+  for (const requiredReleaseToken of [
+    'name: Release Unsigned IPA on Workflow Complete',
+    'workflow_run:',
+    'workflows: ["CI Build Test Unsigned IPA"]',
+    'types: [completed]',
+    'branches: [main]',
+    "github.event.workflow_run.conclusion == 'success'",
+    'contents: write',
+    'actions/download-artifact@v4',
+    'unsigned-ipa-release-drop',
+    'github.event.workflow_run.id',
+    'shasum -a 256 -c SHA256SUMS.txt',
+    'github.event.workflow_run.head_sha',
+    'unzip -tq',
+    '_CodeSignature',
+    'embedded\\.mobileprovision',
+    'gh release create',
+    'IPA_PASSPORT.md',
+    'SHA256SUMS.txt',
+    'release-manifest.json',
+  ]) {
+    assert.ok(
+      relWfP6.includes(requiredReleaseToken),
+      `.github/workflows/release-on-workflow-complete.yml missing required Part 6 token: ${requiredReleaseToken}`
     );
   }
 

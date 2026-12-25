@@ -1,0 +1,116 @@
+name: Release Unsigned IPA on Workflow Complete
+
+on:
+  workflow_run:
+    workflows: ["CI Build Test Unsigned IPA"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-unsigned-ipa-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    name: Zero-Trust Verify & Publish Unsigned IPA GitHub Release
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download unsigned-ipa-release-drop from completed CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: unsigned-ipa-release-drop
+          path: release-drop
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Zero-Trust Re-Verification (SHA-256, Git SHA Freshness, ZIP & Unsigned Hygiene)
+        env:
+          EXPECTED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          MANIFEST_PATH="$(find release-drop -maxdepth 3 -name 'release-manifest.json' | head -n 1)"
+          if [ -z "${MANIFEST_PATH}" ] || [ ! -f "${MANIFEST_PATH}" ]; then
+            echo "ERROR: Missing release-manifest.json in downloaded artifact!" >&2
+            exit 1
+          fi
+          DROP_DIR="$(dirname "${MANIFEST_PATH}")"
+
+          for req in "SHA256SUMS.txt" "release-manifest.json" "IPA_PASSPORT.md"; do
+            if [ ! -s "${DROP_DIR}/${req}" ]; then
+              echo "ERROR: Required release file missing or empty: ${DROP_DIR}/${req}" >&2
+              exit 1
+            fi
+          done
+
+          # 1. Cryptographic SHA-256 checksum verification
+          (
+            cd "${DROP_DIR}"
+            shasum -a 256 -c SHA256SUMS.txt
+          )
+
+          # 2. Verify manifest.git_sha strictly matches triggering workflow_run.head_sha
+          MANIFEST_SHA="$(jq -r '.git_sha' "${MANIFEST_PATH}")"
+          SHORT_SHA="$(jq -r '.short_sha' "${MANIFEST_PATH}")"
+          BUILD_TS="$(jq -r '.build_timestamp' "${MANIFEST_PATH}")"
+          SHORT_VER="$(jq -r '.marketing_version // "1.0.0"' "${MANIFEST_PATH}")"
+          IPA_FILENAME="$(jq -r '.ipa_filename' "${MANIFEST_PATH}")"
+          TESTS_PASSED="$(jq -r '.tests_passed' "${MANIFEST_PATH}")"
+
+          if [ "${MANIFEST_SHA}" != "${EXPECTED_HEAD_SHA}" ]; then
+            echo "ERROR: Freshness mismatch! manifest.git_sha (${MANIFEST_SHA}) != workflow_run.head_sha (${EXPECTED_HEAD_SHA})" >&2
+            exit 1
+          fi
+          if [ "${TESTS_PASSED}" != "true" ]; then
+            echo "ERROR: Manifest reports tests_passed != true (${TESTS_PASSED})!" >&2
+            exit 1
+          fi
+          if [ ! -s "${DROP_DIR}/${IPA_FILENAME}" ]; then
+            echo "ERROR: IPA file declared in manifest not found: ${DROP_DIR}/${IPA_FILENAME}" >&2
+            exit 1
+          fi
+
+          # 3. Verify ZIP archive integrity & strictly zero signing artifacts
+          unzip -tq "${DROP_DIR}/${IPA_FILENAME}"
+          if unzip -l "${DROP_DIR}/${IPA_FILENAME}" | grep -E "(_CodeSignature|embedded\.mobileprovision)"; then
+            echo "ERROR: Unsigned IPA contains forbidden _CodeSignature or embedded.mobileprovision!" >&2
+            exit 1
+          fi
+
+          {
+            echo "DROP_DIR=${DROP_DIR}"
+            echo "IPA_FILENAME=${IPA_FILENAME}"
+            echo "SHORT_VER=${SHORT_VER}"
+            echo "BUILD_TS=${BUILD_TS}"
+            echo "SHORT_SHA=${SHORT_SHA}"
+            echo "MANIFEST_SHA=${MANIFEST_SHA}"
+          } >> "$GITHUB_ENV"
+
+          echo "Zero-Trust verification PASSED for ${IPA_FILENAME} (${MANIFEST_SHA})."
+
+      - name: Publish GitHub Release with Fresh Unsigned IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          TAG="v${SHORT_VER}-build-${BUILD_TS}-${SHORT_SHA}"
+          TITLE="ARTSS DJ v${SHORT_VER} — Build ${BUILD_TS} (Unsigned ARM64 IPA · Metal 4)"
+
+          gh release create "${TAG}" \
+            "${DROP_DIR}/${IPA_FILENAME}" \
+            "${DROP_DIR}/SHA256SUMS.txt" \
+            "${DROP_DIR}/release-manifest.json" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${MANIFEST_SHA}" \
+            --title "${TITLE}" \
+            --notes-file "${DROP_DIR}/IPA_PASSPORT.md"
+
+          cat "${DROP_DIR}/IPA_PASSPORT.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published GitHub Release ${TAG} successfully."
