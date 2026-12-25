@@ -33,6 +33,9 @@ final class PerformanceAndHitchTests: XCTestCase {
 
         let bakerA = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckA)
         let bakerB = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckB)
+        let placeholderCoverTex = try XCTUnwrap(
+            DeckCoverTextureStore.makePlaceholderCoverTexture(device: device, commandQueue: commandQueue)
+        )
         defer {
             bakerA.invalidate()
             bakerB.invalidate()
@@ -62,6 +65,7 @@ final class PerformanceAndHitchTests: XCTestCase {
                     uniformBufB: uniformBufB,
                     waveBufA: waveBufA,
                     waveBufB: waveBufB,
+                    coverTexture: placeholderCoverTex,
                     sampler: linearSampler
                 )
             }
@@ -103,6 +107,7 @@ final class PerformanceAndHitchTests: XCTestCase {
                         uniformBufB: uniformBufB,
                         waveBufA: waveBufA,
                         waveBufB: waveBufB,
+                        coverTexture: placeholderCoverTex,
                         sampler: linearSampler
                     )
                 }
@@ -136,6 +141,7 @@ final class PerformanceAndHitchTests: XCTestCase {
                     uniformBufB: uniformBufB,
                     waveBufA: waveBufA,
                     waveBufB: waveBufB,
+                    coverTexture: placeholderCoverTex,
                     sampler: linearSampler
                 )
             }
@@ -174,6 +180,9 @@ final class PerformanceAndHitchTests: XCTestCase {
 
         let bakerA = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckA)
         let bakerB = StaticSkinBaker(device: device, pipelineLibrary: pipelineLibrary, deckSide: .deckB)
+        let placeholderCoverTex = try XCTUnwrap(
+            DeckCoverTextureStore.makePlaceholderCoverTexture(device: device, commandQueue: commandQueue)
+        )
         defer {
             bakerA.invalidate()
             bakerB.invalidate()
@@ -202,6 +211,7 @@ final class PerformanceAndHitchTests: XCTestCase {
                     uniformBufB: uniformBufB,
                     waveBufA: waveBufA,
                     waveBufB: waveBufB,
+                    coverTexture: placeholderCoverTex,
                     sampler: linearSampler
                 )
             }
@@ -209,7 +219,7 @@ final class PerformanceAndHitchTests: XCTestCase {
 
         let baselineFootprint = try XCTUnwrap(Self.currentPhysFootprintBytes(), "Unable to query Mach phys_footprint")
 
-        // 500 consecutive skin-switch cycles across SilkFlow, AutoCluster, 7 MiniDiscNeon & MiniDiscObsidian
+        // 500 consecutive skin-switch cycles across SilverCarbon, SilkFlow, 8 MiniDiscCollector & MiniDiscObsidian
         for cycle in 0..<500 {
             try autoreleasepool {
                 let selA = skinCycle[cycle % skinCycle.count]
@@ -230,6 +240,7 @@ final class PerformanceAndHitchTests: XCTestCase {
                     uniformBufB: uniformBufB,
                     waveBufA: waveBufA,
                     waveBufB: waveBufB,
+                    coverTexture: placeholderCoverTex,
                     sampler: linearSampler
                 )
             }
@@ -264,6 +275,7 @@ final class PerformanceAndHitchTests: XCTestCase {
         uniformBufB: MTLBuffer,
         waveBufA: MTLBuffer,
         waveBufB: MTLBuffer,
+        coverTexture: MTLTexture,
         sampler: MTLSamplerState
     ) throws {
         let t = 1.0 + Double(frameIndex) * (1.0 / 60.0)
@@ -295,6 +307,7 @@ final class PerformanceAndHitchTests: XCTestCase {
             target: targetA,
             uniformBuffer: uniformBufA,
             waveformBuffer: waveBufA,
+            coverTexture: coverTexture,
             sampler: sampler
         )
 
@@ -309,6 +322,7 @@ final class PerformanceAndHitchTests: XCTestCase {
             target: targetB,
             uniformBuffer: uniformBufB,
             waveformBuffer: waveBufB,
+            coverTexture: coverTexture,
             sampler: sampler
         )
 
@@ -328,6 +342,7 @@ final class PerformanceAndHitchTests: XCTestCase {
         target: MTLTexture,
         uniformBuffer: MTLBuffer,
         waveformBuffer: MTLBuffer,
+        coverTexture: MTLTexture,
         sampler: MTLSamplerState
     ) throws {
         let palette = selection.palette
@@ -380,6 +395,7 @@ final class PerformanceAndHitchTests: XCTestCase {
         encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 0)
         encoder.setFragmentBuffer(waveformBuffer, offset: 0, index: 1)
         encoder.setFragmentTexture(bakedTex, index: 0)
+        encoder.setFragmentTexture(coverTexture, index: 1)
         encoder.setFragmentSamplerState(sampler, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
@@ -418,14 +434,14 @@ final class PerformanceAndHitchTests: XCTestCase {
 
     private static func allReferenceSkins() -> [JogSkinSelection] {
         var skins: [JogSkinSelection] = [
+            JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCyan),
+            JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCrimson),
             JogSkinSelection(family: .silkFlow, silkVariant: .silkCrimson),
             JogSkinSelection(family: .silkFlow, silkVariant: .silkUltraviolet),
-            JogSkinSelection(family: .autoCluster, autoVariant: .autoEcoPro),
-            JogSkinSelection(family: .autoCluster, autoVariant: .autoSport),
             JogSkinSelection(family: .miniDiscObsidian),
         ]
-        for neon in MiniDiscNeonColor.allCases {
-            skins.append(JogSkinSelection(family: .miniDiscNeon, miniDiscColor: neon))
+        for edition in MiniDiscCollectorEdition.allCases {
+            skins.append(JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition))
         }
         return skins
     }

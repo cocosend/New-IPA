@@ -47,6 +47,12 @@
 		A24000000000000000000005 /* PureWhiteShellAndDecouplingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24000000000000000000006 /* PureWhiteShellAndDecouplingTests.swift */; };
 		A24000000000000000000007 /* PerformanceAndHitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24000000000000000000008 /* PerformanceAndHitchTests.swift */; };
 		A24000000000000000000009 /* AudioLockFreeStressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2400000000000000000000A /* AudioLockFreeStressTests.swift */; };
+		A25000000000000000000001 /* DeckCoverTextureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A25000000000000000000002 /* DeckCoverTextureStore.swift */; };
+		A25000000000000000000003 /* DeckCoverPickerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A25000000000000000000004 /* DeckCoverPickerBridge.swift */; };
+		A26000000000000000000001 /* PerformancePadBankView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26000000000000000000002 /* PerformancePadBankView.swift */; };
+		A27000000000000000000001 /* JogRenderBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000002 /* JogRenderBackend.swift */; };
+		A27000000000000000000003 /* Metal3JogBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000004 /* Metal3JogBackend.swift */; };
+		A27000000000000000000005 /* Metal4JogBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000006 /* Metal4JogBackend.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -105,6 +111,12 @@
 		A2400000000000000000000A /* AudioLockFreeStressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLockFreeStressTests.swift; sourceTree = "<group>"; };
 		A2400000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A24000000000000000000011 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A25000000000000000000002 /* DeckCoverTextureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckCoverTextureStore.swift; sourceTree = "<group>"; };
+		A25000000000000000000004 /* DeckCoverPickerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckCoverPickerBridge.swift; sourceTree = "<group>"; };
+		A26000000000000000000002 /* PerformancePadBankView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformancePadBankView.swift; sourceTree = "<group>"; };
+		A27000000000000000000002 /* JogRenderBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JogRenderBackend.swift; sourceTree = "<group>"; };
+		A27000000000000000000004 /* Metal3JogBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal3JogBackend.swift; sourceTree = "<group>"; };
+		A27000000000000000000006 /* Metal4JogBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal4JogBackend.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -190,7 +202,9 @@
 				A19000000000000000000004 /* AppShellTheme.swift */,
 				A19000000000000000000006 /* AppShellThemePreview.swift */,
 				A19000000000000000000008 /* JogSkinSlot.swift */,
+				A25000000000000000000004 /* DeckCoverPickerBridge.swift */,
 				A1900000000000000000000A /* AppShellPersonalizationView.swift */,
+				A26000000000000000000002 /* PerformancePadBankView.swift */,
 				A1900000000000000000000C /* StudioShellRootView.swift */,
 			);
 			path = DesignSystem;
@@ -210,9 +224,13 @@
 				A20000000000000000000004 /* JogRenderUniforms.swift */,
 				A20000000000000000000006 /* ThermalGovernor.swift */,
 				A20000000000000000000008 /* JogPipelineLibrary.swift */,
+				A27000000000000000000002 /* JogRenderBackend.swift */,
+				A27000000000000000000004 /* Metal3JogBackend.swift */,
+				A27000000000000000000006 /* Metal4JogBackend.swift */,
 				A2000000000000000000000A /* MetalJogRenderer.swift */,
 				A2000000000000000000000C /* MetalJogHostView.swift */,
 				A21000000000000000000002 /* StaticSkinBaker.swift */,
+				A25000000000000000000002 /* DeckCoverTextureStore.swift */,
 				A20000000000000000000300 /* Shaders */,
 			);
 			path = Rendering;
@@ -413,6 +431,12 @@
 				A23000000000000000000001 /* LockFreeAudioBridge.c in Sources */,
 				A23000000000000000000005 /* LockFreeScratchAudioEngine.swift in Sources */,
 				A23000000000000000000007 /* JogHapticsController.swift in Sources */,
+				A25000000000000000000001 /* DeckCoverTextureStore.swift in Sources */,
+				A25000000000000000000003 /* DeckCoverPickerBridge.swift in Sources */,
+				A26000000000000000000001 /* PerformancePadBankView.swift in Sources */,
+				A27000000000000000000001 /* JogRenderBackend.swift in Sources */,
+				A27000000000000000000003 /* Metal3JogBackend.swift in Sources */,
+				A27000000000000000000005 /* Metal4JogBackend.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

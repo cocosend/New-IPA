@@ -16,8 +16,10 @@ public enum PersonalizationSection: String, CaseIterable, Identifiable, Sendable
 public struct AppShellPersonalizationView: View {
     @ObservedObject private var shellThemeStore: AppShellThemeStore
     @ObservedObject private var jogSkinStore: JogSkinSelectionStore
+    @ObservedObject private var coverTextureStore: DeckCoverTextureStore
     @ObservedObject private var audioEngine: LockFreeScratchAudioEngine
     @ObservedObject private var hapticsController: JogHapticsController
+    @ObservedObject private var metalPreferences: MetalBackendPreferences
     @State private var activeSection: PersonalizationSection
     private let buildFingerprint: BuildFingerprint
     private let onDismiss: () -> Void
@@ -25,16 +27,20 @@ public struct AppShellPersonalizationView: View {
     public init(
         shellThemeStore: AppShellThemeStore,
         jogSkinStore: JogSkinSelectionStore,
+        coverTextureStore: DeckCoverTextureStore = .shared,
         audioEngine: LockFreeScratchAudioEngine = .shared,
         hapticsController: JogHapticsController = .shared,
+        metalPreferences: MetalBackendPreferences = .shared,
         initialSection: PersonalizationSection = .shell,
         buildFingerprint: BuildFingerprint = .current,
         onDismiss: @escaping () -> Void
     ) {
         self.shellThemeStore = shellThemeStore
         self.jogSkinStore = jogSkinStore
+        self.coverTextureStore = coverTextureStore
         self.audioEngine = audioEngine
         self.hapticsController = hapticsController
+        self.metalPreferences = metalPreferences
         self._activeSection = State(initialValue: initialSection)
         self.buildFingerprint = buildFingerprint
         self.onDismiss = onDismiss
@@ -55,13 +61,18 @@ public struct AppShellPersonalizationView: View {
                 case .shell:
                     AppShellThemeSelectorList(shellThemeStore: shellThemeStore)
                 case .jog:
-                    JogSkinSelectorView(jogSkinStore: jogSkinStore)
+                    JogSkinSelectorView(
+                        jogSkinStore: jogSkinStore,
+                        coverTextureStore: coverTextureStore
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             hairlineDivider
             audioAndHapticsPanel
+            hairlineDivider
+            gpuBackendDiagnosticRow
             hairlineDivider
             buildFingerprintFooter
         }
@@ -234,6 +245,41 @@ public struct AppShellPersonalizationView: View {
         }
         .padding(.horizontal, AppShellDesignTokens.horizontalPadding)
         .padding(.vertical, 10)
+        .background(AppShellDesignTokens.canvasPrimary)
+    }
+
+    private var gpuBackendDiagnosticRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(
+                        metalPreferences.activeBackendKind == .metal4
+                            ? AppShellDesignTokens.accentDeckA
+                            : AppShellDesignTokens.inkSecondary
+                    )
+                    .frame(width: 6, height: 6)
+
+                Text(metalPreferences.statusDisplayText)
+                    .font(AppShellTypography.technicalCaption)
+                    .monospacedDigit()
+                    .foregroundColor(AppShellDesignTokens.inkPrimary)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 6) {
+                Text("Metal 4 (iOS 26+)")
+                    .font(AppShellTypography.technicalCaption)
+                    .foregroundColor(AppShellDesignTokens.inkSecondary)
+
+                Toggle("Metal 4 (iOS 26+)", isOn: $metalPreferences.preferMetal4)
+                    .labelsHidden()
+                    .tint(AppShellDesignTokens.inkPrimary)
+                    .scaleEffect(0.82)
+            }
+        }
+        .padding(.horizontal, AppShellDesignTokens.horizontalPadding)
+        .padding(.vertical, 8)
         .background(AppShellDesignTokens.canvasPrimary)
     }
 

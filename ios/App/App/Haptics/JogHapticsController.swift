@@ -5,6 +5,15 @@ import Foundation
 import QuartzCore
 import UIKit
 
+/// Calibrated Taptic Engine tactile profiles for Performance Pads.
+public enum PadHapticStyle: String, CaseIterable, Sendable, Equatable {
+    case cue
+    case loop
+    case jump
+    case macro
+    case clear
+}
+
 /// Mechanical Taptic Engine feedback controller synchronized with `JogPhysicsEngine` events.
 ///
 /// Architectural guarantees:
@@ -90,6 +99,24 @@ public final class JogHapticsController: ObservableObject {
         }
     }
 
+    /// Emits a short, crisp mechanical Taptic click for Performance Pads without ducking audio.
+    public func triggerPadImpact(style: PadHapticStyle) {
+        guard isEnabled, supportsHaptics else { return }
+
+        switch style {
+        case .cue:
+            playTransient(intensity: 0.68, sharpness: 0.90)
+        case .loop:
+            playTransient(intensity: 0.64, sharpness: 0.88)
+        case .jump:
+            playTransient(intensity: 0.68, sharpness: 0.92)
+        case .macro:
+            playTransient(intensity: 0.72, sharpness: 0.86)
+        case .clear:
+            playDoubleTransient(intensity: 0.40, sharpness: 0.78, spacing: 0.055)
+        }
+    }
+
     public func restartEngineIfNeeded() {
         guard isEnabled, supportsHaptics else { return }
         if engine == nil {
@@ -154,6 +181,29 @@ public final class JogHapticsController: ObservableObject {
 
         do {
             let pattern = try CHHapticPattern(events: [event], parameters: [])
+            let player = try engine.makePlayer(with: pattern)
+            try player.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            needsRestart = true
+        }
+    }
+
+    private func playDoubleTransient(intensity: Float, sharpness: Float, spacing: TimeInterval) {
+        if needsRestart || engine == nil {
+            restartEngineIfNeeded()
+        }
+        guard let engine = engine, !needsRestart else { return }
+
+        let safeIntensity = min(max(intensity, 0.0), 1.0)
+        let safeSharpness = min(max(sharpness, 0.0), 1.0)
+        let pInt = CHHapticEventParameter(parameterID: .hapticIntensity, value: safeIntensity)
+        let pSharp = CHHapticEventParameter(parameterID: .hapticSharpness, value: safeSharpness)
+
+        let first = CHHapticEvent(eventType: .hapticTransient, parameters: [pInt, pSharp], relativeTime: 0.0)
+        let second = CHHapticEvent(eventType: .hapticTransient, parameters: [pInt, pSharp], relativeTime: max(spacing, 0.02))
+
+        do {
+            let pattern = try CHHapticPattern(events: [first, second], parameters: [])
             let player = try engine.makePlayer(with: pattern)
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {

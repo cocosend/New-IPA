@@ -234,21 +234,35 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'JogSkinSlot must remain architecturally isolated from AppShellThemeStore/Variant'
   );
 
-  // 9c. Stage 2 JogCatalog (strictly 4 families + 7 MiniDisc colors) & Apple Metal TBDR invariants
+  // 9c. Part 1 / Stage 2 JogCatalog (strictly 4 families + 8 MiniDiscCollector editions) & Apple Metal TBDR invariants
   const catalogSrc = stripComments(readText('ios/App/App/JogCatalog/JogSkinCatalog.swift'));
-  for (const fam of ['case silkFlow', 'case autoCluster', 'case miniDiscNeon', 'case miniDiscObsidian']) {
+  for (const fam of ['case silverCarbon', 'case silkFlow', 'case miniDiscCollector', 'case miniDiscObsidian']) {
     assert.ok(catalogSrc.includes(fam), `JogSkinCatalog missing family: ${fam}`);
   }
-  for (const neon of [
-    'case hotPink',
-    'case electricCyan',
+  for (const edition of [
+    'case crystalFrost',
+    'case goldPro',
+    'case deepCobalt',
+    'case ultraviolet74',
+    'case cyberCyan',
     'case acidEmerald',
-    'case ultravioletPurple',
-    'case solarYellow',
-    'case crimsonRed',
-    'case tangerineOrange',
+    'case solarTangerine',
+    'case rubyCrimson',
   ]) {
-    assert.ok(catalogSrc.includes(neon), `JogSkinCatalog missing MiniDisc neon color: ${neon}`);
+    assert.ok(catalogSrc.includes(edition), `JogSkinCatalog missing MiniDiscCollector edition: ${edition}`);
+  }
+
+  // Strict zero-automotive / zero-legacy-cluster audit across all iOS Swift & Metal sources and tests
+  const forbiddenAutoRe = /\b(km\/h|ECO PRO|SPORT|autoCluster|AutoCluster|autoEcoPro|autoSport|miniDiscNeon|MiniDiscNeonColor)\b|1\/min/;
+  for (const iosRel of [
+    ...listFilesRecursive('ios/App/App', ['.swift', '.metal']),
+    ...listFilesRecursive('ios/App/AppTests', ['.swift']),
+  ]) {
+    const rawIos = readText(iosRel);
+    assert.ok(
+      !forbiddenAutoRe.test(rawIos),
+      `Forbidden legacy automotive/speedometer or miniDiscNeon token found in ${iosRel}`
+    );
   }
 
   const metalFiles = listFilesRecursive('ios/App/App/Rendering', ['.swift', '.metal']);
@@ -258,8 +272,13 @@ async function runStaticIosProjectChecks(): Promise<void> {
     assert.ok(!/\bUIGraphics|\bdraw\s*\(\s*_\s+rect|\bCanvas\s*\(/.test(code), `Forbidden CPU jog drawing in ${rel}`);
   }
   const rendererSrc = stripComments(readText('ios/App/App/Rendering/MetalJogRenderer.swift'));
+  const m3BackendSrc = stripComments(readText('ios/App/App/Rendering/Metal3JogBackend.swift'));
+  const m4BackendSrc = stripComments(readText('ios/App/App/Rendering/Metal4JogBackend.swift'));
   assert.ok(rendererSrc.includes('storageMode = .memoryless'), 'MetalJogRenderer must use .memoryless MSAA');
-  assert.ok(rendererSrc.includes('.multisampleResolve'), 'MetalJogRenderer must use .multisampleResolve');
+  assert.ok(
+    m3BackendSrc.includes('.multisampleResolve') && m4BackendSrc.includes('.multisampleResolve'),
+    'Both Metal3JogBackend and Metal4JogBackend must use .multisampleResolve'
+  );
   assert.ok(rendererSrc.includes('extendedLinearDisplayP3'), 'MetalJogRenderer must use extendedLinearDisplayP3');
   assert.ok(rendererSrc.includes('wantsExtendedDynamicRangeContent = true'), 'MetalJogRenderer must enable EDR');
   assert.ok(rendererSrc.includes('maximumDrawableCount = Self.maxInFlightFrames') || rendererSrc.includes('maximumDrawableCount = 3'), 'MetalJogRenderer must set maximumDrawableCount = 3');
@@ -275,10 +294,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
   assert.ok(studioRootSrc.includes('MetalJogDeckRepresentable'), 'StudioShellRootView must embed MetalJogDeckRepresentable');
   assert.ok(!/\bUIGraphics|\bCanvas\s*\(|StudioJogBayPlaceholder/.test(studioRootSrc), 'StudioShellRootView must not use CPU jog placeholders');
   assert.ok(studioRootSrc.includes('StudioJogTelemetryOverlay'), 'StudioShellRootView must include StudioJogTelemetryOverlay');
-  assert.ok(studioRootSrc.includes('.allowsHitTesting(false)'), 'StudioJogTelemetryOverlay must enforce .allowsHitTesting(false)');
+  assert.ok(studioRootSrc.includes('.allowsHitTesting(false)'), 'StudioShellTelemetryOverlay must enforce .allowsHitTesting(false)');
   assert.ok(studioRootSrc.includes('.monospacedDigit()'), 'StudioJogTelemetryOverlay must use .monospacedDigit()');
-  assert.ok(studioRootSrc.includes('ECO PRO • READY'), 'AutoCluster overlay must include ECO PRO • READY readout');
-  assert.ok(studioRootSrc.includes('SPORT • P'), 'AutoCluster overlay must include SPORT • P readout');
+  assert.ok(studioRootSrc.includes('PHASE · PITCH · KEY LOCK'), 'StudioShellRootView must include PHASE · PITCH · KEY LOCK club status strip');
+  assert.ok(studioRootSrc.includes('ARTSS · MONO'), 'MiniDiscObsidian overlay must include ARTSS · MONO shutter micro-engraving');
 
   // 9d. Stage 3 StaticSkinBaker (.private GPU cache) + Full Physical JogShaders.metal
   const bakerSrc = stripComments(readText('ios/App/App/Rendering/StaticSkinBaker.swift'));
@@ -287,37 +306,55 @@ async function runStaticIosProjectChecks(): Promise<void> {
   assert.ok(bakerSrc.includes('cachedTexture = nil'), 'StaticSkinBaker must deterministically release previous texture before re-baking');
 
   assert.ok(rendererSrc.includes('StaticSkinBaker'), 'MetalJogRenderer must integrate StaticSkinBaker');
-  assert.ok(rendererSrc.includes('obtainBakedTexture('), 'MetalJogRenderer must call staticSkinBaker.obtainBakedTexture(...)');
-  assert.ok(rendererSrc.includes('setFragmentTexture(staticSkinTexture, index: 0)'), 'MetalJogRenderer must bind staticSkinTexture at index 0');
-  assert.ok(rendererSrc.includes('setFragmentSamplerState(linearSampler, index: 0)'), 'MetalJogRenderer must bind linearSampler at index 0');
-  assert.ok(rendererSrc.includes('setFragmentBuffer(waveformBuffer, offset: 0, index: 1)'), 'MetalJogRenderer must bind waveformBuffer at index 1');
+  assert.ok(
+    rendererSrc.includes('reserveBakedTexture(') && bakerSrc.includes('obtainBakedTexture('),
+    'MetalJogRenderer must reserve baked textures via StaticSkinBaker while preserving obtainBakedTexture(...)'
+  );
+  assert.ok(
+    m3BackendSrc.includes('setFragmentTexture(packet.bakedStaticTexture, index: 0)')
+      && m4BackendSrc.includes('setTexture(packet.bakedStaticTexture.gpuResourceID, index: 0)'),
+    'Metal3JogBackend and Metal4JogBackend must bind bakedStaticTexture at index 0'
+  );
+  assert.ok(
+    m3BackendSrc.includes('setFragmentSamplerState(packet.linearSampler, index: 0)')
+      && m4BackendSrc.includes('setSamplerState(packet.linearSampler.gpuResourceID, index: 0)'),
+    'Metal3JogBackend and Metal4JogBackend must bind linearSampler at index 0'
+  );
+  assert.ok(
+    m3BackendSrc.includes('setFragmentBuffer(packet.waveformBuffer, offset: 0, index: 1)')
+      && m4BackendSrc.includes('setAddress(packet.waveformBuffer.gpuAddress, index: 1)'),
+    'Metal3JogBackend and Metal4JogBackend must bind waveformBuffer at index 1'
+  );
 
   const shaderSrc = stripComments(readText('ios/App/App/Rendering/Shaders/JogShaders.metal'));
   for (const requiredToken of [
     '0.08f',
     '0.42f',
+    '0.065f',
+    '0.44f',
     'D_GGX_Aniso',
     'G_Smith_Aniso',
     'F_Schlick',
     'seamlessPolarScratchNoise',
+    'evaluateProceduralFrostEtch',
     'spectral_zucconi6',
     '1600.0f',
     'n <= 8',
     'applyEDREmissive',
     'evaluateCircularWaveform',
     'evaluateCarbon2x2',
-    'jogBakeSilkFlowFragment',
-    'jogBakeAutoClusterFragment',
-    'jogBakeMiniDiscNeonFragment',
-    'jogBakeMiniDiscObsidianFragment',
+    'jogSilverCarbonBakeFragment',
+    'jogSilkFlowBakeFragment',
+    'jogMiniDiscCollectorBakeFragment',
+    'jogMiniDiscObsidianBakeFragment',
+    'jogSilverCarbonFragment',
     'jogSilkFlowFragment',
-    'jogAutoClusterFragment',
-    'jogMiniDiscNeonFragment',
+    'jogMiniDiscCollectorFragment',
     'jogMiniDiscObsidianFragment',
     'const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);',
     'return half4(pureWhite, 1.0h);',
   ]) {
-    assert.ok(shaderSrc.includes(requiredToken), `JogShaders.metal missing required Stage 3 symbol/constant: ${requiredToken}`);
+    assert.ok(shaderSrc.includes(requiredToken), `JogShaders.metal missing required shader symbol/constant: ${requiredToken}`);
   }
 
   // 9e. Stage 4 240 Hz Deterministic Physics & High-Precision UIKit Multitouch
@@ -506,7 +543,7 @@ async function runStaticIosProjectChecks(): Promise<void> {
   }
 
   const suite3 = stripComments(readText('ios/App/AppTests/PureWhiteShellAndDecouplingTests.swift'));
-  for (const token of ['UIVisualEffectView', 'AppShellThemePreview', '254', '.dark', 'JogSkinCatalog.allFamilies', 'MiniDiscNeonColor.allCases']) {
+  for (const token of ['UIVisualEffectView', 'AppShellThemePreview', '254', '.dark', 'JogSkinCatalog.allFamilies', 'MiniDiscCollectorEdition.allCases']) {
     assert.ok(suite3.includes(token), `PureWhiteShellAndDecouplingTests.swift missing Stage 6 assertion token: ${token}`);
   }
 
@@ -629,6 +666,434 @@ async function runStaticIosProjectChecks(): Promise<void> {
     assert.ok(
       workflowSrc.includes(requiredWorkflowToken),
       `.github/workflows/ios-ipa-release.yml missing required Stage 7 token: ${requiredWorkflowToken}`
+    );
+  }
+
+  // 9i. Part 2 of 6 — User Deck Covers (+ ФОТО A / B), GPU Blit Private Upload, PHPicker & Shader Composition
+  const coverStoreSrc = stripComments(readText('ios/App/App/Rendering/DeckCoverTextureStore.swift'));
+  for (const requiredCoverStoreToken of [
+    'enum DeckCoverTintMode',
+    'ЧИСТО',
+    'В ТОН',
+    'class DeckCoverTextureStore',
+    'coverDimension: Int = 512',
+    'deck_a_cover.jpg',
+    'deck_b_cover.jpg',
+    'makeBlitCommandEncoder()',
+    '.storageModeShared',
+    '.rgba8Unorm_srgb',
+    'storageMode = .private',
+    'didReceiveMemoryWarningNotification',
+    'currentCoverTextures',
+    'makePlaceholderCoverTexture',
+    'makeSyntheticTestCoverTexture',
+    'renderBinding(',
+  ]) {
+    assert.ok(
+      coverStoreSrc.includes(requiredCoverStoreToken),
+      `DeckCoverTextureStore.swift missing required Part 2 symbol: ${requiredCoverStoreToken}`
+    );
+  }
+  assert.ok(
+    !/MTLStorageMode\.managed|\.storageMode\s*=\s*\.managed\b/.test(coverStoreSrc),
+    'DeckCoverTextureStore.swift must NEVER use MTLStorageMode.managed'
+  );
+
+  const pickerBridgeSrc = stripComments(readText('ios/App/App/DesignSystem/DeckCoverPickerBridge.swift'));
+  for (const requiredPickerToken of [
+    'import PhotosUI',
+    'struct DeckCoverPickerView: UIViewControllerRepresentable',
+    'PHPickerViewController',
+    'config.filter = .images',
+    'config.selectionLimit = 1',
+  ]) {
+    assert.ok(
+      pickerBridgeSrc.includes(requiredPickerToken),
+      `DeckCoverPickerBridge.swift missing required Part 2 symbol: ${requiredPickerToken}`
+    );
+  }
+  assert.ok(
+    !/AppShellThemeStore|AppShellThemeVariant/.test(pickerBridgeSrc),
+    'DeckCoverPickerBridge.swift must remain decoupled from AppShellTheme'
+  );
+
+  const uniformsSrcP2 = stripComments(readText('ios/App/App/Rendering/JogRenderUniforms.swift'));
+  assert.ok(
+    /kJogFlagHasCustomCover\s*:\s*UInt32\s*=\s*1\s*<<\s*5/.test(uniformsSrcP2),
+    'JogRenderUniforms.swift missing kJogFlagHasCustomCover = 1 << 5'
+  );
+  assert.ok(
+    /kJogFlagCoverTintEnabled\s*:\s*UInt32\s*=\s*1\s*<<\s*6/.test(uniformsSrcP2),
+    'JogRenderUniforms.swift missing kJogFlagCoverTintEnabled = 1 << 6'
+  );
+  for (const requiredFlagToken of [
+    'hasCustomCover',
+    'coverTintEnabled',
+    'expectedByteStride = 96',
+  ]) {
+    assert.ok(
+      uniformsSrcP2.includes(requiredFlagToken),
+      `JogRenderUniforms.swift missing required Part 2 token: ${requiredFlagToken}`
+    );
+  }
+
+  const shadersSrcP2 = stripComments(readText('ios/App/App/Rendering/Shaders/JogShaders.metal'));
+  for (const requiredShaderCoverToken of [
+    'kJogFlagHasCustomCover',
+    'kJogFlagCoverTintEnabled',
+    'sampleRotatedDeckCover(',
+    'coverTexture [[texture(1)]]',
+  ]) {
+    assert.ok(
+      shadersSrcP2.includes(requiredShaderCoverToken),
+      `JogShaders.metal missing required Part 2 token: ${requiredShaderCoverToken}`
+    );
+  }
+  const coverTextureBindingCount = (shadersSrcP2.match(/coverTexture\s*\[\[texture\(1\)\]\]/g) ?? []).length;
+  assert.equal(
+    coverTextureBindingCount,
+    4,
+    `All 4 dynamic fragment shaders in JogShaders.metal must bind coverTexture [[texture(1)]], found ${coverTextureBindingCount}`
+  );
+
+  assert.ok(
+    rendererSrc.includes('coverTextureStore.renderBinding(for: deckSide, device: device)')
+      && m3BackendSrc.includes('setFragmentTexture(packet.coverTexture, index: 1)')
+      && m4BackendSrc.includes('setTexture(packet.coverTexture.gpuResourceID, index: 1)'),
+    'MetalJogRenderer + both Metal3/Metal4 backends must bind coverTexture at texture(1) via DeckCoverTextureStore'
+  );
+
+  const jogSlotSrcP2 = stripComments(readText('ios/App/App/DesignSystem/JogSkinSlot.swift'));
+  for (const requiredCoverUiToken of [
+    'ОБЛОЖКИ ДЕК',
+    '+ ФОТО A',
+    '+ ФОТО B',
+    'СБРОС',
+    'DeckCoverTintMode.allCases',
+    'DeckCoverPickerView(',
+  ]) {
+    assert.ok(
+      jogSlotSrcP2.includes(requiredCoverUiToken),
+      `JogSkinSlot.swift missing required Part 2 deck cover UI token: ${requiredCoverUiToken}`
+    );
+  }
+  assert.ok(
+    !/AppShellThemeStore|AppShellThemeVariant/.test(jogSlotSrcP2),
+    'JogSkinSlot.swift must remain strictly decoupled from AppShellThemeStore/AppShellThemeVariant'
+  );
+
+  assert.ok(
+    pbxStage6.includes('DeckCoverTextureStore.swift') && pbxStage6.includes('DeckCoverPickerBridge.swift'),
+    'project.pbxproj must register DeckCoverTextureStore.swift and DeckCoverPickerBridge.swift'
+  );
+  assert.ok(
+    suite2.includes('testCustomDeckCoverRenderingPureAndTinted')
+      && suite2.includes('encoder.setFragmentTexture(coverTexture, index: 1)'),
+    'MetalShaderAuditTests.swift must include testCustomDeckCoverRenderingPureAndTinted and bind fragmentTexture(1)'
+  );
+  assert.ok(
+    suite4.includes('encoder.setFragmentTexture(coverTexture, index: 1)'),
+    'PerformanceAndHitchTests.swift must bind coverTexture at fragmentTexture(1)'
+  );
+
+  // 9j. Part 3 of 6 — Tactile Performance Pads, Lock-Free Loop/Jump/Filter/EQ, CoreHaptics & Universal iPhone/iPad Pro Console
+  const shellThemeSrcP3 = stripComments(readText('ios/App/App/DesignSystem/AppShellTheme.swift'));
+  for (const requiredThemeToken of [
+    'canvasPrimaryHex = "#FFFFFF"',
+    'surfacePressedHex = "#F2F2F7"',
+    'accentCueHex = "#FF9500"',
+    'accentLoopHex = "#00C853"',
+    'accentBeatJumpHex = "#00B0FF"',
+    'accentFxHex = "#9D00FF"',
+    'surfacePressed = Color(',
+    'accentCue = Color(displayP3Hex:',
+    'accentLoop = Color(displayP3Hex:',
+    'accentBeatJump = Color(displayP3Hex:',
+    'accentFx = Color(displayP3Hex:',
+  ]) {
+    assert.ok(
+      shellThemeSrcP3.includes(requiredThemeToken),
+      `AppShellTheme.swift missing required Part 3 token: ${requiredThemeToken}`
+    );
+  }
+
+  const padBankSrcP3 = stripComments(readText('ios/App/App/DesignSystem/PerformancePadBankView.swift'));
+  for (const requiredPadToken of [
+    'enum PerformancePadMode',
+    'case hotCue = "HOT CUE"',
+    'case autoLoop = "LOOP"',
+    'case beatJump = "JUMP"',
+    'case fxMacro = "FX"',
+    'enum PerformanceMacroAction',
+    'ECHO OUT',
+    'HPF AIR',
+    'LPF WASH',
+    'VINYL BRAKE',
+    'BACKSPIN',
+    'SLIP',
+    'KEY LOCK',
+    'BASS SWAP',
+    'struct AutoLoopPadSpec',
+    'struct BeatJumpPadSpec',
+    'struct DeckPerformancePadState',
+    'struct PerformancePadBankView: View',
+    'height: 2.5',
+    'minimumDuration: 0.45',
+  ]) {
+    assert.ok(
+      padBankSrcP3.includes(requiredPadToken),
+      `PerformancePadBankView.swift missing required Part 3 token: ${requiredPadToken}`
+    );
+  }
+  assert.ok(
+    !/UIVisualEffectView|UIBlurEffect|\.(ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial|chromeMaterial|bar|glassEffect)\b|\bDragGesture\b/.test(
+      padBankSrcP3
+    ),
+    'PerformancePadBankView.swift must contain 0 blur/materials and 0 DragGesture'
+  );
+
+  const hapticsSrcP3 = stripComments(readText('ios/App/App/Haptics/JogHapticsController.swift'));
+  for (const requiredHapticToken of [
+    'enum PadHapticStyle',
+    'case cue',
+    'case loop',
+    'case jump',
+    'case macro',
+    'case clear',
+    'func triggerPadImpact(style: PadHapticStyle)',
+  ]) {
+    assert.ok(
+      hapticsSrcP3.includes(requiredHapticToken),
+      `JogHapticsController.swift missing required Part 3 token: ${requiredHapticToken}`
+    );
+  }
+
+  const physicsSrcP3 = stripComments(readText('ios/App/App/Physics/JogPhysicsEngine.swift'));
+  for (const requiredPhysicsToken of [
+    'tauMotor: Double = 0.1167',
+    'tauBackspin: Double = 0.65',
+    'func triggerVinylBrake()',
+    'func triggerBackspinImpulse(',
+  ]) {
+    assert.ok(
+      physicsSrcP3.includes(requiredPhysicsToken),
+      `JogPhysicsEngine.swift missing required Part 3 token: ${requiredPhysicsToken}`
+    );
+  }
+
+  const bridgeHP3 = stripComments(readText('ios/App/App/Audio/LockFreeAudioBridge.h'));
+  const bridgeCP3 = stripComments(readText('ios/App/App/Audio/LockFreeAudioBridge.c'));
+  for (const requiredC11Fn of [
+    'artss_deck_set_loop',
+    'artss_deck_jump_samples',
+    'artss_deck_set_tone_filter',
+    'artss_deck_set_eq_gains',
+  ]) {
+    assert.ok(
+      bridgeHP3.includes(requiredC11Fn) && bridgeCP3.includes(requiredC11Fn),
+      `LockFreeAudioBridge.h/.c missing required Part 3 lock-free function: ${requiredC11Fn}`
+    );
+  }
+
+  const scratchEngineSrcP3 = stripComments(readText('ios/App/App/Audio/LockFreeScratchAudioEngine.swift'));
+  for (const requiredEngineMethod of [
+    'func currentPlayheadSample(for deck:',
+    'func setLoop(enabled:',
+    'func jumpSamples(_ deltaSamples:',
+    'func setToneFilter(_ normalized:',
+    'func setEQGains(low:',
+    'func setCrossfaderPosition(_ position:',
+  ]) {
+    assert.ok(
+      scratchEngineSrcP3.includes(requiredEngineMethod),
+      `LockFreeScratchAudioEngine.swift missing required Part 3 method: ${requiredEngineMethod}`
+    );
+  }
+
+  const studioShellSrcP3 = stripComments(readText('ios/App/App/DesignSystem/StudioShellRootView.swift'));
+  for (const requiredShellToken of [
+    '@Environment(\\.horizontalSizeClass)',
+    'horizontalSizeClass == .regular',
+    'PerformancePadBankView(',
+    'BASS SWAP',
+    'FILTER',
+    'HIGH',
+    'MID',
+    'LOW',
+    'crossfaderControlRow',
+    'iPadDualPerformancePadsRow',
+  ]) {
+    assert.ok(
+      studioShellSrcP3.includes(requiredShellToken),
+      `StudioShellRootView.swift missing required Part 3 universal layout token: ${requiredShellToken}`
+    );
+  }
+  assert.ok(
+    !/UIVisualEffectView|UIBlurEffect|\.(ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial|chromeMaterial|bar|glassEffect)\b|\bDragGesture\b/.test(
+      studioShellSrcP3
+    ),
+    'StudioShellRootView.swift must remain free of blur/materials and DragGesture'
+  );
+
+  assert.ok(
+    pbxStage6.includes('PerformancePadBankView.swift'),
+    'project.pbxproj must register PerformancePadBankView.swift'
+  );
+  assert.ok(
+    pbxStage6.includes('TARGETED_DEVICE_FAMILY = "1,2";'),
+    'project.pbxproj must keep TARGETED_DEVICE_FAMILY = "1,2"; for universal iPhone + iPad'
+  );
+  assert.ok(
+    appPlist.includes('UISupportedInterfaceOrientations~ipad')
+      && appPlist.includes('UIInterfaceOrientationLandscapeLeft')
+      && appPlist.includes('UIInterfaceOrientationLandscapeRight'),
+    'Info.plist must declare UISupportedInterfaceOrientations~ipad with landscape orientations'
+  );
+
+  const suite3P3 = stripComments(readText('ios/App/AppTests/PureWhiteShellAndDecouplingTests.swift'));
+  assert.ok(
+    suite3P3.includes('testIPadRegularLayoutAndPerformancePadsStayPureWhite')
+      && suite3P3.includes('PerformancePadMode.allCases.count')
+      && suite3P3.includes('horizontalSizeClass: .regular'),
+    'PureWhiteShellAndDecouplingTests.swift must include testIPadRegularLayoutAndPerformancePadsStayPureWhite'
+  );
+
+  // 9k. Part 4 of 6 — Dual-Tier Apple Metal 4 (Metal4JogBackend) + Metal 3 Fallback (Metal3JogBackend) & OS 27 API Audit
+  const backendProtoSrcP4 = stripComments(readText('ios/App/App/Rendering/JogRenderBackend.swift'));
+  for (const requiredProtoToken of [
+    'enum JogBackendKind',
+    'case metal4 = "Metal 4"',
+    'case metal3 = "Metal 3"',
+    'struct JogRenderFramePacket',
+    'protocol JogRenderBackend: AnyObject',
+    'func updateResidency(textures: [MTLTexture], buffers: [MTLBuffer])',
+    'func encodeAndPresentFrame(',
+    'func renderOffscreen(',
+    'func shutdown()',
+    'class MetalBackendPreferences: ObservableObject',
+    'GPU: METAL 4',
+    'GPU: METAL 3 (FALLBACK)',
+  ]) {
+    assert.ok(
+      backendProtoSrcP4.includes(requiredProtoToken),
+      `JogRenderBackend.swift missing required Part 4 symbol: ${requiredProtoToken}`
+    );
+  }
+
+  for (const requiredM3Token of [
+    'class Metal3JogBackend: JogRenderBackend',
+    'MTLCommandQueue',
+    'MTLRenderPassDescriptor',
+    '.multisampleResolve',
+    'renderOffscreen(',
+    'waitUntilCompleted()',
+  ]) {
+    assert.ok(
+      m3BackendSrc.includes(requiredM3Token),
+      `Metal3JogBackend.swift missing required Part 4 symbol: ${requiredM3Token}`
+    );
+  }
+
+  for (const requiredM4Token of [
+    '@available(iOS 26.0, *)',
+    'class Metal4JogBackend: JogRenderBackend',
+    'device.supportsFamily(.metal4)',
+    'MTL4CommandQueue',
+    'makeMTL4CommandQueue()',
+    'MTL4CommandBuffer',
+    'makeCommandBuffer()',
+    'MTL4CommandAllocator',
+    'makeCommandAllocator()',
+    'allocator.reset()',
+    'beginCommandBuffer(allocator: allocator)',
+    'MTL4ArgumentTable',
+    'MTL4ArgumentTableDescriptor',
+    'makeArgumentTable(descriptor:',
+    'setArgumentTable(argTable, stages: .fragment)',
+    'MTLResidencySet',
+    'addResidencySets(',
+    'removeAllAllocations()',
+    'addAllocations(',
+    'MTL4RenderPassDescriptor',
+    'barrier(',
+    'endCommandBuffer()',
+    'waitForDrawable(drawable)',
+    'commandQueue.commit([commandBuffer])',
+    'signalDrawable(drawable)',
+    'signalEvent(',
+    'renderOffscreen(',
+  ]) {
+    assert.ok(
+      m4BackendSrc.includes(requiredM4Token),
+      `Metal4JogBackend.swift missing required Part 4 Metal 4 primitive: ${requiredM4Token}`
+    );
+  }
+
+  for (const requiredPipelineM4Token of [
+    'MTL4Compiler',
+    'MTL4CompilerDescriptor',
+    'makeCompiler(descriptor:',
+    'MTL4RenderPipelineDescriptor',
+    'MTL4LibraryFunctionDescriptor',
+    'blendingState = .disabled',
+  ]) {
+    assert.ok(
+      pipelineLibSrc.includes(requiredPipelineM4Token),
+      `JogPipelineLibrary.swift missing required Part 4 Metal 4 compiler symbol: ${requiredPipelineM4Token}`
+    );
+  }
+
+  for (const requiredRendererM4Token of [
+    'activeBackendKind: JogBackendKind',
+    'setPreferMetal4(',
+    'Metal4JogBackend(',
+    'Metal3JogBackend(',
+    'backend.updateResidency(',
+    'backend.encodeAndPresentFrame(',
+    'backend.shutdown()',
+  ]) {
+    assert.ok(
+      rendererSrc.includes(requiredRendererM4Token),
+      `MetalJogRenderer.swift missing required Part 4 dual-tier wiring token: ${requiredRendererM4Token}`
+    );
+  }
+
+  const personalizationSrcP4 = stripComments(readText('ios/App/App/DesignSystem/AppShellPersonalizationView.swift'));
+  for (const requiredDiagToken of [
+    'MetalBackendPreferences',
+    'statusDisplayText',
+    'Metal 4 (iOS 26+)',
+    'preferMetal4',
+  ]) {
+    assert.ok(
+      personalizationSrcP4.includes(requiredDiagToken),
+      `AppShellPersonalizationView.swift missing required Part 4 GPU diagnostic token: ${requiredDiagToken}`
+    );
+  }
+
+  // Register check for all 3 new Part 4 Swift files in all 4 pbxproj sections
+  for (const p4File of [
+    'JogRenderBackend.swift',
+    'Metal3JogBackend.swift',
+    'Metal4JogBackend.swift',
+  ]) {
+    const count = pbxproj.split(p4File).length - 1;
+    assert.ok(
+      count >= 4,
+      `${p4File} must appear in PBXBuildFile, PBXFileReference, PBXGroup, and PBXSourcesBuildPhase (found ${count})`
+    );
+  }
+
+  // Strict OS 27 deprecated API audit across entire ios/App/ directory
+  const forbiddenOs27Re = /\b(MTLStorageMode\.managed|MTKView|displaySyncEnabled)\b|\.storageMode\s*=\s*\.managed\b|\.(mac2|common3)\b/;
+  for (const iosFile of [
+    ...listFilesRecursive('ios/App/App', ['.swift', '.metal']),
+    ...listFilesRecursive('ios/App/AppTests', ['.swift']),
+  ]) {
+    const iosCode = stripComments(readText(iosFile));
+    assert.ok(
+      !forbiddenOs27Re.test(iosCode),
+      `Forbidden deprecated OS 27 Metal/UIKit API found in ${iosFile}`
     );
   }
 

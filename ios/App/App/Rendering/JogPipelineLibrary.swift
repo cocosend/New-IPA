@@ -231,11 +231,22 @@ public final class JogPipelineLibrary {
         }
 
         let builtState: MTLRenderPipelineState?
-        do {
-            builtState = try device.makeRenderPipelineState(descriptor: descriptor)
-        } catch {
-            descriptor.binaryArchives = nil
-            builtState = try? device.makeRenderPipelineState(descriptor: descriptor)
+        if #available(iOS 26.0, *),
+           device.supportsFamily(.metal4),
+           let metal4State = compileWithMetal4Compiler(
+               library: library,
+               fragmentName: fragmentName,
+               pixelFormat: pixelFormat,
+               sampleCount: sampleCount
+           ) {
+            builtState = metal4State
+        } else {
+            do {
+                builtState = try device.makeRenderPipelineState(descriptor: descriptor)
+            } catch {
+                descriptor.binaryArchives = nil
+                builtState = try? device.makeRenderPipelineState(descriptor: descriptor)
+            }
         }
 
         if let state = builtState {
@@ -244,6 +255,42 @@ public final class JogPipelineLibrary {
             cacheLock.unlock()
         }
         return (builtState, addedToArchive)
+    }
+
+    @available(iOS 26.0, *)
+    private func compileWithMetal4Compiler(
+        library: MTLLibrary,
+        fragmentName: String,
+        pixelFormat: MTLPixelFormat,
+        sampleCount: Int
+    ) -> MTLRenderPipelineState? {
+        let compilerDescriptor = MTL4CompilerDescriptor()
+        compilerDescriptor.label = "ARTSS.Metal4.JogPipelineCompiler"
+        guard let compiler = try? device.makeCompiler(descriptor: compilerDescriptor) else {
+            return nil
+        }
+
+        let vertexDescriptor = MTL4LibraryFunctionDescriptor()
+        vertexDescriptor.library = library
+        vertexDescriptor.name = "jogFullscreenVertex"
+
+        let fragmentDescriptor = MTL4LibraryFunctionDescriptor()
+        fragmentDescriptor.library = library
+        fragmentDescriptor.name = fragmentName
+
+        let pipelineDescriptor = MTL4RenderPipelineDescriptor()
+        pipelineDescriptor.label = "ARTSS.M4.Jog.\(fragmentName).\(sampleCount)x"
+        pipelineDescriptor.vertexFunctionDescriptor = vertexDescriptor
+        pipelineDescriptor.fragmentFunctionDescriptor = fragmentDescriptor
+        pipelineDescriptor.rasterSampleCount = sampleCount
+        pipelineDescriptor.colorAttachments[0].pixelFormat = pixelFormat
+        pipelineDescriptor.colorAttachments[0].blendingState = .disabled
+
+        return try? compiler.makeRenderPipelineState(
+            descriptor: pipelineDescriptor,
+            dynamicLinkingDescriptor: nil,
+            compilerTaskOptions: nil
+        )
     }
 
     private func persistBinaryArchive() {

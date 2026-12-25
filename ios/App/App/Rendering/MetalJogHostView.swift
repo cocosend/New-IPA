@@ -8,12 +8,14 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
     public private(set) var renderer: MetalJogRenderer?
     private let deckSide: JogDeckSide
     private var currentSelection: JogSkinSelection
+    private var lastCoverRevision: UInt64 = 0
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     public init(
         deckSide: JogDeckSide,
         initialSelection: JogSkinSelection,
-        physicsEngine: JogPhysicsEngine = JogPhysicsEngine()
+        physicsEngine: JogPhysicsEngine = JogPhysicsEngine(),
+        coverTextureStore: DeckCoverTextureStore = .shared
     ) {
         self.deckSide = deckSide
         self.currentSelection = initialSelection
@@ -24,7 +26,8 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
             metalLayer: metalLayer,
             hostView: self,
             initialSelection: initialSelection,
-            physicsEngine: physicsEngine
+            physicsEngine: physicsEngine,
+            coverTextureStore: coverTextureStore
         )
 
         self.onInteractionBegan = { [weak self] in
@@ -59,6 +62,12 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
     public func applySelection(_ selection: JogSkinSelection) {
         currentSelection = selection
         renderer?.updateSelection(selection)
+    }
+
+    public func applyCoverRevision(_ revision: UInt64) {
+        guard revision != lastCoverRevision else { return }
+        lastCoverRevision = revision
+        renderer?.notifyCoverChanged()
     }
 
     public func applyPlaybackTelemetry(
@@ -127,6 +136,8 @@ public struct MetalJogDeckRepresentable: UIViewRepresentable {
     public let deckSide: JogDeckSide
     public let selection: JogSkinSelection
     public let physicsEngine: JogPhysicsEngine
+    public let coverTextureStore: DeckCoverTextureStore
+    public let coverRevision: UInt64
     public let isPlaying: Bool
     public let audioEnergy: Float
     public let pitchFactor: Float
@@ -138,6 +149,8 @@ public struct MetalJogDeckRepresentable: UIViewRepresentable {
         deckSide: JogDeckSide,
         selection: JogSkinSelection,
         physicsEngine: JogPhysicsEngine = JogPhysicsEngine(),
+        coverTextureStore: DeckCoverTextureStore = .shared,
+        coverRevision: UInt64 = 0,
         isPlaying: Bool = false,
         audioEnergy: Float = 0.0,
         pitchFactor: Float = 0.0,
@@ -148,6 +161,8 @@ public struct MetalJogDeckRepresentable: UIViewRepresentable {
         self.deckSide = deckSide
         self.selection = selection
         self.physicsEngine = physicsEngine
+        self.coverTextureStore = coverTextureStore
+        self.coverRevision = coverRevision
         self.isPlaying = isPlaying
         self.audioEnergy = audioEnergy
         self.pitchFactor = pitchFactor
@@ -160,9 +175,11 @@ public struct MetalJogDeckRepresentable: UIViewRepresentable {
         let host = MetalJogHostView(
             deckSide: deckSide,
             initialSelection: selection,
-            physicsEngine: physicsEngine
+            physicsEngine: physicsEngine,
+            coverTextureStore: coverTextureStore
         )
         host.setTelemetryObserver(onTelemetrySnapshot)
+        host.applyCoverRevision(coverRevision)
         host.applyPlaybackTelemetry(
             isPlaying: isPlaying,
             audioEnergy: audioEnergy,
@@ -178,6 +195,7 @@ public struct MetalJogDeckRepresentable: UIViewRepresentable {
     public func updateUIView(_ uiView: MetalJogHostView, context: Context) {
         uiView.setTelemetryObserver(onTelemetrySnapshot)
         uiView.applySelection(selection)
+        uiView.applyCoverRevision(coverRevision)
         uiView.applyPlaybackTelemetry(
             isPlaying: isPlaying,
             audioEnergy: audioEnergy,

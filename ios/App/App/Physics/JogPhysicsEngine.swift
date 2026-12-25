@@ -228,6 +228,28 @@ public final class JogPhysicsEngine {
         accumulator = 0.0
     }
 
+    /// Engages a realistic turntable vinyl brake: cuts motor drive so the platter smoothly coasts
+    /// to a stop under slipmat drag (`tauBackspin = 0.65 s`) and Coulomb dry stiction.
+    public func triggerVinylBrake() {
+        isPlaying = false
+        isInBackspinCoast = false
+        if abs(angularVelocity) < 0.25 {
+            angularVelocity = Self.omega0 * 0.65
+        }
+        onPhysicsStateChanged?(makeSnapshot())
+    }
+
+    /// Injects a crisp reverse backspin impulse onto the slipmat while preserving all 240 Hz constants.
+    public func triggerBackspinImpulse(impulseVelocity: Double = -38.0) {
+        let safeImpulse = Self.clamp(Self.sanitize(impulseVelocity, fallback: -38.0), -Self.maxAngularVelocity, -12.0)
+        angularVelocity = safeImpulse
+        previousPlatterAngle = platterAngle
+        accumulator = 0.0
+        isInBackspinCoast = isPlaying
+        onMechanicalEvent?(.platterReleased)
+        onPhysicsStateChanged?(makeSnapshot())
+    }
+
     // MARK: - High-Precision Touch Input API
 
     public func beginTouch(zone: JogTouchZone, timestamp: Double) {

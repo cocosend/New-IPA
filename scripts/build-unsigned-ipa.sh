@@ -263,11 +263,14 @@ fi
 METALLIB_BYTES="$(stat -f%z "$AUDITED_METALLIB")"
 for shader_fn in \
   "jogFullscreenVertex" \
+  "jogSilverCarbonFragment" \
   "jogSilkFlowFragment" \
-  "jogAutoClusterFragment" \
-  "jogMiniDiscNeonFragment" \
+  "jogMiniDiscCollectorFragment" \
   "jogMiniDiscObsidianFragment" \
-  "jogBakeSilkFlowFragment"; do
+  "jogSilverCarbonBakeFragment" \
+  "jogSilkFlowBakeFragment" \
+  "jogMiniDiscCollectorBakeFragment" \
+  "jogMiniDiscObsidianBakeFragment"; do
   if ! strings "$AUDITED_METALLIB" | grep -qF "$shader_fn"; then
     echo "AUDIT FAIL [4/6]: Metal library missing compiled shader function: $shader_fn" >&2
     exit 1

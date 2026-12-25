@@ -129,16 +129,38 @@ struct ArtssLockFreeAudioDeck {
     _Atomic uint64_t pendingSeekSampleBits;
     _Atomic uint32_t seekGeneration;
 
+    // Part 3 lock-free Performance Pad & Mixer atomics.
+    _Atomic uint32_t loopEnabled;
+    _Atomic uint64_t loopStartBits;
+    _Atomic uint64_t loopLengthBits;
+    _Atomic uint64_t pendingJumpDeltaBits;
+    _Atomic uint32_t jumpGeneration;
+    _Atomic uint32_t toneFilterBits;
+    _Atomic uint32_t eqLowBits;
+    _Atomic uint32_t eqMidBits;
+    _Atomic uint32_t eqHighBits;
+
     // Audio-thread private DSP state (touched ONLY inside artss_deck_render_frames).
     double playheadSample;
     double currentRate;
     int32_t prevRateSign;
     uint32_t lastProcessedSeekGen;
+    uint32_t lastProcessedJumpGen;
     uint32_t deClickRemaining;
     float deClickStartL;
     float deClickStartR;
     float lastOutL;
     float lastOutR;
+    float smoothedFilter;
+    float smoothedEqLow;
+    float smoothedEqMid;
+    float smoothedEqHigh;
+    float toneLpL;
+    float toneLpR;
+    float eqLowStateL;
+    float eqLowStateR;
+    float eqHighStateL;
+    float eqHighStateR;
     uint32_t waveformWriteCursor;
     float waveformRingLocal[ARTSS_WAVEFORM_RING_COUNT];
 
@@ -170,17 +192,37 @@ ArtssLockFreeAudioDeck *artss_deck_create(double initialOutputSampleRate) {
     atomic_init(&deck->flags, 0u);
     atomic_init(&deck->pendingSeekSampleBits, double_to_bits(0.0));
     atomic_init(&deck->seekGeneration, 0u);
+    atomic_init(&deck->loopEnabled, 0u);
+    atomic_init(&deck->loopStartBits, double_to_bits(0.0));
+    atomic_init(&deck->loopLengthBits, double_to_bits(0.0));
+    atomic_init(&deck->pendingJumpDeltaBits, double_to_bits(0.0));
+    atomic_init(&deck->jumpGeneration, 0u);
+    atomic_init(&deck->toneFilterBits, float_to_bits(0.0f));
+    atomic_init(&deck->eqLowBits, float_to_bits(1.0f));
+    atomic_init(&deck->eqMidBits, float_to_bits(1.0f));
+    atomic_init(&deck->eqHighBits, float_to_bits(1.0f));
     atomic_init(&deck->telemetrySeq, 0ull);
 
     deck->playheadSample = 0.0;
     deck->currentRate = 0.0;
     deck->prevRateSign = 0;
     deck->lastProcessedSeekGen = 0u;
+    deck->lastProcessedJumpGen = 0u;
     deck->deClickRemaining = 0u;
     deck->deClickStartL = 0.0f;
     deck->deClickStartR = 0.0f;
     deck->lastOutL = 0.0f;
     deck->lastOutR = 0.0f;
+    deck->smoothedFilter = 0.0f;
+    deck->smoothedEqLow = 1.0f;
+    deck->smoothedEqMid = 1.0f;
+    deck->smoothedEqHigh = 1.0f;
+    deck->toneLpL = 0.0f;
+    deck->toneLpR = 0.0f;
+    deck->eqLowStateL = 0.0f;
+    deck->eqLowStateR = 0.0f;
+    deck->eqHighStateL = 0.0f;
+    deck->eqHighStateR = 0.0f;
     deck->waveformWriteCursor = 0u;
 
     return deck;
@@ -288,6 +330,54 @@ void artss_deck_request_seek(
     atomic_fetch_add_explicit(&deck->seekGeneration, 1u, memory_order_release);
 }
 
+void artss_deck_set_loop(
+    ArtssLockFreeAudioDeck *deck,
+    bool enabled,
+    double startSample,
+    double lengthSamples
+) {
+    if (deck == NULL) return;
+    double safeStart = sanitize_double(startSample, 0.0);
+    double safeLength = clamp_double(sanitize_double(lengthSamples, 0.0), 0.0, 48000000.0);
+    atomic_store_explicit(&deck->loopStartBits, double_to_bits(safeStart), memory_order_relaxed);
+    atomic_store_explicit(&deck->loopLengthBits, double_to_bits(safeLength), memory_order_relaxed);
+    atomic_store_explicit(&deck->loopEnabled, (enabled && safeLength >= 64.0) ? 1u : 0u, memory_order_release);
+}
+
+void artss_deck_jump_samples(
+    ArtssLockFreeAudioDeck *deck,
+    double deltaSamples
+) {
+    if (deck == NULL) return;
+    double safeDelta = clamp_double(sanitize_double(deltaSamples, 0.0), -48000000.0, 48000000.0);
+    atomic_store_explicit(&deck->pendingJumpDeltaBits, double_to_bits(safeDelta), memory_order_relaxed);
+    atomic_fetch_add_explicit(&deck->jumpGeneration, 1u, memory_order_release);
+}
+
+void artss_deck_set_tone_filter(
+    ArtssLockFreeAudioDeck *deck,
+    float filterNormalized
+) {
+    if (deck == NULL) return;
+    float safeFilter = clamp_float(sanitize_float(filterNormalized, 0.0f), -1.0f, 1.0f);
+    atomic_store_explicit(&deck->toneFilterBits, float_to_bits(safeFilter), memory_order_release);
+}
+
+void artss_deck_set_eq_gains(
+    ArtssLockFreeAudioDeck *deck,
+    float lowGain,
+    float midGain,
+    float highGain
+) {
+    if (deck == NULL) return;
+    float safeLow = clamp_float(sanitize_float(lowGain, 1.0f), 0.0f, 2.0f);
+    float safeMid = clamp_float(sanitize_float(midGain, 1.0f), 0.0f, 2.0f);
+    float safeHigh = clamp_float(sanitize_float(highGain, 1.0f), 0.0f, 2.0f);
+    atomic_store_explicit(&deck->eqLowBits, float_to_bits(safeLow), memory_order_relaxed);
+    atomic_store_explicit(&deck->eqMidBits, float_to_bits(safeMid), memory_order_relaxed);
+    atomic_store_explicit(&deck->eqHighBits, float_to_bits(safeHigh), memory_order_release);
+}
+
 bool artss_deck_read_telemetry(
     const ArtssLockFreeAudioDeck *deck,
     ArtssAudioDeckTelemetry *outTelemetry
@@ -376,9 +466,62 @@ void artss_deck_render_frames(
         deck->deClickRemaining = (uint32_t)ARTSS_DECLICK_RAMP_SAMPLES;
     }
 
+    // Check atomic relative Beat Jump generation -> trigger 64-sample cosine de-click ramp.
+    const uint32_t jumpGen = atomic_load_explicit(&deck->jumpGeneration, memory_order_acquire);
+    if (jumpGen != deck->lastProcessedJumpGen) {
+        deck->lastProcessedJumpGen = jumpGen;
+        double jumpDelta = sanitize_double(
+            bits_to_double(atomic_load_explicit(&deck->pendingJumpDeltaBits, memory_order_relaxed)),
+            0.0
+        );
+        deck->playheadSample = wrap_playhead(deck->playheadSample + jumpDelta, slot.frameCount);
+        deck->deClickStartL = deck->lastOutL;
+        deck->deClickStartR = deck->lastOutR;
+        deck->deClickRemaining = (uint32_t)ARTSS_DECLICK_RAMP_SAMPLES;
+    }
+
+    // Load lock-free loop, tone filter & 3-band EQ targets.
+    const uint32_t loopOn = atomic_load_explicit(&deck->loopEnabled, memory_order_acquire);
+    const double loopStart = wrap_playhead(
+        bits_to_double(atomic_load_explicit(&deck->loopStartBits, memory_order_relaxed)),
+        slot.frameCount
+    );
+    const double rawLoopLen = sanitize_double(
+        bits_to_double(atomic_load_explicit(&deck->loopLengthBits, memory_order_relaxed)),
+        0.0
+    );
+    const bool hasActiveLoop = (loopOn != 0u) && (rawLoopLen >= 64.0) && (slot.frameCount >= 64u);
+    const double loopLen = hasActiveLoop ? clamp_double(rawLoopLen, 64.0, (double)slot.frameCount) : 0.0;
+
+    const float targetFilter = clamp_float(
+        sanitize_float(bits_to_float(atomic_load_explicit(&deck->toneFilterBits, memory_order_acquire)), 0.0f),
+        -1.0f,
+        1.0f
+    );
+    const float targetEqHigh = clamp_float(
+        sanitize_float(bits_to_float(atomic_load_explicit(&deck->eqHighBits, memory_order_acquire)), 1.0f),
+        0.0f,
+        2.0f
+    );
+    const float targetEqLow = clamp_float(
+        sanitize_float(bits_to_float(atomic_load_explicit(&deck->eqLowBits, memory_order_relaxed)), 1.0f),
+        0.0f,
+        2.0f
+    );
+    const float targetEqMid = clamp_float(
+        sanitize_float(bits_to_float(atomic_load_explicit(&deck->eqMidBits, memory_order_relaxed)), 1.0f),
+        0.0f,
+        2.0f
+    );
+
     // ~1.5 ms 1-pole sample-level rate smoothing (eliminates aliasing discontinuities without adding visual lag).
     const double rateTauSamples = fmax(outputSr * 0.0015, 1.0);
     const double rateAlpha = 1.0 - exp(-1.0 / rateTauSamples);
+    const float paramAlpha = (float)(1.0 - exp(-1.0 / fmax(outputSr * 0.0025, 1.0)));
+
+    // 1-pole crossover coefficients for 3-band EQ (280 Hz low split, 3200 Hz high split).
+    const float eqAlphaLow = clamp_float((float)(1.0 - exp(-2.0 * M_PI * 280.0 / outputSr)), 0.0005f, 0.5f);
+    const float eqAlphaHigh = clamp_float((float)(1.0 - exp(-2.0 * M_PI * 3200.0 / outputSr)), 0.001f, 0.85f);
 
     const float *srcL = slot.left;
     const float *srcR = slot.right;
@@ -393,6 +536,17 @@ void artss_deck_render_frames(
     float prevOutL = deck->lastOutL;
     float prevOutR = deck->lastOutR;
 
+    float smFilter = clamp_float(sanitize_float(deck->smoothedFilter, 0.0f), -1.0f, 1.0f);
+    float smEqLow = clamp_float(sanitize_float(deck->smoothedEqLow, 1.0f), 0.0f, 2.0f);
+    float smEqMid = clamp_float(sanitize_float(deck->smoothedEqMid, 1.0f), 0.0f, 2.0f);
+    float smEqHigh = clamp_float(sanitize_float(deck->smoothedEqHigh, 1.0f), 0.0f, 2.0f);
+    float toneLpL = sanitize_float(deck->toneLpL, 0.0f);
+    float toneLpR = sanitize_float(deck->toneLpR, 0.0f);
+    float eqLowStL = sanitize_float(deck->eqLowStateL, 0.0f);
+    float eqLowStR = sanitize_float(deck->eqLowStateR, 0.0f);
+    float eqHighStL = sanitize_float(deck->eqHighStateL, 0.0f);
+    float eqHighStR = sanitize_float(deck->eqHighStateR, 0.0f);
+
     double sumSquares = 0.0;
     float blockPeak = 0.0f;
 
@@ -401,6 +555,11 @@ void artss_deck_render_frames(
         if (!isfinite(curRate)) {
             curRate = 0.0;
         }
+
+        smFilter += paramAlpha * (targetFilter - smFilter);
+        smEqLow += paramAlpha * (targetEqLow - smEqLow);
+        smEqMid += paramAlpha * (targetEqMid - smEqMid);
+        smEqHigh += paramAlpha * (targetEqHigh - smEqHigh);
 
         // Detect start / stop / instantaneous direction reversal -> trigger 64-sample de-click ramp.
         int32_t curSign = 0;
@@ -440,13 +599,80 @@ void artss_deck_render_frames(
                 sampleR *= taper;
             }
 
-            playhead = wrap_playhead(playhead + curRate * srRatio, bufFrames);
+            double nextPlayhead = wrap_playhead(playhead + curRate * srRatio, bufFrames);
+
+            // Seamless Auto Loop boundary wrap with 64-sample cosine de-click.
+            if (hasActiveLoop) {
+                double rel = nextPlayhead - loopStart;
+                if (rel < 0.0) {
+                    rel += (double)bufFrames;
+                }
+                if (rel >= loopLen) {
+                    if (curSign > 0) {
+                        double wrappedRel = fmod(rel, loopLen);
+                        nextPlayhead = wrap_playhead(loopStart + wrappedRel, bufFrames);
+                    } else {
+                        nextPlayhead = wrap_playhead(loopStart + loopLen - 1.0, bufFrames);
+                    }
+                    deClickStartL = prevOutL;
+                    deClickStartR = prevOutR;
+                    deClickRem = (uint32_t)ARTSS_DECLICK_RAMP_SAMPLES;
+                }
+            }
+            playhead = nextPlayhead;
         }
+
+        // 3-band unity-transparent DJ EQ (exact pass-through when low == mid == high == 1.0).
+        eqLowStL += eqAlphaLow * (sampleL - eqLowStL);
+        eqLowStR += eqAlphaLow * (sampleR - eqLowStR);
+        eqHighStL += eqAlphaHigh * (sampleL - eqHighStL);
+        eqHighStR += eqAlphaHigh * (sampleR - eqHighStR);
+        if (!isfinite(eqLowStL)) eqLowStL = 0.0f;
+        if (!isfinite(eqLowStR)) eqLowStR = 0.0f;
+        if (!isfinite(eqHighStL)) eqHighStL = 0.0f;
+        if (!isfinite(eqHighStR)) eqHighStR = 0.0f;
+
+        if (fabsf(smEqLow - 1.0f) > 1e-4f || fabsf(smEqMid - 1.0f) > 1e-4f || fabsf(smEqHigh - 1.0f) > 1e-4f) {
+            float highL = sampleL - eqHighStL;
+            float midL = eqHighStL - eqLowStL;
+            float highR = sampleR - eqHighStR;
+            float midR = eqHighStR - eqLowStR;
+            sampleL = eqLowStL * smEqLow + midL * smEqMid + highL * smEqHigh;
+            sampleR = eqLowStR * smEqLow + midR * smEqMid + highR * smEqHigh;
+        }
+
+        // Bipolar 1-pole DJ Tone Filter (-1.0 = LPF, 0.0 = bypass, +1.0 = HPF).
+        if (smFilter < -0.004f) {
+            float amt = -smFilter;
+            float fc = 18000.0f * powf(220.0f / 18000.0f, amt);
+            float alpha = clamp_float((float)(1.0 - exp(-2.0 * M_PI * (double)fc / outputSr)), 0.001f, 0.99f);
+            toneLpL += alpha * (sampleL - toneLpL);
+            toneLpR += alpha * (sampleR - toneLpR);
+            float wet = clamp_float(amt * 12.0f, 0.0f, 1.0f);
+            sampleL = sampleL * (1.0f - wet) + toneLpL * wet;
+            sampleR = sampleR * (1.0f - wet) + toneLpR * wet;
+        } else if (smFilter > 0.004f) {
+            float amt = smFilter;
+            float fc = 35.0f * powf(6500.0f / 35.0f, amt);
+            float alpha = clamp_float((float)(1.0 - exp(-2.0 * M_PI * (double)fc / outputSr)), 0.001f, 0.99f);
+            toneLpL += alpha * (sampleL - toneLpL);
+            toneLpR += alpha * (sampleR - toneLpR);
+            float hpL = sampleL - toneLpL;
+            float hpR = sampleR - toneLpR;
+            float wet = clamp_float(amt * 12.0f, 0.0f, 1.0f);
+            sampleL = sampleL * (1.0f - wet) + hpL * wet;
+            sampleR = sampleR * (1.0f - wet) + hpR * wet;
+        } else {
+            toneLpL += 0.25f * (sampleL - toneLpL);
+            toneLpR += 0.25f * (sampleR - toneLpR);
+        }
+        if (!isfinite(toneLpL)) toneLpL = 0.0f;
+        if (!isfinite(toneLpR)) toneLpR = 0.0f;
 
         sampleL *= gain;
         sampleR *= gain;
 
-        // 64-sample cosine de-click crossfade ramp on start/stop/reversal/seek.
+        // 64-sample cosine de-click crossfade ramp on start/stop/reversal/seek/loop/jump.
         if (deClickRem > 0u) {
             float progress = (float)((uint32_t)ARTSS_DECLICK_RAMP_SAMPLES - deClickRem + 1u)
                 / (float)ARTSS_DECLICK_RAMP_SAMPLES;
@@ -480,6 +706,16 @@ void artss_deck_render_frames(
     deck->deClickStartR = deClickStartR;
     deck->lastOutL = prevOutL;
     deck->lastOutR = prevOutR;
+    deck->smoothedFilter = smFilter;
+    deck->smoothedEqLow = smEqLow;
+    deck->smoothedEqMid = smEqMid;
+    deck->smoothedEqHigh = smEqHigh;
+    deck->toneLpL = toneLpL;
+    deck->toneLpR = toneLpR;
+    deck->eqLowStateL = eqLowStL;
+    deck->eqLowStateR = eqLowStR;
+    deck->eqHighStateL = eqHighStL;
+    deck->eqHighStateR = eqHighStR;
 
     float rms = (float)sqrt(sumSquares / (double)frameCount);
     rms = clamp_float(sanitize_float(rms, 0.0f), 0.0f, 1.0f);

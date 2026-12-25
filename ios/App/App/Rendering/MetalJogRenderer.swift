@@ -114,15 +114,23 @@ public final class MetalJogRenderer {
     public let device: MTLDevice
     public let physicsEngine: JogPhysicsEngine
     private let audioEngine: LockFreeScratchAudioEngine?
+    private let backendPreferences: MetalBackendPreferences
+
+    /// Reports the currently active GPU execution tier (`Metal 4` or `Metal 3`).
+    public var activeBackendKind: JogBackendKind {
+        backend.kind
+    }
 
     /// Optional throttled telemetry sink for lightweight SwiftUI vector labels (~20 Hz or on zone change).
     public var onTelemetrySnapshot: ((JogPhysicsSnapshot) -> Void)?
 
     private weak var metalLayer: CAMetalLayer?
     private weak var hostView: UIView?
-    private let commandQueue: MTLCommandQueue
+    private var backend: JogRenderBackend
+    private var allowMetal4Backend: Bool
     private let pipelineLibrary: JogPipelineLibrary
     private let staticSkinBaker: StaticSkinBaker
+    private let coverTextureStore: DeckCoverTextureStore
     private let linearSampler: MTLSamplerState
     private let thermalGovernor: ThermalGovernor
 
@@ -138,8 +146,14 @@ public final class MetalJogRenderer {
     private var msaaSampleCount: Int = 0
     private var msaaPixelFormat: MTLPixelFormat = .rgba16Float
 
+    private var lastResidentStaticId: ObjectIdentifier?
+    private var lastResidentCoverId: ObjectIdentifier?
+    private var lastResidentMsaaId: ObjectIdentifier?
+    private var residencyNeedsRefresh: Bool = true
+
     private var displayLinkDriver: JogDisplayLinkDriver?
     private var thermalObserverToken: UUID?
+    private var backendPreferenceObserver: NSObjectProtocol?
     private var activeThermalProfile: ThermalRenderProfile = .nominal
 
     // Render state synchronized on main thread
@@ -161,10 +175,11 @@ public final class MetalJogRenderer {
         initialSelection: JogSkinSelection,
         physicsEngine: JogPhysicsEngine = JogPhysicsEngine(),
         audioEngine: LockFreeScratchAudioEngine? = .shared,
-        thermalGovernor: ThermalGovernor = .shared
+        coverTextureStore: DeckCoverTextureStore = .shared,
+        thermalGovernor: ThermalGovernor = .shared,
+        backendPreferences: MetalBackendPreferences = .shared
     ) {
-        guard let gpu = MTLCreateSystemDefaultDevice(),
-              let queue = gpu.makeCommandQueue() else {
+        guard let gpu = MTLCreateSystemDefaultDevice() else {
             return nil
         }
 
@@ -195,20 +210,32 @@ public final class MetalJogRenderer {
         }
 
         let library = JogPipelineLibrary.shared(for: gpu)
+        let preferMetal4 = backendPreferences.preferMetal4
+        guard let selectedBackend = Self.createBackend(
+            device: gpu,
+            pipelineLibrary: library,
+            deckSide: deckSide,
+            preferMetal4: preferMetal4
+        ) else {
+            return nil
+        }
 
         self.deckSide = deckSide
         self.device = gpu
         self.physicsEngine = physicsEngine
         self.audioEngine = audioEngine
+        self.backendPreferences = backendPreferences
         self.metalLayer = metalLayer
         self.hostView = hostView
-        self.commandQueue = queue
+        self.backend = selectedBackend
+        self.allowMetal4Backend = preferMetal4
         self.pipelineLibrary = library
         self.staticSkinBaker = StaticSkinBaker(
             device: gpu,
             pipelineLibrary: library,
             deckSide: deckSide
         )
+        self.coverTextureStore = coverTextureStore
         self.linearSampler = sampler
         self.thermalGovernor = thermalGovernor
         self.uniformBuffers = ring
@@ -216,9 +243,11 @@ public final class MetalJogRenderer {
         self.selection = initialSelection
         self.activeThermalProfile = thermalGovernor.currentProfile
 
+        backendPreferences.reportActiveBackend(selectedBackend.kind)
         configureMetalLayer(metalLayer, profile: activeThermalProfile)
         pipelineLibrary.prewarmAllFamiliesInBackground()
         setupThermalObserver()
+        setupBackendPreferenceObserver()
         setupDisplayLink(metalLayer: metalLayer)
     }
 
@@ -226,9 +255,103 @@ public final class MetalJogRenderer {
         if let token = thermalObserverToken {
             thermalGovernor.removeObserver(token)
         }
+        if let observer = backendPreferenceObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         displayLinkDriver?.invalidate()
         displayLinkDriver = nil
+        drainInFlightFrames()
+        backend.shutdown()
         staticSkinBaker.invalidate()
+    }
+
+    // MARK: - Dual-Tier Backend Selection & Runtime Switching
+
+    private static func createBackend(
+        device: MTLDevice,
+        pipelineLibrary: JogPipelineLibrary,
+        deckSide: JogDeckSide,
+        preferMetal4: Bool
+    ) -> JogRenderBackend? {
+        if #available(iOS 26.0, *), preferMetal4, device.supportsFamily(.metal4) {
+            if let metal4 = Metal4JogBackend(
+                device: device,
+                pipelineLibrary: pipelineLibrary,
+                deckLabel: deckSide.label
+            ) {
+                return metal4
+            }
+        }
+        return Metal3JogBackend(
+            device: device,
+            pipelineLibrary: pipelineLibrary,
+            deckLabel: deckSide.label
+        )
+    }
+
+    /// Safely switches between `Metal4JogBackend` (iOS 26+, Apple GPU Family 7+) and `Metal3JogBackend`
+    /// at runtime by draining all in-flight frame slots, tearing down the prior backend, and refreshing residency.
+    public func setPreferMetal4(_ enabled: Bool) {
+        allowMetal4Backend = enabled
+        let targetKind: JogBackendKind
+        if #available(iOS 26.0, *), enabled, device.supportsFamily(.metal4) {
+            targetKind = .metal4
+        } else {
+            targetKind = .metal3
+        }
+        guard backend.kind != targetKind else {
+            backendPreferences.reportActiveBackend(backend.kind)
+            return
+        }
+
+        let wasPaused = displayLinkDriver?.isPaused ?? false
+        displayLinkDriver?.isPaused = true
+        drainInFlightFrames()
+
+        if let nextBackend = Self.createBackend(
+            device: device,
+            pipelineLibrary: pipelineLibrary,
+            deckSide: deckSide,
+            preferMetal4: enabled
+        ) {
+            backend.shutdown()
+            backend = nextBackend
+            residencyNeedsRefresh = true
+            lastResidentStaticId = nil
+            lastResidentCoverId = nil
+            lastResidentMsaaId = nil
+            staticSkinBaker.invalidate()
+            backendPreferences.reportActiveBackend(nextBackend.kind)
+        }
+
+        displayLinkDriver?.isPaused = wasPaused || isLifecyclePaused
+        notifyInteractionBegan()
+    }
+
+    private func drainInFlightFrames() {
+        var acquiredSlots = 0
+        for _ in 0..<Self.maxInFlightFrames {
+            if inFlightSemaphore.wait(timeout: .now() + .milliseconds(120)) == .success {
+                acquiredSlots += 1
+            }
+        }
+        for _ in 0..<acquiredSlots {
+            inFlightSemaphore.signal()
+        }
+    }
+
+    private func setupBackendPreferenceObserver() {
+        backendPreferenceObserver = NotificationCenter.default.addObserver(
+            forName: MetalBackendPreferences.preferenceDidChangeNotification,
+            object: backendPreferences,
+            queue: .main
+        ) { [weak self] note in
+            guard let self = self,
+                  let nextPref = note.userInfo?["preferMetal4"] as? Bool else {
+                return
+            }
+            self.setPreferMetal4(nextPref)
+        }
     }
 
     // MARK: - Public Controls (Stage 2 + Hooks for Stage 4 / Stage 5)
@@ -236,6 +359,12 @@ public final class MetalJogRenderer {
     public func updateSelection(_ nextSelection: JogSkinSelection) {
         guard selection != nextSelection else { return }
         selection = nextSelection
+        notifyInteractionBegan()
+    }
+
+    /// Wakes ProMotion cadence immediately when custom cover artwork or tint mode changes.
+    public func notifyCoverChanged() {
+        residencyNeedsRefresh = true
         notifyInteractionBegan()
     }
 
@@ -340,6 +469,7 @@ public final class MetalJogRenderer {
         if let layer = metalLayer, layer.pixelFormat != profile.preferredPixelFormat {
             layer.pixelFormat = profile.preferredPixelFormat
             msaaTexture = nil
+            residencyNeedsRefresh = true
             staticSkinBaker.invalidate()
         }
         updatePreferredFrameRateRange(now: CACurrentMediaTime(), snapshot: physicsEngine.currentSnapshot())
@@ -434,7 +564,40 @@ public final class MetalJogRenderer {
         msaaSize = targetSize
         msaaSampleCount = sampleCount
         msaaPixelFormat = pixelFormat
+        residencyNeedsRefresh = true
         return texture
+    }
+
+    private func synchronizeBackendResidencyIfNeeded(
+        staticTexture: MTLTexture,
+        coverTexture: MTLTexture,
+        msaaTexture: MTLTexture?
+    ) {
+        let staticId = ObjectIdentifier(staticTexture as AnyObject)
+        let coverId = ObjectIdentifier(coverTexture as AnyObject)
+        let msaaId = msaaTexture.map { ObjectIdentifier($0 as AnyObject) }
+
+        guard residencyNeedsRefresh
+            || staticId != lastResidentStaticId
+            || coverId != lastResidentCoverId
+            || msaaId != lastResidentMsaaId else {
+            return
+        }
+
+        var textures: [MTLTexture] = [staticTexture, coverTexture]
+        if let msaa = msaaTexture {
+            textures.append(msaa)
+        }
+        var buffers: [MTLBuffer] = []
+        buffers.reserveCapacity(uniformBuffers.count + waveformBuffers.count)
+        buffers.append(contentsOf: uniformBuffers)
+        buffers.append(contentsOf: waveformBuffers)
+
+        backend.updateResidency(textures: textures, buffers: buffers)
+        lastResidentStaticId = staticId
+        lastResidentCoverId = coverId
+        lastResidentMsaaId = msaaId
+        residencyNeedsRefresh = false
     }
 
     // MARK: - Single Render Pass Encoding
@@ -495,14 +658,6 @@ public final class MetalJogRenderer {
         let requestedSamples = activeThermalProfile.preferredSampleCount
         let resolvedSamples = pipelineLibrary.resolvedSampleCount(requested: requestedSamples)
 
-        guard let pipelineState = pipelineLibrary.pipelineState(
-            for: selection.family,
-            pixelFormat: pixelFormat,
-            sampleCount: resolvedSamples
-        ) else {
-            return
-        }
-
         let resolvedMSAA = ensureMemorylessMSAATexture(
             width: width,
             height: height,
@@ -510,24 +665,8 @@ public final class MetalJogRenderer {
             sampleCount: resolvedSamples
         )
 
-        let renderPass = MTLRenderPassDescriptor()
-        renderPass.depthAttachment = nil
-        renderPass.stencilAttachment = nil
-        if let msaa = resolvedMSAA {
-            renderPass.colorAttachments[0].texture = msaa
-            renderPass.colorAttachments[0].resolveTexture = texture
-            renderPass.colorAttachments[0].loadAction = .clear
-            renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-            renderPass.colorAttachments[0].storeAction = .multisampleResolve
-        } else {
-            renderPass.colorAttachments[0].texture = texture
-            renderPass.colorAttachments[0].loadAction = .clear
-            renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-            renderPass.colorAttachments[0].storeAction = .store
-        }
-
         // Write triple-buffered uniforms & 64-sample radial waveform ring BEFORE Pass 0 bake
-        // so StaticSkinBaker reads the exact current palette, variantId, and viewportSize.
+        // so both Metal 4 and Metal 3 backends read the exact current palette, variantId, and viewportSize.
         let slotIndex = frameSlot
         frameSlot = (frameSlot + 1) % Self.maxInFlightFrames
         let uniformBuffer = uniformBuffers[slotIndex]
@@ -542,12 +681,16 @@ public final class MetalJogRenderer {
         let palette = selection.palette
         let effectiveEDR = min(max(rawHeadroom, 1.0), min(2.2, min(activeThermalProfile.edrCap, palette.edrMultiplier)))
 
+        let coverBinding = coverTextureStore.renderBinding(for: deckSide, device: device)
+
         var flags: JogRenderFlags = []
         if snapshot.isPlaying { flags.insert(.isPlaying) }
         if snapshot.isTouching { flags.insert(.isTouching) }
         if snapshot.isScratching { flags.insert(.isScratching) }
         if deckSide == .deckB { flags.insert(.isDeckB) }
         if activeThermalProfile.isLowPower { flags.insert(.isLowPower) }
+        if coverBinding.hasCustomCover { flags.insert(.hasCustomCover) }
+        if coverBinding.isTintEnabled { flags.insert(.coverTintEnabled) }
 
         let timeSec = Float(targetPresentationTimestamp.truncatingRemainder(dividingBy: 3600.0))
         let dynamicEnergy: Float
@@ -578,45 +721,52 @@ public final class MetalJogRenderer {
         memcpy(uniformBuffer.contents(), &uniforms, MemoryLayout<JogFrameUniforms>.stride)
         populateWaveformBuffer(waveformBuffer, timeSeconds: timeSec, snapshot: snapshot, energy: dynamicEnergy)
 
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else {
-            return
-        }
-        commandBuffer.label = "ARTSS.JogFrame.\(deckSide.label).Slot\(slotIndex)"
-
-        // Pass 0 (on cache miss only): bake static skin geometry into MTLStorageMode.private texture.
-        guard let staticSkinTexture = staticSkinBaker.obtainBakedTexture(
+        // Reserve Pass 0 .private static skin texture (baked natively by active Metal 4 or Metal 3 backend on miss).
+        guard let bakeReservation = staticSkinBaker.reserveBakedTexture(
             selection: selection,
             width: width,
             height: height,
-            pixelFormat: pixelFormat,
-            uniformBuffer: uniformBuffer,
-            commandBuffer: commandBuffer
+            pixelFormat: pixelFormat
         ) else {
             return
         }
 
-        // Pass 1 (TBDR single pass with memoryless MSAA): dynamic optics, rotating needles, waveform ring.
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else {
+        guard let coverTexture = coverBinding.texture else {
             return
         }
-        encoder.label = "ARTSS.JogDynamicPass.\(deckSide.label)"
-        encoder.setRenderPipelineState(pipelineState)
-        encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 0)
-        encoder.setFragmentBuffer(waveformBuffer, offset: 0, index: 1)
-        encoder.setFragmentTexture(staticSkinTexture, index: 0)
-        encoder.setFragmentSamplerState(linearSampler, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        encoder.endEncoding()
 
-        let semaphore = inFlightSemaphore
-        commandBuffer.addCompletedHandler { _ in
-            semaphore.signal()
-        }
-        releasedByCommandBuffer = true
+        synchronizeBackendResidencyIfNeeded(
+            staticTexture: bakeReservation.texture,
+            coverTexture: coverTexture,
+            msaaTexture: resolvedMSAA
+        )
 
         let targetMinFrameDuration: CFTimeInterval = 1.0 / Double(max(currentTargetFrameRate, 30.0))
-        commandBuffer.present(drawable, afterMinimumDuration: targetMinFrameDuration)
-        commandBuffer.commit()
+        let packet = JogRenderFramePacket(
+            slotIndex: slotIndex,
+            skinFamily: selection.family,
+            pixelFormat: pixelFormat,
+            sampleCount: resolvedSamples,
+            uniformBuffer: uniformBuffer,
+            waveformBuffer: waveformBuffer,
+            bakedStaticTexture: bakeReservation.texture,
+            coverTexture: coverTexture,
+            linearSampler: linearSampler,
+            msaaTexture: resolvedMSAA,
+            targetMinFrameDuration: targetMinFrameDuration,
+            requiresStaticBake: bakeReservation.requiresBake,
+            staticBakeTarget: bakeReservation.requiresBake ? bakeReservation.texture : nil
+        )
+
+        let semaphore = inFlightSemaphore
+        let committed = backend.encodeAndPresentFrame(drawable: drawable, packet: packet) {
+            semaphore.signal()
+        }
+        if committed {
+            releasedByCommandBuffer = true
+        } else if bakeReservation.requiresBake {
+            staticSkinBaker.invalidate()
+        }
     }
 
     /// Zero-allocation fill of the 64-sample radial waveform buffer bound at `fragmentBuffer(1)`.

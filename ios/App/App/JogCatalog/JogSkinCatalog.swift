@@ -22,44 +22,44 @@ public enum JogDeckSide: UInt32, CaseIterable, Identifiable, Sendable, Equatable
 /// Canonical catalog of strictly 4 jog skin families.
 /// Integer `rawValue` maps 1:1 to `JogFrameUniforms.skinFamilyId` in `JogShaders.metal`.
 public enum JogSkinFamily: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
-    case silkFlow = 0
-    case autoCluster = 1
-    case miniDiscNeon = 2
+    case silverCarbon = 0
+    case silkFlow = 1
+    case miniDiscCollector = 2
     case miniDiscObsidian = 3
 
     public var id: UInt32 { rawValue }
 
     public var title: String {
         switch self {
+        case .silverCarbon:
+            return "Silver Carbon"
         case .silkFlow:
             return "Silk Flow"
-        case .autoCluster:
-            return "Auto Cluster"
-        case .miniDiscNeon:
-            return "MiniDisc Neon Prism"
+        case .miniDiscCollector:
+            return "MiniDisc Collector"
         case .miniDiscObsidian:
-            return "MiniDisc Obsidian Mono"
+            return "MiniDisc Obsidian"
         }
     }
 
     public var summary: String {
         switch self {
+        case .silverCarbon:
+            return "Карбон 2×2 · радиальное серебро · клубная фазовая шкала A/B"
         case .silkFlow:
-            return "Шёлковые диски с P3/EDR бустом · A: Crimson / B: Ultraviolet"
-        case .autoCluster:
-            return "Приборные шкалы + карбон 2×2 · A: Eco Pro / B: Sport"
-        case .miniDiscNeon:
-            return "Полупрозрачные неоновые картриджи · 7 цветов Display P3"
+            return "Шёлковые диски с +30% P3/EDR · A: Crimson / B: Ultraviolet"
+        case .miniDiscCollector:
+            return "Коллекционные 72×68 картриджи · 8 оттенков Display P3 · 8-порядковая радуга"
         case .miniDiscObsidian:
-            return "Дымчатый монохром · чёрная шторка · радиальная сталь"
+            return "Дымчатый монохром · матовая чёрная шторка · матовое стекло и сталь"
         }
     }
 
     public var badgeText: String {
         switch self {
+        case .silverCarbon: return "CARBON 2×2"
         case .silkFlow: return "P3 SILK"
-        case .autoCluster: return "CARBON 2×2"
-        case .miniDiscNeon: return "7 NEON P3"
+        case .miniDiscCollector: return "8 EDITIONS"
         case .miniDiscObsidian: return "MONO STEEL"
         }
     }
@@ -67,12 +67,12 @@ public enum JogSkinFamily: UInt32, CaseIterable, Identifiable, Sendable, Equatab
     /// MSL fragment function name inside `JogShaders.metal` for per-frame dynamic pass.
     public var metalFragmentFunctionName: String {
         switch self {
+        case .silverCarbon:
+            return "jogSilverCarbonFragment"
         case .silkFlow:
             return "jogSilkFlowFragment"
-        case .autoCluster:
-            return "jogAutoClusterFragment"
-        case .miniDiscNeon:
-            return "jogMiniDiscNeonFragment"
+        case .miniDiscCollector:
+            return "jogMiniDiscCollectorFragment"
         case .miniDiscObsidian:
             return "jogMiniDiscObsidianFragment"
         }
@@ -81,21 +81,43 @@ public enum JogSkinFamily: UInt32, CaseIterable, Identifiable, Sendable, Equatab
     /// MSL fragment function name inside `JogShaders.metal` for one-time GPU static baking.
     public var metalBakeFunctionName: String {
         switch self {
+        case .silverCarbon:
+            return "jogSilverCarbonBakeFragment"
         case .silkFlow:
-            return "jogBakeSilkFlowFragment"
-        case .autoCluster:
-            return "jogBakeAutoClusterFragment"
-        case .miniDiscNeon:
-            return "jogBakeMiniDiscNeonFragment"
+            return "jogSilkFlowBakeFragment"
+        case .miniDiscCollector:
+            return "jogMiniDiscCollectorBakeFragment"
         case .miniDiscObsidian:
-            return "jogBakeMiniDiscObsidianFragment"
+            return "jogMiniDiscObsidianBakeFragment"
         }
     }
 }
 
 // MARK: - Family Sub-Variants
 
-/// 2 saved silk presets with Display P3 / EDR boost.
+/// 2 paired Silver Carbon club hardware presets (Deck A Ice-Cyan / Deck B Vivid Crimson).
+public enum SilverCarbonVariant: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
+    case silverCarbonCyan = 0
+    case silverCarbonCrimson = 1
+
+    public var id: UInt32 { rawValue }
+
+    public var title: String {
+        switch self {
+        case .silverCarbonCyan: return "Ice-Cyan A"
+        case .silverCarbonCrimson: return "Crimson B"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .silverCarbonCyan: return "Карбон 2×2 · 60 рисок · Electric Ice-Cyan"
+        case .silverCarbonCrimson: return "Карбон 2×2 · 56 сегментов · Vivid Crimson"
+        }
+    }
+}
+
+/// 2 saved silk presets with boosted Display P3 / EDR radiance.
 public enum SilkFlowVariant: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
     case silkCrimson = 0
     case silkUltraviolet = 1
@@ -117,66 +139,163 @@ public enum SilkFlowVariant: UInt32, CaseIterable, Identifiable, Sendable, Equat
     }
 }
 
-/// 2 automotive gauge cluster presets.
-public enum AutoClusterVariant: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
-    case autoEcoPro = 0
-    case autoSport = 1
+/// Strictly 8 curated collector MiniDisc editions in Display P3.
+public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
+    case crystalFrost = 0
+    case goldPro = 1
+    case deepCobalt = 2
+    case ultraviolet74 = 3
+    case cyberCyan = 4
+    case acidEmerald = 5
+    case solarTangerine = 6
+    case rubyCrimson = 7
 
     public var id: UInt32 { rawValue }
 
     public var title: String {
         switch self {
-        case .autoEcoPro: return "Auto Eco Pro"
-        case .autoSport: return "Auto Sport"
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .autoEcoPro: return "Спидометр 0..160 · Electric Ice-Cyan · карбон 2×2"
-        case .autoSport: return "Тахометр 1..7 + отсечка · Crimson Red · карбон 2×2"
-        }
-    }
-}
-
-/// Strictly 7 ultra-bright translucent MiniDisc Neon Prism colors.
-public enum MiniDiscNeonColor: UInt32, CaseIterable, Identifiable, Sendable, Equatable, Codable {
-    case hotPink = 0
-    case electricCyan = 1
-    case acidEmerald = 2
-    case ultravioletPurple = 3
-    case solarYellow = 4
-    case crimsonRed = 5
-    case tangerineOrange = 6
-
-    public var id: UInt32 { rawValue }
-
-    public var title: String {
-        switch self {
-        case .hotPink: return "Hot Pink"
-        case .electricCyan: return "Electric Cyan"
+        case .crystalFrost: return "Crystal Frost"
+        case .goldPro: return "Gold Pro"
+        case .deepCobalt: return "Deep Cobalt"
+        case .ultraviolet74: return "Ultraviolet 74"
+        case .cyberCyan: return "Cyber Cyan"
         case .acidEmerald: return "Acid Emerald"
-        case .ultravioletPurple: return "Ultraviolet Purple"
-        case .solarYellow: return "Solar Yellow"
-        case .crimsonRed: return "Crimson Red"
-        case .tangerineOrange: return "Tangerine Orange"
+        case .solarTangerine: return "Solar Tangerine"
+        case .rubyCrimson: return "Ruby Crimson"
         }
     }
 
     public var swatchHexP3: String {
         switch self {
-        case .hotPink: return "#FF1493"
-        case .electricCyan: return "#00E5FF"
-        case .acidEmerald: return "#00F57A"
-        case .ultravioletPurple: return "#A200FF"
-        case .solarYellow: return "#FFE600"
-        case .crimsonRed: return "#FF1744"
-        case .tangerineOrange: return "#FF6D00"
+        case .crystalFrost: return "#D8ECFF"
+        case .goldPro: return "#F5B82E"
+        case .deepCobalt: return "#0E52FF"
+        case .ultraviolet74: return "#9B1BFF"
+        case .cyberCyan: return "#00DFC8"
+        case .acidEmerald: return "#00E65A"
+        case .solarTangerine: return "#FF6600"
+        case .rubyCrimson: return "#F0082E"
         }
     }
 
     public var swatchColor: Color {
         Color(displayP3Hex: swatchHexP3)
+    }
+
+    /// Translucent polycarbonate shell tint (linear Display P3).
+    public var shellColorP3: SIMD3<Float> {
+        switch self {
+        case .crystalFrost:
+            return SIMD3<Float>(0.76, 0.84, 0.94)
+        case .goldPro:
+            return SIMD3<Float>(0.96, 0.62, 0.06)
+        case .deepCobalt:
+            return SIMD3<Float>(0.03, 0.22, 0.98)
+        case .ultraviolet74:
+            return SIMD3<Float>(0.50, 0.04, 0.98)
+        case .cyberCyan:
+            return SIMD3<Float>(0.00, 0.78, 0.74)
+        case .acidEmerald:
+            return SIMD3<Float>(0.03, 0.86, 0.20)
+        case .solarTangerine:
+            return SIMD3<Float>(1.00, 0.28, 0.01)
+        case .rubyCrimson:
+            return SIMD3<Float>(0.96, 0.02, 0.12)
+        }
+    }
+
+    /// Optical disc tint & transmission filter (linear Display P3).
+    public var discTintP3: SIMD3<Float> {
+        switch self {
+        case .crystalFrost:
+            return SIMD3<Float>(0.90, 0.95, 1.00)
+        case .goldPro:
+            return SIMD3<Float>(1.00, 0.76, 0.24)
+        case .deepCobalt:
+            return SIMD3<Float>(0.24, 0.56, 1.00)
+        case .ultraviolet74:
+            return SIMD3<Float>(0.76, 0.34, 1.00)
+        case .cyberCyan:
+            return SIMD3<Float>(0.18, 0.96, 0.90)
+        case .acidEmerald:
+            return SIMD3<Float>(0.28, 1.00, 0.42)
+        case .solarTangerine:
+            return SIMD3<Float>(1.00, 0.56, 0.14)
+        case .rubyCrimson:
+            return SIMD3<Float>(1.00, 0.20, 0.26)
+        }
+    }
+
+    /// Metallic/anodized right-side shutter finish (linear Display P3).
+    public var shutterColorP3: SIMD3<Float> {
+        switch self {
+        case .crystalFrost:
+            return SIMD3<Float>(0.84, 0.87, 0.91)
+        case .goldPro:
+            return SIMD3<Float>(0.86, 0.68, 0.30)
+        case .deepCobalt:
+            return SIMD3<Float>(0.16, 0.30, 0.58)
+        case .ultraviolet74:
+            return SIMD3<Float>(0.72, 0.66, 0.84)
+        case .cyberCyan:
+            return SIMD3<Float>(0.68, 0.84, 0.86)
+        case .acidEmerald:
+            return SIMD3<Float>(0.22, 0.58, 0.32)
+        case .solarTangerine:
+            return SIMD3<Float>(0.88, 0.84, 0.80)
+        case .rubyCrimson:
+            return SIMD3<Float>(0.54, 0.14, 0.18)
+        }
+    }
+
+    /// Wide-gamut Display P3 emissive accent for prism peaks & acrylic edges.
+    public var emissiveAccentP3: SIMD3<Float> {
+        switch self {
+        case .crystalFrost:
+            return SIMD3<Float>(0.18, 0.84, 1.00)
+        case .goldPro:
+            return SIMD3<Float>(1.00, 0.78, 0.12)
+        case .deepCobalt:
+            return SIMD3<Float>(0.08, 0.42, 1.00)
+        case .ultraviolet74:
+            return SIMD3<Float>(0.72, 0.14, 1.00)
+        case .cyberCyan:
+            return SIMD3<Float>(0.02, 0.98, 0.92)
+        case .acidEmerald:
+            return SIMD3<Float>(0.10, 1.00, 0.36)
+        case .solarTangerine:
+            return SIMD3<Float>(1.00, 0.42, 0.04)
+        case .rubyCrimson:
+            return SIMD3<Float>(1.00, 0.08, 0.22)
+        }
+    }
+
+    /// Translucent acrylic shell optical density `[0.25..0.85]`.
+    public var shellOpacity: Float {
+        switch self {
+        case .crystalFrost: return 0.34
+        case .goldPro: return 0.52
+        case .deepCobalt: return 0.62
+        case .ultraviolet74: return 0.58
+        case .cyberCyan: return 0.50
+        case .acidEmerald: return 0.54
+        case .solarTangerine: return 0.56
+        case .rubyCrimson: return 0.64
+        }
+    }
+
+    /// Adaptive EDR boost cap consumed by `MetalJogRenderer` and `JogShaders.metal`.
+    public var edrBoost: Float {
+        switch self {
+        case .crystalFrost: return 1.95
+        case .goldPro: return 2.05
+        case .deepCobalt: return 2.05
+        case .ultraviolet74: return 2.10
+        case .cyberCyan: return 2.05
+        case .acidEmerald: return 2.05
+        case .solarTangerine: return 2.08
+        case .rubyCrimson: return 2.10
+        }
     }
 }
 
@@ -207,30 +326,30 @@ public struct JogSkinLinearP3Palette: Equatable, Sendable {
 /// Complete resolved selection for a single deck's jog skin.
 public struct JogSkinSelection: Equatable, Sendable, Codable {
     public var family: JogSkinFamily
+    public var silverCarbonVariant: SilverCarbonVariant
     public var silkVariant: SilkFlowVariant
-    public var autoVariant: AutoClusterVariant
-    public var miniDiscColor: MiniDiscNeonColor
+    public var miniDiscEdition: MiniDiscCollectorEdition
 
     public init(
         family: JogSkinFamily,
+        silverCarbonVariant: SilverCarbonVariant = .silverCarbonCyan,
         silkVariant: SilkFlowVariant = .silkCrimson,
-        autoVariant: AutoClusterVariant = .autoEcoPro,
-        miniDiscColor: MiniDiscNeonColor = .electricCyan
+        miniDiscEdition: MiniDiscCollectorEdition = .cyberCyan
     ) {
         self.family = family
+        self.silverCarbonVariant = silverCarbonVariant
         self.silkVariant = silkVariant
-        self.autoVariant = autoVariant
-        self.miniDiscColor = miniDiscColor
+        self.miniDiscEdition = miniDiscEdition
     }
 
     public var variantId: UInt32 {
         switch family {
+        case .silverCarbon:
+            return silverCarbonVariant.rawValue
         case .silkFlow:
             return silkVariant.rawValue
-        case .autoCluster:
-            return autoVariant.rawValue
-        case .miniDiscNeon:
-            return miniDiscColor.rawValue
+        case .miniDiscCollector:
+            return miniDiscEdition.rawValue
         case .miniDiscObsidian:
             return 0
         }
@@ -238,12 +357,12 @@ public struct JogSkinSelection: Equatable, Sendable, Codable {
 
     public var displayName: String {
         switch family {
+        case .silverCarbon:
+            return "Silver Carbon · \(silverCarbonVariant.title)"
         case .silkFlow:
             return silkVariant.title
-        case .autoCluster:
-            return autoVariant.title
-        case .miniDiscNeon:
-            return "MiniDisc · \(miniDiscColor.title)"
+        case .miniDiscCollector:
+            return "MD · \(miniDiscEdition.title)"
         case .miniDiscObsidian:
             return "MiniDisc Obsidian"
         }
@@ -255,16 +374,16 @@ public struct JogSkinSelection: Equatable, Sendable, Codable {
 
     public var previewSwatchColor: Color {
         switch family {
+        case .silverCarbon:
+            return silverCarbonVariant == .silverCarbonCyan
+                ? Color(displayP3Hex: "#00D4FF")
+                : Color(displayP3Hex: "#FF1744")
         case .silkFlow:
             return silkVariant == .silkCrimson
                 ? Color(displayP3Hex: "#FF1744")
                 : Color(displayP3Hex: "#A200FF")
-        case .autoCluster:
-            return autoVariant == .autoEcoPro
-                ? Color(displayP3Hex: "#00C2FF")
-                : Color(displayP3Hex: "#FF1744")
-        case .miniDiscNeon:
-            return miniDiscColor.swatchColor
+        case .miniDiscCollector:
+            return miniDiscEdition.swatchColor
         case .miniDiscObsidian:
             return Color(srgbHex: "#1C1C1E")
         }
@@ -276,145 +395,113 @@ public struct JogSkinSelection: Equatable, Sendable, Codable {
 public enum JogSkinCatalog {
     /// Strictly 4 canonical families (`allFamilies.count == 4`).
     public static let allFamilies: [JogSkinFamily] = [
+        .silverCarbon,
         .silkFlow,
-        .autoCluster,
-        .miniDiscNeon,
+        .miniDiscCollector,
         .miniDiscObsidian
     ]
 
-    /// Strictly 7 neon MiniDisc colors (`allMiniDiscNeonColors.count == 7`).
-    public static let allMiniDiscNeonColors: [MiniDiscNeonColor] = MiniDiscNeonColor.allCases
+    /// Strictly 8 collector MiniDisc editions (`allMiniDiscCollectorEditions.count == 8`).
+    public static let allMiniDiscCollectorEditions: [MiniDiscCollectorEdition] = MiniDiscCollectorEdition.allCases
 
     /// Returns the canonical paired selection for Deck A or Deck B when selecting a family.
     public static func pairedSelection(
         for family: JogSkinFamily,
         deck: JogDeckSide,
-        miniDiscColorOverride: MiniDiscNeonColor? = nil
+        miniDiscEditionOverride: MiniDiscCollectorEdition? = nil
     ) -> JogSkinSelection {
+        let defaultCarbon: SilverCarbonVariant = (deck == .deckA) ? .silverCarbonCyan : .silverCarbonCrimson
         let defaultSilk: SilkFlowVariant = (deck == .deckA) ? .silkCrimson : .silkUltraviolet
-        let defaultAuto: AutoClusterVariant = (deck == .deckA) ? .autoEcoPro : .autoSport
-        let defaultNeon: MiniDiscNeonColor = miniDiscColorOverride
-            ?? ((deck == .deckA) ? .electricCyan : .hotPink)
+        let defaultCollector: MiniDiscCollectorEdition = miniDiscEditionOverride
+            ?? ((deck == .deckA) ? .cyberCyan : .rubyCrimson)
 
         return JogSkinSelection(
             family: family,
+            silverCarbonVariant: defaultCarbon,
             silkVariant: defaultSilk,
-            autoVariant: defaultAuto,
-            miniDiscColor: defaultNeon
+            miniDiscEdition: defaultCollector
         )
     }
 
-    /// Default initial setup: Silk Flow paired (`silkCrimson` on Deck A, `silkUltraviolet` on Deck B).
-    public static let defaultDeckA = pairedSelection(for: .silkFlow, deck: .deckA)
-    public static let defaultDeckB = pairedSelection(for: .silkFlow, deck: .deckB)
+    /// Flagship default setup: Silver Carbon Hardware paired (`silverCarbonCyan` Deck A, `silverCarbonCrimson` Deck B).
+    public static let defaultDeckA = pairedSelection(for: .silverCarbon, deck: .deckA)
+    public static let defaultDeckB = pairedSelection(for: .silverCarbon, deck: .deckB)
 
     /// Linear Display P3 material parameters and EDR multipliers for each skin.
     public static func palette(for selection: JogSkinSelection) -> JogSkinLinearP3Palette {
         switch selection.family {
+        case .silverCarbon:
+            switch selection.silverCarbonVariant {
+            case .silverCarbonCyan:
+                // Matte carbon weave + brushed silver alloy platter + Electric Ice-Cyan Display P3 ring
+                return JogSkinLinearP3Palette(
+                    primaryColorP3: SIMD4<Float>(0.026, 0.032, 0.042, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.70, 0.74, 0.79, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(0.00, 0.80, 1.00, 1.0),
+                    edrMultiplier: 2.05
+                )
+            case .silverCarbonCrimson:
+                // Matte carbon weave + cool silver alloy platter + Vivid Crimson Display P3 ring
+                return JogSkinLinearP3Palette(
+                    primaryColorP3: SIMD4<Float>(0.030, 0.024, 0.028, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.72, 0.73, 0.76, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(1.00, 0.04, 0.16, 1.0),
+                    edrMultiplier: 2.10
+                )
+            }
+
         case .silkFlow:
             switch selection.silkVariant {
             case .silkCrimson:
-                // Ruby-fire silk primary + warm crimson secondary + electric cyan Deck A hub accent
+                // +30% Display P3 ruby-crimson silk + electric ice-cyan Deck A center accent
                 return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(0.92, 0.03, 0.14, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.36, 0.01, 0.05, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(0.00, 0.68, 1.00, 1.0),
-                    edrMultiplier: 1.85
-                )
-            case .silkUltraviolet:
-                // Electric ultraviolet-magenta silk primary + deep violet secondary + vivid orange Deck B hub accent
-                return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(0.58, 0.02, 0.96, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.18, 0.01, 0.34, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(1.00, 0.34, 0.02, 1.0),
-                    edrMultiplier: 1.90
-                )
-            }
-
-        case .autoCluster:
-            switch selection.autoVariant {
-            case .autoEcoPro:
-                // Matte carbon dial base + dark gunmetal bezel + Electric Ice-Cyan speedometer accent
-                return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(0.028, 0.034, 0.044, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.075, 0.095, 0.118, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(0.00, 0.72, 1.00, 1.0),
-                    edrMultiplier: 1.95
-                )
-            case .autoSport:
-                // Deep carbon dial base + anodized graphite ring + Crimson Red tachometer / redline accent
-                return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(0.032, 0.024, 0.028, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.095, 0.055, 0.062, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(1.00, 0.04, 0.16, 1.0),
+                    primaryColorP3: SIMD4<Float>(1.00, 0.02, 0.15, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.42, 0.008, 0.06, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(0.00, 0.78, 1.00, 1.0),
                     edrMultiplier: 2.05
                 )
+            case .silkUltraviolet:
+                // +30% Display P3 electric ultraviolet silk + vivid tangerine Deck B center accent
+                return JogSkinLinearP3Palette(
+                    primaryColorP3: SIMD4<Float>(0.68, 0.015, 1.00, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.24, 0.008, 0.44, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(1.00, 0.36, 0.01, 1.0),
+                    edrMultiplier: 2.10
+                )
             }
 
-        case .miniDiscNeon:
-            return miniDiscNeonPalette(for: selection.miniDiscColor)
+        case .miniDiscCollector:
+            let edition = selection.miniDiscEdition
+            // Pack shellOpacity into primary.w and edrBoost into secondary.w to preserve 96-byte uniform layout.
+            return JogSkinLinearP3Palette(
+                primaryColorP3: SIMD4<Float>(
+                    edition.shellColorP3.x,
+                    edition.shellColorP3.y,
+                    edition.shellColorP3.z,
+                    edition.shellOpacity
+                ),
+                secondaryColorP3: SIMD4<Float>(
+                    edition.discTintP3.x,
+                    edition.discTintP3.y,
+                    edition.discTintP3.z,
+                    edition.edrBoost
+                ),
+                emissiveAccentP3: SIMD4<Float>(
+                    edition.emissiveAccentP3.x,
+                    edition.emissiveAccentP3.y,
+                    edition.emissiveAccentP3.z,
+                    1.0
+                ),
+                edrMultiplier: edition.edrBoost
+            )
 
         case .miniDiscObsidian:
-            // Smoked translucent charcoal body + black metal shutter + cool monochrome steel accent (zero rainbow)
+            // Strictly monochrome smoky-black shell + matte black shutter + mirror-brushed steel (zero chroma)
             return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(0.042, 0.044, 0.048, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.24, 0.25, 0.27, 1.0),
-                emissiveAccentP3: SIMD4<Float>(0.88, 0.90, 0.94, 1.0),
+                primaryColorP3: SIMD4<Float>(0.036, 0.036, 0.036, 1.0),
+                secondaryColorP3: SIMD4<Float>(0.26, 0.26, 0.26, 1.0),
+                emissiveAccentP3: SIMD4<Float>(0.90, 0.90, 0.90, 1.0),
                 edrMultiplier: 1.35
-            )
-        }
-    }
-
-    private static func miniDiscNeonPalette(for color: MiniDiscNeonColor) -> JogSkinLinearP3Palette {
-        switch color {
-        case .hotPink:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(1.00, 0.04, 0.42, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.42, 0.02, 0.22, 1.0),
-                emissiveAccentP3: SIMD4<Float>(1.00, 0.14, 0.62, 1.0),
-                edrMultiplier: 2.05
-            )
-        case .electricCyan:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(0.00, 0.78, 1.00, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.02, 0.24, 0.42, 1.0),
-                emissiveAccentP3: SIMD4<Float>(0.05, 0.92, 1.00, 1.0),
-                edrMultiplier: 2.00
-            )
-        case .acidEmerald:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(0.02, 0.92, 0.34, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.01, 0.28, 0.12, 1.0),
-                emissiveAccentP3: SIMD4<Float>(0.10, 1.00, 0.46, 1.0),
-                edrMultiplier: 2.00
-            )
-        case .ultravioletPurple:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(0.54, 0.03, 1.00, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.16, 0.01, 0.38, 1.0),
-                emissiveAccentP3: SIMD4<Float>(0.72, 0.16, 1.00, 1.0),
-                edrMultiplier: 2.05
-            )
-        case .solarYellow:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(1.00, 0.84, 0.02, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.44, 0.30, 0.01, 1.0),
-                emissiveAccentP3: SIMD4<Float>(1.00, 0.94, 0.14, 1.0),
-                edrMultiplier: 1.95
-            )
-        case .crimsonRed:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(1.00, 0.04, 0.14, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.40, 0.01, 0.05, 1.0),
-                emissiveAccentP3: SIMD4<Float>(1.00, 0.12, 0.22, 1.0),
-                edrMultiplier: 2.05
-            )
-        case .tangerineOrange:
-            return JogSkinLinearP3Palette(
-                primaryColorP3: SIMD4<Float>(1.00, 0.28, 0.01, 1.0),
-                secondaryColorP3: SIMD4<Float>(0.44, 0.10, 0.01, 1.0),
-                emissiveAccentP3: SIMD4<Float>(1.00, 0.44, 0.05, 1.0),
-                edrMultiplier: 2.00
             )
         }
     }

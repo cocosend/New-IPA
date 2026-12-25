@@ -15,8 +15,8 @@ public enum JogSkinTargetScope: String, CaseIterable, Identifiable, Sendable, Eq
 /// Architecturally holds ZERO references or access to `AppShellThemeStore` or `AppShellThemeVariant`.
 @MainActor
 public final class JogSkinSelectionStore: ObservableObject {
-    private static let deckAStorageKey = "artss.jogSkin.deckA.v2"
-    private static let deckBStorageKey = "artss.jogSkin.deckB.v2"
+    private static let deckAStorageKey = "artss.jogSkin.deckA.v3"
+    private static let deckBStorageKey = "artss.jogSkin.deckB.v3"
 
     @Published public var targetScope: JogSkinTargetScope = .both
     @Published public private(set) var deckASkin: JogSkinSelection
@@ -43,14 +43,27 @@ public final class JogSkinSelectionStore: ObservableObject {
             deckASkin = JogSkinCatalog.pairedSelection(
                 for: family,
                 deck: .deckA,
-                miniDiscColorOverride: (family == .miniDiscNeon) ? deckASkin.miniDiscColor : nil
+                miniDiscEditionOverride: (family == .miniDiscCollector) ? deckASkin.miniDiscEdition : nil
             )
         case .deckB:
             deckBSkin = JogSkinCatalog.pairedSelection(
                 for: family,
                 deck: .deckB,
-                miniDiscColorOverride: (family == .miniDiscNeon) ? deckBSkin.miniDiscColor : nil
+                miniDiscEditionOverride: (family == .miniDiscCollector) ? deckBSkin.miniDiscEdition : nil
             )
+        }
+        persist()
+    }
+
+    public func selectSilverCarbonVariant(_ variant: SilverCarbonVariant) {
+        switch targetScope {
+        case .both:
+            deckASkin = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: variant)
+            deckBSkin = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: variant)
+        case .deckA:
+            deckASkin = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: variant)
+        case .deckB:
+            deckBSkin = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: variant)
         }
         persist()
     }
@@ -68,28 +81,15 @@ public final class JogSkinSelectionStore: ObservableObject {
         persist()
     }
 
-    public func selectAutoVariant(_ variant: AutoClusterVariant) {
+    public func selectMiniDiscCollectorEdition(_ edition: MiniDiscCollectorEdition) {
         switch targetScope {
         case .both:
-            deckASkin = JogSkinSelection(family: .autoCluster, autoVariant: variant)
-            deckBSkin = JogSkinSelection(family: .autoCluster, autoVariant: variant)
+            deckASkin = JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition)
+            deckBSkin = JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition)
         case .deckA:
-            deckASkin = JogSkinSelection(family: .autoCluster, autoVariant: variant)
+            deckASkin = JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition)
         case .deckB:
-            deckBSkin = JogSkinSelection(family: .autoCluster, autoVariant: variant)
-        }
-        persist()
-    }
-
-    public func selectMiniDiscNeonColor(_ color: MiniDiscNeonColor) {
-        switch targetScope {
-        case .both:
-            deckASkin = JogSkinSelection(family: .miniDiscNeon, miniDiscColor: color)
-            deckBSkin = JogSkinSelection(family: .miniDiscNeon, miniDiscColor: color)
-        case .deckA:
-            deckASkin = JogSkinSelection(family: .miniDiscNeon, miniDiscColor: color)
-        case .deckB:
-            deckBSkin = JogSkinSelection(family: .miniDiscNeon, miniDiscColor: color)
+            deckBSkin = JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: edition)
         }
         persist()
     }
@@ -114,14 +114,14 @@ public final class JogSkinSelectionStore: ObservableObject {
         }
     }
 
-    public var isMiniDiscNeonActiveInScope: Bool {
+    public var isMiniDiscCollectorActiveInScope: Bool {
         switch targetScope {
         case .deckA:
-            return deckASkin.family == .miniDiscNeon
+            return deckASkin.family == .miniDiscCollector
         case .deckB:
-            return deckBSkin.family == .miniDiscNeon
+            return deckBSkin.family == .miniDiscCollector
         case .both:
-            return deckASkin.family == .miniDiscNeon || deckBSkin.family == .miniDiscNeon
+            return deckASkin.family == .miniDiscCollector || deckBSkin.family == .miniDiscCollector
         }
     }
 
@@ -147,9 +147,15 @@ public final class JogSkinSelectionStore: ObservableObject {
 /// Zero access to outer `AppShellTheme` state.
 public struct JogSkinSelectorView: View {
     @ObservedObject private var jogSkinStore: JogSkinSelectionStore
+    @ObservedObject private var coverTextureStore: DeckCoverTextureStore
+    @State private var activeCoverPickerDeck: JogDeckSide?
 
-    public init(jogSkinStore: JogSkinSelectionStore) {
+    public init(
+        jogSkinStore: JogSkinSelectionStore,
+        coverTextureStore: DeckCoverTextureStore = .shared
+    ) {
         self.jogSkinStore = jogSkinStore
+        self.coverTextureStore = coverTextureStore
     }
 
     public var body: some View {
@@ -166,6 +172,7 @@ public struct JogSkinSelectorView: View {
 
                 targetScopeSelector
                 activeDeckSummaryRow
+                deckCoversSection
 
                 VStack(spacing: 10) {
                     ForEach(JogSkinCatalog.allFamilies) { family in
@@ -177,6 +184,18 @@ public struct JogSkinSelectorView: View {
         }
         .scrollContentBackground(.hidden)
         .background(AppShellDesignTokens.canvasPrimary)
+        .sheet(item: $activeCoverPickerDeck) { deck in
+            DeckCoverPickerView(
+                deckSide: deck,
+                onImagePicked: { image in
+                    coverTextureStore.setCover(image, for: deck)
+                },
+                onDismiss: {
+                    activeCoverPickerDeck = nil
+                }
+            )
+            .ignoresSafeArea()
+        }
     }
 
     private var targetScopeSelector: some View {
@@ -230,6 +249,10 @@ public struct JogSkinSelectorView: View {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(selection.previewSwatchColor)
                 .frame(width: 8, height: 8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: 0.5)
+                )
             Text("\(label): \(selection.displayName)")
                 .font(AppShellTypography.technicalCaption)
                 .foregroundColor(AppShellDesignTokens.inkPrimary)
@@ -243,6 +266,146 @@ public struct JogSkinSelectorView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: AppShellDesignTokens.hairlineWidth)
         )
+    }
+
+    private var deckCoversSection: some View {
+        let hasAnyCover = coverTextureStore.hasCoverA || coverTextureStore.hasCoverB
+        let deckAActiveDot = Color(.displayP3, red: 0.04, green: 0.80, blue: 1.00, opacity: 1.0)
+        let deckBActiveDot = Color(.displayP3, red: 0.98, green: 0.10, blue: 0.20, opacity: 1.0)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("ОБЛОЖКИ ДЕК")
+                    .font(AppShellTypography.sectionLabel)
+                    .foregroundColor(AppShellDesignTokens.inkSecondary)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    coverTextureStore.clearAllCovers()
+                } label: {
+                    Text("СБРОС")
+                        .font(AppShellTypography.sectionLabel)
+                        .foregroundColor(
+                            hasAnyCover
+                                ? AppShellDesignTokens.inkPrimary
+                                : AppShellDesignTokens.inkSecondary.opacity(0.45)
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(AppShellDesignTokens.surfaceElevated)
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: AppShellDesignTokens.hairlineWidth)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasAnyCover)
+            }
+
+            HStack(spacing: 8) {
+                coverPickerButton(
+                    title: "+ ФОТО A",
+                    isLoaded: coverTextureStore.hasCoverA,
+                    dotColor: deckAActiveDot
+                ) {
+                    activeCoverPickerDeck = .deckA
+                }
+
+                coverPickerButton(
+                    title: "+ ФОТО B",
+                    isLoaded: coverTextureStore.hasCoverB,
+                    dotColor: deckBActiveDot
+                ) {
+                    activeCoverPickerDeck = .deckB
+                }
+            }
+
+            HStack(spacing: 4) {
+                ForEach(DeckCoverTintMode.allCases) { mode in
+                    let active = coverTextureStore.tintMode == mode
+                    Button {
+                        coverTextureStore.tintMode = mode
+                    } label: {
+                        Text(mode.title)
+                            .font(AppShellTypography.segmentLabel)
+                            .foregroundColor(
+                                active
+                                    ? AppShellDesignTokens.surfacePillActiveInk
+                                    : AppShellDesignTokens.inkPrimary
+                            )
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        active
+                                            ? AppShellDesignTokens.surfacePillActive
+                                            : AppShellDesignTokens.surfaceElevated
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(
+                Capsule()
+                    .fill(AppShellDesignTokens.surfaceElevated)
+            )
+            .overlay(
+                Capsule()
+                    .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: AppShellDesignTokens.hairlineWidth)
+            )
+        }
+        .padding(14)
+        .background(AppShellDesignTokens.canvasPrimary)
+        .overlay(
+            RoundedRectangle(cornerRadius: AppShellDesignTokens.cardCornerRadius, style: .continuous)
+                .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: AppShellDesignTokens.hairlineWidth)
+        )
+    }
+
+    private func coverPickerButton(
+        title: String,
+        isLoaded: Bool,
+        dotColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isLoaded {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                } else {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(AppShellDesignTokens.inkPrimary)
+                }
+
+                Text(title)
+                    .font(AppShellTypography.segmentLabel)
+                    .foregroundColor(AppShellDesignTokens.inkPrimary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppShellDesignTokens.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        isLoaded ? AppShellDesignTokens.inkPrimary : AppShellDesignTokens.hairlineStroke,
+                        lineWidth: isLoaded ? 1.0 : AppShellDesignTokens.hairlineWidth
+                    )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func familyCard(for family: JogSkinFamily) -> some View {
@@ -315,18 +478,18 @@ public struct JogSkinSelectorView: View {
             }
             .buttonStyle(.plain)
 
-            // Compact 7-color dot strip strictly for MiniDisc Neon Prism
-            if family == .miniDiscNeon && jogSkinStore.isMiniDiscNeonActiveInScope {
-                miniDiscColorDotStrip
+            // Compact 1-row strip of 8 collector MiniDisc crystal swatches
+            if family == .miniDiscCollector && jogSkinStore.isMiniDiscCollectorActiveInScope {
+                miniDiscCollectorCrystalStrip
             }
 
             // Individual deck variant toggle when scope is A or B
-            if family == .silkFlow && isSelected && jogSkinStore.targetScope != .both {
-                silkVariantStrip
+            if family == .silverCarbon && isSelected && jogSkinStore.targetScope != .both {
+                silverCarbonVariantStrip
             }
 
-            if family == .autoCluster && isSelected && jogSkinStore.targetScope != .both {
-                autoVariantStrip
+            if family == .silkFlow && isSelected && jogSkinStore.targetScope != .both {
+                silkVariantStrip
             }
         }
         .padding(14)
@@ -340,55 +503,67 @@ public struct JogSkinSelectorView: View {
         )
     }
 
-    private var miniDiscColorDotStrip: some View {
-        let activeColor = jogSkinStore.activeScopeSelection.miniDiscColor
+    private var miniDiscCollectorCrystalStrip: some View {
+        let activeEdition = jogSkinStore.activeScopeSelection.miniDiscEdition
 
-        return HStack(spacing: 10) {
-            ForEach(JogSkinCatalog.allMiniDiscNeonColors) { neonColor in
-                let selected = activeColor == neonColor
-                Button {
-                    jogSkinStore.selectMiniDiscNeonColor(neonColor)
-                } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(neonColor.swatchColor)
-                            .frame(width: 22, height: 22)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .stroke(
-                                        selected ? AppShellDesignTokens.inkPrimary : AppShellDesignTokens.hairlineStroke,
-                                        lineWidth: selected ? 2.0 : AppShellDesignTokens.hairlineWidth
-                                    )
-                            )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(JogSkinCatalog.allMiniDiscCollectorEditions) { edition in
+                    let selected = activeEdition == edition
+                    Button {
+                        jogSkinStore.selectMiniDiscCollectorEdition(edition)
+                    } label: {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(edition.swatchColor)
+                                .frame(width: 24, height: 24)
+                                .overlay(
+                                    // Subtle crystal facet sheen
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Color.white.opacity(0.65), lineWidth: 1.0)
+                                        .padding(1)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(
+                                            selected ? AppShellDesignTokens.inkPrimary : AppShellDesignTokens.hairlineStroke,
+                                            lineWidth: selected ? 1.5 : AppShellDesignTokens.hairlineWidth
+                                        )
+                                )
+                        }
+                        .padding(2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(AppShellDesignTokens.canvasPrimary)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(
+                                    selected ? AppShellDesignTokens.inkPrimary : Color.clear,
+                                    lineWidth: 1.2
+                                )
+                        )
                     }
-                    .padding(3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AppShellDesignTokens.canvasPrimary)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(
-                                selected ? AppShellDesignTokens.inkPrimary : Color.clear,
-                                lineWidth: 1.0
-                            )
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(edition.title)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(neonColor.title)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+
+            Text("ИЗДАНИЕ: \(activeEdition.title.uppercased())")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(AppShellDesignTokens.inkSecondary)
         }
         .padding(.top, 2)
     }
 
-    private var silkVariantStrip: some View {
-        let current = jogSkinStore.activeScopeSelection.silkVariant
+    private var silverCarbonVariantStrip: some View {
+        let current = jogSkinStore.activeScopeSelection.silverCarbonVariant
         return HStack(spacing: 6) {
-            ForEach(SilkFlowVariant.allCases) { variant in
+            ForEach(SilverCarbonVariant.allCases) { variant in
                 let active = current == variant
                 Button {
-                    jogSkinStore.selectSilkVariant(variant)
+                    jogSkinStore.selectSilverCarbonVariant(variant)
                 } label: {
                     Text(variant.title)
                         .font(AppShellTypography.technicalCaption)
@@ -414,13 +589,13 @@ public struct JogSkinSelectorView: View {
         }
     }
 
-    private var autoVariantStrip: some View {
-        let current = jogSkinStore.activeScopeSelection.autoVariant
+    private var silkVariantStrip: some View {
+        let current = jogSkinStore.activeScopeSelection.silkVariant
         return HStack(spacing: 6) {
-            ForEach(AutoClusterVariant.allCases) { variant in
+            ForEach(SilkFlowVariant.allCases) { variant in
                 let active = current == variant
                 Button {
-                    jogSkinStore.selectAutoVariant(variant)
+                    jogSkinStore.selectSilkVariant(variant)
                 } label: {
                     Text(variant.title)
                         .font(AppShellTypography.technicalCaption)

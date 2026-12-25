@@ -59,6 +59,7 @@ public enum AppShellDesignTokens {
     // Opaque Pure White Surfaces
     public static let canvasPrimaryHex = "#FFFFFF"
     public static let surfaceElevatedHex = "#FAFAFA"
+    public static let surfacePressedHex = "#F2F2F7"
     public static let surfacePillActiveHex = "#0A0A0C"
     public static let hairlineStrokeHex = "#E5E5EA"
     public static let inkPrimaryHex = "#0A0A0C"
@@ -69,9 +70,16 @@ public enum AppShellDesignTokens {
     public static let accentDeckBCrimsonHex = "#FF1744"
     public static let accentDeckBVioletHex = "#A200FF"
 
+    // Display P3 Performance Pad LED Strip Accents
+    public static let accentCueHex = "#FF9500"
+    public static let accentLoopHex = "#00C853"
+    public static let accentBeatJumpHex = "#00B0FF"
+    public static let accentFxHex = "#9D00FF"
+
     // SwiftUI Colors (opacity 1.0 enforced)
     public static let canvasPrimary = Color.white.opacity(1.0)
     public static let surfaceElevated = Color(srgbHex: surfaceElevatedHex)
+    public static let surfacePressed = Color(srgbHex: surfacePressedHex)
     public static let surfacePillActive = Color(srgbHex: surfacePillActiveHex)
     public static let surfacePillActiveInk = Color.white.opacity(1.0)
     public static let hairlineStroke = Color(srgbHex: hairlineStrokeHex)
@@ -85,6 +93,12 @@ public enum AppShellDesignTokens {
     /// Display P3 Electric Violet (`#A200FF` in `.displayP3`)
     public static let accentDeckBViolet = Color(displayP3Hex: accentDeckBVioletHex)
 
+    /// Display P3 Performance Pad Accents (Hot Cue / Auto Loop / Beat Jump / FX Macro)
+    public static let accentCue = Color(displayP3Hex: accentCueHex)
+    public static let accentLoop = Color(displayP3Hex: accentLoopHex)
+    public static let accentBeatJump = Color(displayP3Hex: accentBeatJumpHex)
+    public static let accentFx = Color(displayP3Hex: accentFxHex)
+
     // Display P3 RGB Waveform Frequency Bands (High-contrast on #FFFFFF)
     public static let waveformLowP3 = Color(displayP3Hex: "#FF1744")
     public static let waveformMidP3 = Color(displayP3Hex: "#A200FF")
@@ -93,12 +107,17 @@ public enum AppShellDesignTokens {
     // UIKit Colors (strictly opaque)
     public static let uiCanvasPrimary = UIColor.white
     public static let uiSurfaceElevated = UIColor(hex: surfaceElevatedHex)
+    public static let uiSurfacePressed = UIColor(hex: surfacePressedHex)
     public static let uiHairlineStroke = UIColor(hex: hairlineStrokeHex)
     public static let uiInkPrimary = UIColor(hex: inkPrimaryHex)
     public static let uiInkSecondary = UIColor(hex: inkSecondaryHex)
     public static let uiAccentDeckA = UIColor(hex: accentDeckAHex, displayP3: true)
     public static let uiAccentDeckB = UIColor(hex: accentDeckBCrimsonHex, displayP3: true)
     public static let uiAccentDeckBViolet = UIColor(hex: accentDeckBVioletHex, displayP3: true)
+    public static let uiAccentCue = UIColor(hex: accentCueHex, displayP3: true)
+    public static let uiAccentLoop = UIColor(hex: accentLoopHex, displayP3: true)
+    public static let uiAccentBeatJump = UIColor(hex: accentBeatJumpHex, displayP3: true)
+    public static let uiAccentFx = UIColor(hex: accentFxHex, displayP3: true)
 
     // Geometry
     public static let hairlineWidth: CGFloat = 0.5

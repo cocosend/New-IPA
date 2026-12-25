@@ -89,6 +89,34 @@ void artss_deck_request_seek(
     double targetSample
 );
 
+/// Atomically configures a seamless sample-accurate auto loop `[startSample, startSample + lengthSamples)`.
+void artss_deck_set_loop(
+    ArtssLockFreeAudioDeck * _Nonnull deck,
+    bool enabled,
+    double startSample,
+    double lengthSamples
+);
+
+/// Atomically requests a relative sample jump (Beat Jump) with a 64-sample cosine de-click ramp.
+void artss_deck_jump_samples(
+    ArtssLockFreeAudioDeck * _Nonnull deck,
+    double deltaSamples
+);
+
+/// Atomically sets the bipolar deck tone filter (`-1.0` = LPF, `0.0` = bypass, `+1.0` = HPF).
+void artss_deck_set_tone_filter(
+    ArtssLockFreeAudioDeck * _Nonnull deck,
+    float filterNormalized
+);
+
+/// Atomically sets 3-band DJ isolator/EQ linear gains (`[0.0, 2.0]`, unity `1.0`).
+void artss_deck_set_eq_gains(
+    ArtssLockFreeAudioDeck * _Nonnull deck,
+    float lowGain,
+    float midGain,
+    float highGain
+);
+
 // MARK: - Lock-Free Telemetry Read (Metal Render / UI Thread)
 
 /// Reads the latest audio-thread telemetry snapshot without blocking the audio thread.

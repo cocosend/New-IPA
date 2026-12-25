@@ -92,6 +92,8 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     private var isInterrupted: Bool = false
     private var isTornDown: Bool = false
     private var _routeChangeReconfigurationCount: Int = 0
+    private var crossfaderGainA: Float = 1.0
+    private var crossfaderGainB: Float = 1.0
 
     /// Deterministic count of completed `routeChangeNotification` reconfigurations (read safely via controlQueue).
     public var routeChangeReconfigurationCount: Int {
@@ -188,10 +190,12 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
         for deck: JogDeckSide,
         gain: Float = 1.0
     ) {
+        let xfGain = (deck == .deckA) ? crossfaderGainA : crossfaderGainB
+        let effectiveGain = min(max(gain * xfGain, 0.0), 1.5)
         let cmd = ArtssAudioInputCommand(
             targetRate: snapshot.effectivePlaybackRate,
             targetPlatterAngle: snapshot.platterAngle,
-            gain: gain,
+            gain: effectiveGain,
             isPlaying: snapshot.isPlaying ? 1 : 0,
             isScratching: snapshot.isScratching ? 1 : 0,
             isTouching: snapshot.isTouching ? 1 : 0
@@ -207,6 +211,54 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     /// Atomically requests a playhead seek with automatic 64-sample cosine de-click crossfade.
     public func requestSeek(samplePosition: Double, for deck: JogDeckSide) {
         artss_deck_request_seek(deckPointer(for: deck), samplePosition)
+    }
+
+    /// Reads the current lock-free playhead sample position for Hot Cue capture & Auto Loop anchoring.
+    public func currentPlayheadSample(for deck: JogDeckSide) -> Double {
+        var telemetry = ArtssAudioDeckTelemetry()
+        guard artss_deck_read_telemetry(deckPointer(for: deck), &telemetry),
+              telemetry.playheadSample.isFinite else {
+            return 0.0
+        }
+        return telemetry.playheadSample
+    }
+
+    /// Reads the active source PCM sample rate for sample-accurate beat length conversion.
+    public func currentBufferSampleRate(for deck: JogDeckSide) -> Double {
+        var telemetry = ArtssAudioDeckTelemetry()
+        guard artss_deck_read_telemetry(deckPointer(for: deck), &telemetry),
+              telemetry.bufferSampleRate > 8000.0 else {
+            return max(activeSampleRate, 48000.0)
+        }
+        return telemetry.bufferSampleRate
+    }
+
+    /// Atomically engages or disengages a seamless Auto Loop on the target deck.
+    public func setLoop(enabled: Bool, startSample: Double, lengthSamples: Double, for deck: JogDeckSide) {
+        artss_deck_set_loop(deckPointer(for: deck), enabled, startSample, lengthSamples)
+    }
+
+    /// Atomically jumps playhead forward or backward by `deltaSamples` with a 64-sample de-click ramp.
+    public func jumpSamples(_ deltaSamples: Double, for deck: JogDeckSide) {
+        artss_deck_jump_samples(deckPointer(for: deck), deltaSamples)
+    }
+
+    /// Atomically updates the bipolar deck tone filter (`-1.0` = LPF, `0.0` = bypass, `+1.0` = HPF).
+    public func setToneFilter(_ normalized: Float, for deck: JogDeckSide) {
+        let clamped = min(max(normalized.isFinite ? normalized : 0.0, -1.0), 1.0)
+        artss_deck_set_tone_filter(deckPointer(for: deck), clamped)
+    }
+
+    /// Atomically updates 3-band DJ EQ gains (`[0.0, 2.0]`, unity `1.0`).
+    public func setEQGains(low: Float, mid: Float, high: Float, for deck: JogDeckSide) {
+        artss_deck_set_eq_gains(deckPointer(for: deck), low, mid, high)
+    }
+
+    /// Updates club crossfader curve (`0.0` = full Deck A, `0.5` = 1.0/1.0 unity both, `1.0` = full Deck B).
+    public func setCrossfaderPosition(_ position: Float) {
+        let x = min(max(position.isFinite ? position : 0.5, 0.0), 1.0)
+        crossfaderGainA = min(1.0, (1.0 - x) * 2.0)
+        crossfaderGainB = min(1.0, x * 2.0)
     }
 
     // MARK: - Phase Synchronization & Zero-Allocation Metal Telemetry

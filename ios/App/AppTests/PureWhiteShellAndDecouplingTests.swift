@@ -114,11 +114,11 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         }
     }
 
-    // MARK: - 3. Catalog Count (4 Families, 7 MiniDisc Colors) & Strict Decoupling
+    // MARK: - 3. Catalog Count (4 Families, 8 MiniDisc Collector Editions) & Strict Decoupling
 
     func testCatalogCountsAndStrictShellVsJogDecoupling() {
         XCTAssertEqual(JogSkinCatalog.allFamilies.count, 4, "Catalog must contain strictly 4 canonical jog families")
-        XCTAssertEqual(MiniDiscNeonColor.allCases.count, 7, "MiniDiscNeon must expose strictly 7 neon colors")
+        XCTAssertEqual(MiniDiscCollectorEdition.allCases.count, 8, "MiniDiscCollector must expose strictly 8 editions")
 
         let suiteName = "com.artss.tests.decoupling"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
@@ -130,7 +130,7 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         shellStore.select(.pureWhiteTechnicalGrid)
         let lockedShellVariant = shellStore.activeVariant
 
-        // Cycle every jog family & all 7 MiniDisc neon colors across all scopes
+        // Cycle every jog family & all 8 MiniDiscCollector editions across all scopes
         for scope in JogSkinTargetScope.allCases {
             jogStore.targetScope = scope
             for family in JogSkinCatalog.allFamilies {
@@ -138,10 +138,107 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
                 XCTAssertEqual(shellStore.activeVariant, lockedShellVariant, "Changing JogSkin family must NEVER mutate AppShellThemeStore")
                 XCTAssertEqual(AppShellDesignTokens.canvasPrimaryHex, "#FFFFFF")
             }
-            for color in MiniDiscNeonColor.allCases {
-                jogStore.selectMiniDiscNeonColor(color)
-                XCTAssertEqual(shellStore.activeVariant, lockedShellVariant, "Changing MiniDisc neon color must NEVER mutate AppShellThemeStore")
+            for edition in MiniDiscCollectorEdition.allCases {
+                jogStore.selectMiniDiscCollectorEdition(edition)
+                XCTAssertEqual(shellStore.activeVariant, lockedShellVariant, "Changing MiniDiscCollector edition must NEVER mutate AppShellThemeStore")
             }
+        }
+    }
+
+    // MARK: - 4. iPad Pro (.regular) Console & Tactile Performance Pads Pure White Audit
+
+    func testIPadRegularLayoutAndPerformancePadsStayPureWhite() {
+        XCTAssertEqual(PerformancePadMode.allCases.count, 4, "Performance Pads must expose strictly 4 canonical modes")
+        XCTAssertEqual(AutoLoopPadSpec.all.count, 8, "Auto Loop bank must expose strictly 8 pads (1/8..8B + EXIT)")
+        XCTAssertEqual(BeatJumpPadSpec.all.count, 8, "Beat Jump bank must expose strictly 8 pads (-8B..+8B)")
+        XCTAssertEqual(PerformanceMacroAction.allCases.count, 8, "FX/Macro bank must expose strictly 8 pads")
+        XCTAssertEqual(AppShellDesignTokens.canvasPrimaryHex, "#FFFFFF")
+        XCTAssertEqual(AppShellDesignTokens.surfacePressedHex, "#F2F2F7")
+
+        let hostController = PureWhiteShellHostingController()
+        let ipadBounds = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let window = UIWindow(frame: ipadBounds)
+        AppShellAppearance.enforcePureWhiteWindow(window)
+
+        let regularParent = UIViewController()
+        regularParent.overrideUserInterfaceStyle = .light
+        regularParent.view.backgroundColor = .white
+        regularParent.view.frame = ipadBounds
+        regularParent.addChild(hostController)
+        regularParent.view.addSubview(hostController.view)
+        hostController.view.frame = ipadBounds
+        regularParent.setOverrideTraitCollection(
+            UITraitCollection(horizontalSizeClass: .regular),
+            forChild: hostController
+        )
+        hostController.didMove(toParent: regularParent)
+
+        window.rootViewController = regularParent
+        window.makeKeyAndVisible()
+        regularParent.view.setNeedsLayout()
+        regularParent.view.layoutIfNeeded()
+        hostController.view.setNeedsLayout()
+        hostController.view.layoutIfNeeded()
+
+        XCTAssertEqual(hostController.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(hostController.traitCollection.horizontalSizeClass, .regular)
+        assertCanvasMarginsPureWhite(in: hostController.view, context: "StudioShell iPad .regular [Light]")
+        XCTAssertEqual(
+            findViews(ofType: UIVisualEffectView.self, in: hostController.view).count,
+            0,
+            "iPad .regular console must contain 0 UIVisualEffectView instances"
+        )
+
+        // Force Dark Mode on parent container and verify iPad .regular layout stays locked to Pure White #FFFFFF
+        regularParent.overrideUserInterfaceStyle = .dark
+        regularParent.view.setNeedsLayout()
+        regularParent.view.layoutIfNeeded()
+        hostController.view.setNeedsLayout()
+        hostController.view.layoutIfNeeded()
+
+        XCTAssertEqual(hostController.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(hostController.traitCollection.userInterfaceStyle, .light)
+        assertCanvasMarginsPureWhite(in: hostController.view, context: "StudioShell iPad .regular [Forced Dark Parent]")
+        XCTAssertEqual(
+            findViews(ofType: UIVisualEffectView.self, in: hostController.view).count,
+            0,
+            "iPad .regular console under forced dark parent must contain 0 UIVisualEffectView instances"
+        )
+
+        // Verify standalone PerformancePadBankView across all 4 modes has 0 UIVisualEffectView
+        for mode in PerformancePadMode.allCases {
+            var state = DeckPerformancePadState()
+            state.mode = mode
+            state.hotCues[0] = 44_100.0
+            state.activeLoopIndex = 3
+            let bankView = PerformancePadBankView(
+                deckSide: .deckA,
+                state: state,
+                compactHeight: false,
+                onSelectMode: { _ in },
+                onHotCueTap: { _ in },
+                onHotCueClear: { _ in },
+                onAutoLoopTap: { _ in },
+                onBeatJumpTap: { _ in },
+                onMacroTap: { _ in }
+            )
+            .frame(width: 360, height: 180)
+            .background(Color.white)
+
+            let hosting = UIHostingController(rootView: bankView)
+            hosting.overrideUserInterfaceStyle = .light
+            hosting.view.backgroundColor = .white
+            hosting.view.isOpaque = true
+            hosting.view.frame = CGRect(x: 0, y: 0, width: 360, height: 180)
+            hosting.view.setNeedsLayout()
+            hosting.view.layoutIfNeeded()
+
+            XCTAssertEqual(
+                findViews(ofType: UIVisualEffectView.self, in: hosting.view).count,
+                0,
+                "PerformancePadBankView(\(mode.rawValue)) must contain 0 UIVisualEffectView instances"
+            )
+            assertCanvasMarginsPureWhite(in: hosting.view, context: "PerformancePadBankView [\(mode.rawValue)]")
         }
     }
 
