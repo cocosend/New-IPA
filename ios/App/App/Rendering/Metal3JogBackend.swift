@@ -104,11 +104,7 @@ public final class Metal3JogBackend: JogRenderBackend {
         commandBuffer.addCompletedHandler { _ in
             onCompleted()
         }
-        if packet.targetPresentationTimestamp.isFinite, packet.targetPresentationTimestamp > 0 {
-            commandBuffer.present(drawable, atTime: packet.targetPresentationTimestamp)
-        } else {
-            commandBuffer.present(drawable)
-        }
+        commandBuffer.present(drawable)
         commandBuffer.commit()
         return true
     }
