@@ -315,7 +315,7 @@ open class MainViewController: CAPBridgeViewController {
         let zoneStr: String
         switch snapshot.activeZone {
         case .vinylScratch: zoneStr = "vinyl"
-        case .outerRimPitchBend: zoneStr = "rim"
+        case .pitchBendRim: zoneStr = "rim"
         case .none: zoneStr = "none"
         }
 
