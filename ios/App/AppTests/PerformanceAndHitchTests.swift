@@ -82,9 +82,9 @@ final class PerformanceAndHitchTests: XCTestCase {
 
         measure(metrics: [signpostMetric], options: measureOptions) {
             let spID = OSSignpostID(log: perfLog)
-            os_signpost(.animationBegin, log: perfLog, name: Self.signpostName, signpostID: spID)
+            os_signpost(.begin, log: perfLog, name: Self.signpostName, signpostID: spID)
             defer {
-                os_signpost(.animationEnd, log: perfLog, name: Self.signpostName, signpostID: spID)
+                os_signpost(.end, log: perfLog, name: Self.signpostName, signpostID: spID)
             }
 
             for frame in 0..<40 {
