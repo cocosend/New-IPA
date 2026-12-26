@@ -18,25 +18,40 @@ PROJECT_PATH="ios/App/App.xcodeproj"
 SCHEME_NAME="App"
 BUNDLE_ID="com.artss.djcreator"
 
-# Metal 4 is an SDK-gated backend. Older/partial Xcode SDK installations can contain
-# iOS 26 availability headers without exporting the MTL4 Swift declarations. Compile
-# the Metal 4 implementation only when the active SDK actually exports MTL4CommandQueue.
+# Metal 4 is an SDK-gated backend. Type-check the Swift API surface instead of
+# grepping headers, which may contain declarations unavailable to Swift.
 metal4_sdk_flag() {
   local sdk_name="${1}"
   local sdk_path
+  local target
+  case "${sdk_name}" in
+    iphonesimulator) target="arm64-apple-ios16.0-simulator" ;;
+    iphoneos) target="arm64-apple-ios16.0" ;;
+    *) return 0 ;;
+  esac
+
   sdk_path="$(xcrun --sdk "${sdk_name}" --show-sdk-path 2>/dev/null || true)"
-  if [ -n "${sdk_path}" ] && grep -Rqs "MTL4CommandQueue" "${sdk_path}/System/Library/Frameworks/Metal.framework" 2>/dev/null; then
+  if [ -z "${sdk_path}" ]; then
+    return 0
+  fi
+
+  if printf '%s\n' \
+    'import Metal' \
+    '@available(iOS 26.0, *)' \
+    'func metal4SDKTypecheck(_ device: MTLDevice) {' \
+    '  let _: (any MTL4CommandQueue)? = device.makeMTL4CommandQueue()' \
+    '  let _: (any MTL4CommandBuffer)? = device.makeCommandBuffer()' \
+    '  let _: (any MTL4CommandAllocator)? = device.makeCommandAllocator()' \
+    '  let descriptor = MTL4ArgumentTableDescriptor()' \
+    '  let _: (any MTL4ArgumentTable)? = try? device.makeArgumentTable(descriptor: descriptor)' \
+    '}' \
+    | xcrun --sdk "${sdk_name}" swiftc -typecheck -sdk "${sdk_path}" -target "${target}" - >/dev/null 2>&1; then
     printf '%s' "ARTSS_METAL4_SDK_AVAILABLE"
   fi
 }
 
-TEST_METAL4_FLAG="$(metal4_sdk_flag iphonesimulator)"
-if [ -n "${TEST_METAL4_FLAG}" ]; then
-  TEST_SWIFT_FLAGS="DEBUG ${TEST_METAL4_FLAG}"
-else
-  TEST_SWIFT_FLAGS="DEBUG"
-fi
-ARCHIVE_SWIFT_FLAGS="$(metal4_sdk_flag iphoneos)"
+TEST_METAL4_CONDITION="$(metal4_sdk_flag iphonesimulator)"
+ARCHIVE_METAL4_CONDITION="$(metal4_sdk_flag iphoneos)"
 
 # Guard: Never simulate Xcode tests or fabricate an IPA on non-macOS hosts.
 if ! command -v xcodebuild >/dev/null 2>&1; then
@@ -151,7 +166,7 @@ xcodebuild test \
   -destination "${TEST_DESTINATION}" \
   -derivedDataPath "${DERIVED_TEST_DIR}" \
   -resultBundlePath "${TEST_RESULT_BUNDLE}" \
-  SWIFT_ACTIVE_COMPILATION_CONDITIONS="${TEST_SWIFT_FLAGS}" \
+  APP_METAL4_SWIFT_CONDITION="${TEST_METAL4_CONDITION}" \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
@@ -191,7 +206,7 @@ xcodebuild clean archive \
   -archivePath "${ARCHIVE_PATH}" \
   ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=NO \
-  SWIFT_ACTIVE_COMPILATION_CONDITIONS="${ARCHIVE_SWIFT_FLAGS}" \
+  APP_METAL4_SWIFT_CONDITION="${ARCHIVE_METAL4_CONDITION}" \
   PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID}" \
   MARKETING_VERSION="${SHORT_VER}" \
   CURRENT_PROJECT_VERSION="${BUILD_TS}" \

@@ -1020,8 +1020,15 @@ async function runStaticIosProjectChecks(): Promise<void> {
   );
   assert.ok(
     buildScriptSrc.includes('MTL4CommandQueue')
-      && buildScriptSrc.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS'),
-    'Release build script must detect MTL4 SDK support and pass the Swift compilation flag'
+      && buildScriptSrc.includes('APP_METAL4_SWIFT_CONDITION')
+      && !buildScriptSrc.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS="${TEST_SWIFT_FLAGS}"')
+      && !buildScriptSrc.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS="${ARCHIVE_SWIFT_FLAGS}"'),
+    'Release build script must type-check Metal 4 and scope its condition to the App target'
+  );
+  assert.ok(
+    pbxproj.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(APP_METAL4_SWIFT_CONDITION)";')
+      && pbxproj.includes('SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(APP_METAL4_SWIFT_CONDITION)";'),
+    'Only the App target should receive the SDK-dependent Metal 4 condition'
   );
 
   for (const requiredM4Token of [
