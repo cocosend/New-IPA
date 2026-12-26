@@ -338,7 +338,7 @@ for shader_fn in \
   "jogSilkFlowBakeFragment" \
   "jogMiniDiscCollectorBakeFragment" \
   "jogMiniDiscObsidianBakeFragment"; do
-  if ! strings "${AUDITED_METALLIB}" | grep -qF "${shader_fn}"; then
+  if ! strings "${AUDITED_METALLIB}" | grep -F -- "${shader_fn}" >/dev/null; then
     echo "AUDIT FAIL [3/6]: default.metallib missing compiled shader function: ${shader_fn}" >&2
     exit 1
   fi

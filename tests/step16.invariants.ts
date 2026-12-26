@@ -643,6 +643,7 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'PlistBuddy',
     'CADisableMinimumFrameDurationOnPhone',
     'default.metallib',
+    'strings "${AUDITED_METALLIB}" | grep -F -- "${shader_fn}" >/dev/null',
     'jogFullscreenVertex',
     'BUILD_START_EPOCH',
     'shasum -a 256',
