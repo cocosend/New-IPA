@@ -559,8 +559,8 @@ async function runStaticIosProjectChecks(): Promise<void> {
   for (const token of [
     'com.artss.djcreator.perf',
     'DualDeckScratchAndSkinSwitch',
-    'os_signpost(.animationBegin',
-    'os_signpost(.animationEnd',
+    'os_signpost(.begin',
+    'os_signpost(.end',
     'XCTOSSignpostMetric',
     '5.0',
     '0..<500',
