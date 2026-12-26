@@ -118,7 +118,8 @@ jobs:
             exit 1
           fi
 
-          grep -qF "PureWhiteShellHostingController" ios/App/App/SceneDelegate.swift
+          grep -qF "MainViewController" ios/App/App/SceneDelegate.swift
+          grep -qF "PureWhiteShellHostingController" ios/App/App/DesignSystem/AppShellTheme.swift
           test -f ios/App/App/Rendering/Metal4JogBackend.swift
           test -f ios/App/App/Rendering/Shaders/JogShaders.metal
           test -f ios/App/App/DesignSystem/PerformancePadBankView.swift
