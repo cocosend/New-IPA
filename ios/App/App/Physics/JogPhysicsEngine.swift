@@ -205,14 +205,14 @@ public final class JogPhysicsEngine {
         onPhysicsStateChanged?(makeSnapshot())
     }
 
-    /// Gently aligns the free-spinning platter phase to the `AVAudioTime` reference angle (< 0.5 ms drift).
+    /// Gently aligns the free-spinning presentation phase to the `AVAudioTime` reference angle (< 0.5 ms drift).
     /// Strictly ignored during active touch, 1:1 scratch, or backspin coasting.
     public func nudgePhaseTowardAudio(referenceAngle: Double, maxCorrectionRad: Double = 0.012) {
         guard isPlaying, activeZone == nil, !isInBackspinCoast, referenceAngle.isFinite else { return }
         let targetOmega = currentMotorTargetOmega()
         guard abs(angularVelocity - targetOmega) < 0.15 else { return }
 
-        var diff = (referenceAngle - platterAngle).truncatingRemainder(dividingBy: Self.twoPi)
+        var diff = (referenceAngle - currentPresentationAngle()).truncatingRemainder(dividingBy: Self.twoPi)
         if diff > Double.pi { diff -= Self.twoPi }
         if diff < -Double.pi { diff += Self.twoPi }
         guard diff.isFinite else { return }
@@ -570,20 +570,23 @@ public final class JogPhysicsEngine {
         return Self.clamp(Self.sanitize(velocity), -Self.maxAngularVelocity, Self.maxAngularVelocity)
     }
 
+    private func currentPresentationAngle() -> Double {
+        if activeZone == .vinylScratch {
+            // 1:1 kinematic lock + predicted touch offset (ZERO interpolation lag)
+            return Self.sanitize(platterAngle + predictedAngleOffset, fallback: platterAngle)
+        }
+
+        // Project the last fixed-step state forward to the requested host timestamp.
+        let alpha = Self.clamp(accumulator / Self.fixedDt, 0.0, 1.0)
+        return Self.sanitize(
+            platterAngle + (platterAngle - previousPlatterAngle) * alpha,
+            fallback: platterAngle
+        )
+    }
+
     private func makeSnapshot() -> JogPhysicsSnapshot {
         let isScratching = activeZone == .vinylScratch
-        let renderAngle: Double
-        if isScratching {
-            // 1:1 kinematic lock + predicted touch offset (ZERO interpolation lag)
-            renderAngle = Self.sanitize(platterAngle + predictedAngleOffset, fallback: platterAngle)
-        } else {
-            // Project the last fixed-step state forward to the requested host timestamp.
-            let alpha = Self.clamp(accumulator / Self.fixedDt, 0.0, 1.0)
-            renderAngle = Self.sanitize(
-                platterAngle + (platterAngle - previousPlatterAngle) * alpha,
-                fallback: platterAngle
-            )
-        }
+        let renderAngle = currentPresentationAngle()
 
         var normalized = renderAngle.truncatingRemainder(dividingBy: Self.twoPi)
         if normalized < 0.0 {

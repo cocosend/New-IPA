@@ -552,6 +552,12 @@ async function runStaticIosProjectChecks(): Promise<void> {
     suite1.includes('sync.referenceAngle - snap.renderAngle'),
     'Audio phase drift must compare against the interpolated angle actually rendered at the target presentation time'
   );
+  const physicsEngineSrc = stripComments(readText('ios/App/App/Physics/JogPhysicsEngine.swift'));
+  assert.ok(
+    physicsEngineSrc.includes('referenceAngle - currentPresentationAngle()')
+      && physicsEngineSrc.includes('let renderAngle = currentPresentationAngle()'),
+    'Audio phase correction and rendering must share the same target-time presentation angle'
+  );
 
   const suite2 = stripComments(readText('ios/App/AppTests/MetalShaderAuditTests.swift'));
   for (const token of ['default.metallib', 'rgba16Float', 'getBytes', '0.995', '1.05', 'bakePipelineState', 'halfBitsToFloat', 'XCTAssertGreaterThan']) {
