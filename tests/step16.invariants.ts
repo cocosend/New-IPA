@@ -725,6 +725,11 @@ async function runStaticIosProjectChecks(): Promise<void> {
     !/MTLStorageMode\.managed|\.storageMode\s*=\s*\.managed\b/.test(coverStoreSrc),
     'DeckCoverTextureStore.swift must NEVER use MTLStorageMode.managed'
   );
+  assert.ok(
+    coverStoreSrc.includes('device: MTLDevice? = nil')
+      && coverStoreSrc.includes('#if !targetEnvironment(simulator)'),
+    'DeckCoverTextureStore must defer GPU resource creation on iOS Simulator'
+  );
 
   const pickerBridgeSrc = stripComments(readText('ios/App/App/DesignSystem/DeckCoverPickerBridge.swift'));
   for (const requiredPickerToken of [

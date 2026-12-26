@@ -69,7 +69,7 @@ public final class DeckCoverTextureStore: ObservableObject {
 
     public init(
         userDefaults: UserDefaults = .standard,
-        device: MTLDevice? = MTLCreateSystemDefaultDevice(),
+        device: MTLDevice? = nil,
         notificationCenter: NotificationCenter = .default
     ) {
         self.userDefaults = userDefaults
@@ -82,11 +82,13 @@ public final class DeckCoverTextureStore: ObservableObject {
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         self.coversDirectoryURL = docsURL.appendingPathComponent("DeckCovers", isDirectory: true)
 
-        if let dev = device {
+        #if !targetEnvironment(simulator)
+        if let dev = device ?? MTLCreateSystemDefaultDevice() {
             self.gpuDevice = dev
             self.blitCommandQueue = dev.makeCommandQueue()
             self.placeholderTexture = Self.makePlaceholderCoverTexture(device: dev, commandQueue: self.blitCommandQueue)
         }
+        #endif
 
         let existsA = FileManager.default.fileExists(atPath: coverFileURL(for: .deckA).path)
         let existsB = FileManager.default.fileExists(atPath: coverFileURL(for: .deckB).path)
