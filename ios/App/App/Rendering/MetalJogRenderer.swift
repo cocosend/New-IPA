@@ -368,6 +368,17 @@ public final class MetalJogRenderer {
         notifyInteractionBegan()
     }
 
+    private var isDarkObsidianSurface: Bool = false
+
+    /// Switches exterior corner surface between Pure White (`#FFFFFF`) and Dark Obsidian (`#0A0A0C`).
+    public func setDarkObsidianSurface(_ dark: Bool) {
+        guard isDarkObsidianSurface != dark else { return }
+        isDarkObsidianSurface = dark
+        staticSkinBaker.invalidate()
+        residencyNeedsRefresh = true
+        notifyInteractionBegan()
+    }
+
     /// Wakes ProMotion cadence immediately when custom cover artwork or tint mode changes.
     public func notifyCoverChanged() {
         residencyNeedsRefresh = true
@@ -697,6 +708,7 @@ public final class MetalJogRenderer {
         if activeThermalProfile.isLowPower { flags.insert(.isLowPower) }
         if coverBinding.hasCustomCover { flags.insert(.hasCustomCover) }
         if coverBinding.isTintEnabled { flags.insert(.coverTintEnabled) }
+        if isDarkObsidianSurface { flags.insert(.darkObsidianSurface) }
 
         let timeSec = Float(targetPresentationTimestamp.truncatingRemainder(dividingBy: 3600.0))
         let dynamicEnergy: Float

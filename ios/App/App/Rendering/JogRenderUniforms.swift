@@ -1,8 +1,9 @@
 import Foundation
 import simd
 
-public let kJogFlagHasCustomCover: UInt32   = 1 << 5
-public let kJogFlagCoverTintEnabled: UInt32 = 1 << 6
+public let kJogFlagHasCustomCover: UInt32      = 1 << 5
+public let kJogFlagCoverTintEnabled: UInt32    = 1 << 6
+public let kJogFlagDarkObsidianSurface: UInt32 = 1 << 7
 
 /// Bitmask flags mirrored inside `JogShaders.metal`.
 public struct JogRenderFlags: OptionSet, Sendable {
@@ -12,13 +13,14 @@ public struct JogRenderFlags: OptionSet, Sendable {
         self.rawValue = rawValue
     }
 
-    public static let isPlaying        = JogRenderFlags(rawValue: 1 << 0)
-    public static let isTouching       = JogRenderFlags(rawValue: 1 << 1)
-    public static let isScratching     = JogRenderFlags(rawValue: 1 << 2)
-    public static let isDeckB          = JogRenderFlags(rawValue: 1 << 3)
-    public static let isLowPower       = JogRenderFlags(rawValue: 1 << 4)
-    public static let hasCustomCover   = JogRenderFlags(rawValue: kJogFlagHasCustomCover)
-    public static let coverTintEnabled = JogRenderFlags(rawValue: kJogFlagCoverTintEnabled)
+    public static let isPlaying           = JogRenderFlags(rawValue: 1 << 0)
+    public static let isTouching          = JogRenderFlags(rawValue: 1 << 1)
+    public static let isScratching        = JogRenderFlags(rawValue: 1 << 2)
+    public static let isDeckB             = JogRenderFlags(rawValue: 1 << 3)
+    public static let isLowPower          = JogRenderFlags(rawValue: 1 << 4)
+    public static let hasCustomCover      = JogRenderFlags(rawValue: kJogFlagHasCustomCover)
+    public static let coverTintEnabled    = JogRenderFlags(rawValue: kJogFlagCoverTintEnabled)
+    public static let darkObsidianSurface = JogRenderFlags(rawValue: kJogFlagDarkObsidianSurface)
 }
 
 /// Strictly 16-byte aligned uniform block shared byte-for-byte with `JogShaders.metal`.

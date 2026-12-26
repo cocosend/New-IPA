@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import Metal
 import Capacitor
 
 /// Proxy delegate wrapping Capacitor's `bridge.webViewDelegationHandler` so all
@@ -40,10 +41,12 @@ public final class ArtssWebNavigationProxy: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Legacy Capacitor bridge controller preserved for staged migration.
-/// Enforces opaque Pure White `#FFFFFF` compositing, Light Mode, local plugin
-/// registration, and WebContent process recovery.
+/// Hybrid Capacitor + Native Metal 4/3 DJ controller.
+/// Renders the full Obsidian / Pure White DJ console (`DjReleaseUI`) in an opaque `WKWebView`
+/// and mounts real native `MetalJogHostView` (Metal 4 / Metal 3 + 240 Hz `JogPhysicsEngine` + Haptics)
+/// directly over the Deck A & Deck B jog slots with adaptive exterior surface colors.
 open class MainViewController: CAPBridgeViewController {
+    private static let obsidianColor = UIColor(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
     private static let pureWhiteColor = UIColor.white
     private static let maxRecoveriesPerWindow = 3
     private static let recoveryWindowSeconds: TimeInterval = 30.0
@@ -51,9 +54,23 @@ open class MainViewController: CAPBridgeViewController {
 
     private var navigationProxy: ArtssWebNavigationProxy?
     private var terminationTimestamps: [TimeInterval] = []
+    private var isDarkTheme: Bool = true
+
+    private let deckAPhysics = JogPhysicsEngine(initialPlaying: false)
+    private let deckBPhysics = JogPhysicsEngine(initialPlaying: false)
+    private var jogHostA: MetalJogHostView?
+    private var jogHostB: MetalJogHostView?
+    private var selectionA = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCyan)
+    private var selectionB = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCrimson)
+    private var lastTouchStateA: Bool = false
+    private var lastTouchStateB: Bool = false
+    private var lastRenderAngleA: Double = 0.0
+    private var lastRenderAngleB: Double = 0.0
+    private var lastEventTimeA: TimeInterval = 0.0
+    private var lastEventTimeB: TimeInterval = 0.0
 
     override open var preferredStatusBarStyle: UIStatusBarStyle {
-        .darkContent
+        isDarkTheme ? .lightContent : .darkContent
     }
 
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
@@ -71,29 +88,250 @@ open class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ArtssHapticsPlugin())
         bridge?.registerPluginInstance(LocalCratePlugin())
         bridge?.registerPluginInstance(ArtssNativeStoragePlugin())
+        bridge?.registerPluginInstance(ArtssNativeJogPlugin(controller: self))
         installNavigationProxyIfNeeded()
     }
 
     override open func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = .light
-        view.isOpaque = true
-        view.backgroundColor = Self.pureWhiteColor
-        if let wv = webView {
-            applyPureWhiteSurface(to: wv)
-        }
+        applySurfaceTheme(dark: isDarkTheme)
         installNavigationProxyIfNeeded()
+        installNativeMetalJogOverlays()
     }
 
-    private func applyPureWhiteSurface(to wv: WKWebView) {
-        wv.overrideUserInterfaceStyle = .light
+    // MARK: - Surface Theme (Obsidian Dark / Pure White Light)
+
+    public func applySurfaceTheme(dark: Bool) {
+        isDarkTheme = dark
+        let bg = dark ? Self.obsidianColor : Self.pureWhiteColor
+        overrideUserInterfaceStyle = dark ? .dark : .light
+        view.isOpaque = true
+        view.backgroundColor = bg
+        view.window?.backgroundColor = bg
+        view.window?.overrideUserInterfaceStyle = dark ? .dark : .light
+        if let wv = webView {
+            applySurface(to: wv, dark: dark)
+        }
+        jogHostA?.setDarkObsidianSurface(dark)
+        jogHostB?.setDarkObsidianSurface(dark)
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func applySurface(to wv: WKWebView, dark: Bool) {
+        let bg = dark ? Self.obsidianColor : Self.pureWhiteColor
+        wv.overrideUserInterfaceStyle = dark ? .dark : .light
         wv.isOpaque = true
-        wv.backgroundColor = Self.pureWhiteColor
+        wv.backgroundColor = bg
         wv.scrollView.isOpaque = true
-        wv.scrollView.backgroundColor = Self.pureWhiteColor
+        wv.scrollView.backgroundColor = bg
         wv.scrollView.bounces = false
         wv.scrollView.alwaysBounceVertical = false
         wv.scrollView.alwaysBounceHorizontal = false
+    }
+
+    // MARK: - Native Metal 4 / Metal 3 Jog Overlays
+
+    private func installNativeMetalJogOverlays() {
+        guard jogHostA == nil, jogHostB == nil else { return }
+
+        let haptics = JogHapticsController.shared
+        deckAPhysics.onMechanicalEvent = { event in
+            haptics.handle(event)
+        }
+        deckBPhysics.onMechanicalEvent = { event in
+            haptics.handle(event)
+        }
+
+        let hostA = MetalJogHostView(
+            deckSide: .deckA,
+            initialSelection: selectionA,
+            physicsEngine: deckAPhysics,
+            coverTextureStore: .shared
+        )
+        hostA.isHidden = true
+        hostA.isOpaque = true
+        hostA.clipsToBounds = true
+        hostA.setDarkObsidianSurface(isDarkTheme)
+        hostA.setTelemetryObserver { [weak self] snapshot in
+            self?.forwardNativeJogTelemetry(deck: "A", snapshot: snapshot)
+        }
+
+        let hostB = MetalJogHostView(
+            deckSide: .deckB,
+            initialSelection: selectionB,
+            physicsEngine: deckBPhysics,
+            coverTextureStore: .shared
+        )
+        hostB.isHidden = true
+        hostB.isOpaque = true
+        hostB.clipsToBounds = true
+        hostB.setDarkObsidianSurface(isDarkTheme)
+        hostB.setTelemetryObserver { [weak self] snapshot in
+            self?.forwardNativeJogTelemetry(deck: "B", snapshot: snapshot)
+        }
+
+        view.addSubview(hostA)
+        view.addSubview(hostB)
+        jogHostA = hostA
+        jogHostB = hostB
+    }
+
+    public func updateNativeJogLayout(
+        rectA: CGRect?,
+        visibleA: Bool,
+        rectB: CGRect?,
+        visibleB: Bool,
+        darkSurface: Bool?
+    ) {
+        if let dark = darkSurface, dark != isDarkTheme {
+            applySurfaceTheme(dark: dark)
+        }
+        let origin = webView?.frame.origin ?? .zero
+
+        if let hostA = jogHostA {
+            if visibleA, let r = rectA, r.width >= 40, r.height >= 40 {
+                let target = CGRect(x: origin.x + r.origin.x, y: origin.y + r.origin.y, width: r.width, height: r.height)
+                if hostA.frame != target {
+                    hostA.frame = target
+                }
+                if hostA.isHidden {
+                    hostA.isHidden = false
+                }
+            } else {
+                hostA.isHidden = true
+            }
+        }
+
+        if let hostB = jogHostB {
+            if visibleB, let r = rectB, r.width >= 40, r.height >= 40 {
+                let target = CGRect(x: origin.x + r.origin.x, y: origin.y + r.origin.y, width: r.width, height: r.height)
+                if hostB.frame != target {
+                    hostB.frame = target
+                }
+                if hostB.isHidden {
+                    hostB.isHidden = false
+                }
+            } else {
+                hostB.isHidden = true
+            }
+        }
+    }
+
+    public func syncNativeJogPlayback(
+        deck: String,
+        isPlaying: Bool,
+        audioEnergy: Float,
+        pitchDelta: Float,
+        beatPhase: Float
+    ) {
+        let host = (deck == "B") ? jogHostB : jogHostA
+        host?.applyPlaybackTelemetry(
+            isPlaying: isPlaying,
+            audioEnergy: audioEnergy,
+            pitchDelta: pitchDelta,
+            beatPhase: beatPhase
+        )
+    }
+
+    public func applyNativeJogSkin(deck: String, familyRaw: String, variant: Int) {
+        let family: JogSkinFamily
+        switch familyRaw {
+        case "silverCarbon": family = .silverCarbon
+        case "silkFlow": family = .silkFlow
+        case "miniDiscCollector": family = .miniDiscCollector
+        case "miniDiscObsidian": family = .miniDiscObsidian
+        default: family = .miniDiscCollector
+        }
+
+        func buildSelection(for side: JogDeckSide) -> JogSkinSelection {
+            switch family {
+            case .silverCarbon:
+                let v: SilverCarbonVariant = (variant == 1) ? .silverCarbonCrimson : (variant == 0 ? .silverCarbonCyan : (side == .deckB ? .silverCarbonCrimson : .silverCarbonCyan))
+                return JogSkinSelection(family: .silverCarbon, silverCarbonVariant: v)
+            case .silkFlow:
+                let v: SilkFlowVariant = (variant == 1) ? .silkUltraviolet : .silkCrimson
+                return JogSkinSelection(family: .silkFlow, silkVariant: v)
+            case .miniDiscCollector:
+                let clamped = UInt32(max(0, min(MiniDiscCollectorEdition.allCases.count - 1, variant)))
+                let ed = MiniDiscCollectorEdition(rawValue: clamped) ?? .rubyCrimson
+                return JogSkinSelection(family: .miniDiscCollector, miniDiscEdition: ed)
+            case .miniDiscObsidian:
+                return JogSkinSelection(family: .miniDiscObsidian)
+            }
+        }
+
+        if deck == "A" || deck == "BOTH" {
+            selectionA = buildSelection(for: .deckA)
+            jogHostA?.applySelection(selectionA)
+        }
+        if deck == "B" || deck == "BOTH" {
+            selectionB = buildSelection(for: .deckB)
+            jogHostB?.applySelection(selectionB)
+        }
+    }
+
+    public func nativeJogStatusPayload() -> [String: Any] {
+        [
+            "available": true,
+            "metal4": MetalBackendPreferences.supportsMetal4(device: MTLCreateSystemDefaultDevice()),
+            "theme": isDarkTheme ? "obsidian" : "studio-light",
+            "deckAFamily": selectionA.family.rawValue,
+            "deckAVariant": selectionA.variantId,
+            "deckBFamily": selectionB.family.rawValue,
+            "deckBVariant": selectionB.variantId
+        ]
+    }
+
+    private func forwardNativeJogTelemetry(deck: String, snapshot: JogPhysicsSnapshot) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let isDeckB = (deck == "B")
+        let prevTouch = isDeckB ? lastTouchStateB : lastTouchStateA
+        let prevAngle = isDeckB ? lastRenderAngleB : lastRenderAngleA
+        let prevTime = isDeckB ? lastEventTimeB : lastEventTimeA
+
+        let touchingNow = snapshot.isTouching || snapshot.isScratching
+        let touchChanged = (touchingNow != prevTouch)
+        let activeBend = abs(snapshot.pitchDelta) > 0.0005
+
+        guard touchChanged || touchingNow || activeBend else {
+            if isDeckB { lastRenderAngleB = snapshot.renderAngle } else { lastRenderAngleA = snapshot.renderAngle }
+            return
+        }
+        if !touchChanged && (now - prevTime) < 0.016 {
+            return
+        }
+
+        let deltaAngle = snapshot.renderAngle - prevAngle
+        if isDeckB {
+            lastTouchStateB = touchingNow
+            lastRenderAngleB = snapshot.renderAngle
+            lastEventTimeB = now
+        } else {
+            lastTouchStateA = touchingNow
+            lastRenderAngleA = snapshot.renderAngle
+            lastEventTimeA = now
+        }
+
+        let zoneStr: String
+        switch snapshot.activeZone {
+        case .vinylScratch: zoneStr = "vinyl"
+        case .outerRimPitchBend: zoneStr = "rim"
+        case .none: zoneStr = "none"
+        }
+
+        let payload = String(
+            format: "{\"deck\":\"%@\",\"isTouching\":%@,\"isScratching\":%@,\"zone\":\"%@\",\"angularVelocity\":%.5f,\"pitchDelta\":%.5f,\"deltaAngle\":%.6f}",
+            deck,
+            snapshot.isTouching ? "true" : "false",
+            snapshot.isScratching ? "true" : "false",
+            zoneStr,
+            snapshot.angularVelocity,
+            snapshot.pitchDelta,
+            deltaAngle
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
+        }
     }
 
     private func installNavigationProxyIfNeeded() {
@@ -119,9 +357,103 @@ open class MainViewController: CAPBridgeViewController {
                 return
             }
             self.terminationTimestamps.append(now)
-            self.applyPureWhiteSurface(to: wv)
+            self.applySurface(to: wv, dark: self.isDarkTheme)
             let request = URLRequest(url: Self.homeURL)
             wv.load(request)
+        }
+    }
+}
+
+/// Capacitor plugin bridging `DjReleaseUI` (WebView) with native Metal 4/3 `MetalJogHostView` overlays.
+@objc(ArtssNativeJogPlugin)
+public final class ArtssNativeJogPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "ArtssNativeJogPlugin"
+    public let jsName = "ArtssNativeJog"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "updateLayout", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncPlayback", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSkin", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise)
+    ]
+
+    private weak var hostController: MainViewController?
+
+    public init(controller: MainViewController) {
+        self.hostController = controller
+        super.init()
+    }
+
+    private static func parseRect(_ dict: [String: Any]?) -> (CGRect?, Bool) {
+        guard let d = dict else { return (nil, false) }
+        let visible = (d["visible"] as? Bool) ?? false
+        guard let x = (d["x"] as? NSNumber)?.doubleValue,
+              let y = (d["y"] as? NSNumber)?.doubleValue,
+              let w = (d["width"] as? NSNumber)?.doubleValue,
+              let h = (d["height"] as? NSNumber)?.doubleValue else {
+            return (nil, false)
+        }
+        return (CGRect(x: x, y: y, width: w, height: h), visible)
+    }
+
+    @objc public func updateLayout(_ call: CAPPluginCall) {
+        let decks = call.getObject("decks") as? [String: Any]
+        let (rectA, visibleA) = Self.parseRect(decks?["A"] as? [String: Any])
+        let (rectB, visibleB) = Self.parseRect(decks?["B"] as? [String: Any])
+        let darkSurface = call.getBool("darkSurface")
+        DispatchQueue.main.async { [weak self] in
+            self?.hostController?.updateNativeJogLayout(
+                rectA: rectA,
+                visibleA: visibleA,
+                rectB: rectB,
+                visibleB: visibleB,
+                darkSurface: darkSurface
+            )
+            call.resolve()
+        }
+    }
+
+    @objc public func syncPlayback(_ call: CAPPluginCall) {
+        let deck = call.getString("deck") ?? "A"
+        let isPlaying = call.getBool("isPlaying") ?? false
+        let audioEnergy = Float(call.getDouble("audioEnergy") ?? 0.0)
+        let pitchDelta = Float(call.getDouble("pitchDelta") ?? 0.0)
+        let beatPhase = Float(call.getDouble("beatPhase") ?? 0.0)
+        DispatchQueue.main.async { [weak self] in
+            self?.hostController?.syncNativeJogPlayback(
+                deck: deck,
+                isPlaying: isPlaying,
+                audioEnergy: audioEnergy,
+                pitchDelta: pitchDelta,
+                beatPhase: beatPhase
+            )
+            call.resolve()
+        }
+    }
+
+    @objc public func setSkin(_ call: CAPPluginCall) {
+        let deck = call.getString("deck") ?? "BOTH"
+        let family = call.getString("family") ?? "miniDiscCollector"
+        let variant = call.getInt("variant") ?? 0
+        DispatchQueue.main.async { [weak self] in
+            self?.hostController?.applyNativeJogSkin(deck: deck, familyRaw: family, variant: variant)
+            call.resolve()
+        }
+    }
+
+    @objc public func setTheme(_ call: CAPPluginCall) {
+        let theme = call.getString("theme") ?? "obsidian"
+        let isDark = (theme != "studio-light")
+        DispatchQueue.main.async { [weak self] in
+            self?.hostController?.applySurfaceTheme(dark: isDark)
+            call.resolve()
+        }
+    }
+
+    @objc public func getStatus(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            let payload = self?.hostController?.nativeJogStatusPayload() ?? ["available": false]
+            call.resolve(payload)
         }
     }
 }
