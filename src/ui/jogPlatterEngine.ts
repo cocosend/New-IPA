@@ -259,19 +259,19 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
   },
   {
     id: 'carbon-dark',
-    name: 'Carbon CDJ',
-    shortName: 'CARBON',
-    badge: 'PRO',
+    name: 'Obsidian Dark',
+    shortName: 'OBSIDIAN',
+    badge: 'DARK',
     coverStyle: 'radar',
     isDark: true,
-    swatchBg: '#090B0E',
-    swatchAccentA: '#00D8FF',
-    swatchAccentB: '#FF3B4E',
-    coverArtA: ['#082533', '#00D8FF', '#38BDF8'],
-    coverArtB: ['#330910', '#FF3B4E', '#FB7185'],
-    deckAColor: '#00D8FF',
-    deckBColor: '#FF3B4E',
-    mixAutoColor: '#A78DFB',
+    swatchBg: '#0A0A0C',
+    swatchAccentA: '#0A84FF',
+    swatchAccentB: '#FF6B00',
+    coverArtA: ['#081C33', '#0A84FF', '#60A5FA'],
+    coverArtB: ['#2E1405', '#FF6B00', '#FB923C'],
+    deckAColor: '#0A84FF',
+    deckBColor: '#FF6B00',
+    mixAutoColor: '#38BDF8',
     vinylOuter: '#151820',
     vinylInner: '#07090D',
     grooveColor: 'rgba(255,255,255,0.065)',
@@ -287,31 +287,31 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
   },
   {
     id: 'pure-white',
-    name: 'Pure Ceramic',
-    shortName: 'CERAMIC',
+    name: 'Pure White',
+    shortName: 'WHITE',
     badge: 'LIGHT',
     coverStyle: 'swiss',
     isDark: false,
-    swatchBg: '#F4F6FA',
-    swatchAccentA: '#0095D9',
-    swatchAccentB: '#F25C05',
-    coverArtA: ['#E0F2FE', '#0095D9', '#38BDF8'],
-    coverArtB: ['#FFEDD5', '#F25C05', '#FB923C'],
-    deckAColor: '#0095D9',
-    deckBColor: '#F25C05',
-    mixAutoColor: '#7C5CFA',
-    vinylOuter: '#1C2028',
-    vinylInner: '#0D0F14',
+    swatchBg: '#FFFFFF',
+    swatchAccentA: '#007AFF',
+    swatchAccentB: '#FF6B00',
+    coverArtA: ['#E0F2FE', '#007AFF', '#38BDF8'],
+    coverArtB: ['#FFEDD5', '#FF6B00', '#FB923C'],
+    deckAColor: '#007AFF',
+    deckBColor: '#FF6B00',
+    mixAutoColor: '#007AFF',
+    vinylOuter: '#181B22',
+    vinylInner: '#0B0D12',
     grooveColor: 'rgba(255,255,255,0.085)',
-    bezelOuter: '#E7ECF3',
-    bezelInner: '#C9D2DF',
-    strobeDot: 'rgba(15,23,42,0.24)',
+    bezelOuter: '#EAEFF5',
+    bezelInner: '#CFD7E3',
+    strobeDot: 'rgba(15,23,42,0.22)',
     labelBg: '#FFFFFF',
     labelRing: '#DCE3EE',
     spindleColor: '#94A3B8',
     markerColor: '#FFFFFF',
-    ringTrackColor: 'rgba(15, 23, 42, 0.09)',
-    ringTickColor: 'rgba(15, 23, 42, 0.18)',
+    ringTrackColor: 'rgba(15, 23, 42, 0.08)',
+    ringTickColor: 'rgba(15, 23, 42, 0.16)',
   },
   {
     id: 'titanium-silver',
@@ -343,7 +343,7 @@ export const HARDWARE_SKINS: HardwareSkinSpec[] = [
   },
 ];
 
-const SKIN_STORAGE_KEY = 'spectral_cockpit_skin_v6';
+const SKIN_STORAGE_KEY = 'artss_studio_skin_v7';
 
 export function loadSavedSkin(): HardwareSkinId {
   try {
@@ -352,7 +352,7 @@ export function loadSavedSkin(): HardwareSkinId {
   } catch {
     // ignore
   }
-  return 'spectral-dark';
+  return 'pure-white';
 }
 
 export function saveSkin(id: HardwareSkinId): void {

@@ -817,6 +817,22 @@ export class DjReleaseUI {
     document.documentElement.style.setProperty('--deck-a', this.skin.deckAColor);
     document.documentElement.style.setProperty('--deck-b', this.skin.deckBColor);
     document.documentElement.style.setProperty('--mix-auto', this.skin.mixAutoColor);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', this.skin.isDark ? '#0A0A0C' : '#FFFFFF');
+    }
+    const themeBtn = document.getElementById('btnThemeToggle');
+    if (themeBtn) {
+      themeBtn.textContent = this.skin.isDark ? '☀' : '☾';
+      themeBtn.setAttribute(
+        'aria-label',
+        this.skin.isDark ? 'Switch to Pure White' : 'Switch to Obsidian Dark'
+      );
+      themeBtn.setAttribute(
+        'title',
+        this.skin.isDark ? 'Pure White' : 'Obsidian Dark'
+      );
+    }
   }
 
   private renderShell(): void {
@@ -859,6 +875,7 @@ export class DjReleaseUI {
           <div class="sc-top-actions">
             <button class="sc-icon-btn sc-pwa-install-btn" id="btnInstallApp" data-action="pwa-install" title="${this.tr('tooltipInstall')}" hidden>${this.tr('install')}</button>
             <button class="sc-icon-btn sc-pwa-update-btn" id="btnPwaUpdate" data-action="pwa-update" title="${this.tr('tooltipUpdate')}" hidden>${this.tr('update')}</button>
+            <button class="sc-icon-btn sc-theme-btn" id="btnThemeToggle" data-action="toggle-theme" aria-label="${this.skin.isDark ? 'Switch to Pure White' : 'Switch to Obsidian Dark'}" title="${this.skin.isDark ? 'Pure White' : 'Obsidian Dark'}">${this.skin.isDark ? '☀' : '☾'}</button>
             <button class="sc-icon-btn" id="btnRec" data-action="rec" title="${this.tr('tooltipRec')}">
               <span class="sc-rec-dot"></span>
               <span id="recLabel">${this.tr('rec')}</span>
@@ -2488,6 +2505,14 @@ export class DjReleaseUI {
       case 'crate-delete': {
         const id = el.dataset.id;
         if (id) void this.crate.deleteItem(id);
+        break;
+      }
+      case 'toggle-theme': {
+        const nextSkin: HardwareSkinId = this.skin.isDark ? 'pure-white' : 'carbon-dark';
+        this.applySkinTheme(nextSkin);
+        this.rebuildPlatterSvgs();
+        if (this.activeDrawer) this.renderDrawerBody();
+        this.showToast(this.skin.name);
         break;
       }
       case 'select-skin': {

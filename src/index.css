@@ -29,38 +29,38 @@
 }
 
 [data-skin="pure-white"] {
-  --bg-canvas: #f3f6fa;
+  --bg-canvas: #f4f6fa;
   --bg-surface: #ffffff;
-  --bg-raised: #e8edf5;
-  --bg-well: #dde4ef;
-  --border-hair: rgba(15, 23, 42, 0.085);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --spec-top: rgba(255, 255, 255, 0.88);
+  --bg-raised: #eef2f7;
+  --bg-well: #e3e8f0;
+  --border-hair: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.15);
+  --spec-top: rgba(255, 255, 255, 0.94);
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-dim: #7b8ba1;
-  --deck-a: #0095d9;
-  --deck-b: #f25c05;
-  --mix-auto: #7c5cfa;
-  --fader-cap-bg: linear-gradient(180deg, #ffffff 0%, #dbe3ee 52%, #c5d0df 100%);
+  --deck-a: #007aff;
+  --deck-b: #ff6b00;
+  --mix-auto: #007aff;
+  --fader-cap-bg: linear-gradient(180deg, #ffffff 0%, #e1e7f0 52%, #cbd4e1 100%);
   --fader-cap-line: #0f172a;
-  --knob-cap-bg: radial-gradient(circle at 32% 26%, #ffffff 0%, #dfe6f0 64%, #c6d1df 100%);
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #ffffff 0%, #e4eaf2 64%, #cbd5e1 100%);
 }
 
 [data-skin="carbon-dark"] {
-  --bg-canvas: #080a0d;
-  --bg-surface: #101319;
-  --bg-raised: #181d26;
-  --bg-well: #050608;
+  --bg-canvas: #0a0a0c;
+  --bg-surface: #111318;
+  --bg-raised: #181c24;
+  --bg-well: #060709;
   --border-hair: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.16);
   --spec-top: rgba(255, 255, 255, 0.085);
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --text-dim: #5d697d;
-  --deck-a: #00d8ff;
-  --deck-b: #ff3b4e;
-  --mix-auto: #a78dfb;
+  --deck-a: #0a84ff;
+  --deck-b: #ff6b00;
+  --mix-auto: #38bdf8;
   --fader-cap-bg: linear-gradient(180deg, #2d3442 0%, #171b23 50%, #0e1116 100%);
   --fader-cap-line: rgba(248, 250, 252, 0.9);
   --knob-cap-bg: radial-gradient(circle at 32% 26%, #2f3644 0%, #151820 56%, #0b0d12 100%);
@@ -363,6 +363,14 @@ select {
   background: var(--bg-surface);
   border-color: var(--border-hair);
   box-shadow: inset 0 1px 0 var(--spec-top);
+}
+
+.sc-theme-btn {
+  min-width: 34px;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0;
 }
 
 .sc-icon-btn.is-connected {
@@ -4346,9 +4354,37 @@ select {
   .sc-autoset-badge {
     min-height: 38px;
   }
-  .sc-icon-btn {
-    min-height: 40px;
+  .sc-topbar {
+    grid-template-columns: auto auto 1fr;
+    padding: 0 10px;
+    gap: 6px;
   }
+  .sc-brand {
+    gap: 5px;
+  }
+  .sc-brand-title {
+    font-size: 11px;
+    letter-spacing: 0.14em;
+  }
+  .sc-top-center {
+    justify-self: start;
+  }
+  .sc-top-actions {
+    gap: 2px;
+  }
+  .sc-icon-btn {
+    min-width: 34px;
+    min-height: 36px;
+    padding: 0 7px;
+  }
+  .sc-theme-btn {
+    min-width: 30px;
+    padding: 0 6px;
+  }
+}
+
+[data-skin="pure-white"] .sc-brand-title {
+  text-shadow: none;
 }
 
 /* ================= PWA INSTALL, UPDATE & OFFLINE UI ================= */
