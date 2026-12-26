@@ -407,7 +407,6 @@ public final class Metal4JogBackend: JogRenderBackend {
             allocator.reset()
         }
     }
-    #endif
 
     // MARK: - Private Pass 0 Static Bake
 

@@ -1015,7 +1015,9 @@ async function runStaticIosProjectChecks(): Promise<void> {
 
   assert.ok(
     m4BackendSrc.startsWith('#if ARTSS_METAL4_SDK_AVAILABLE')
-      && m4BackendSrc.includes('\n#endif'),
+      && m4BackendSrc.trimEnd().endsWith('}\n#endif')
+      && (m4BackendSrc.match(/^#if\b/gm) ?? []).length === 1
+      && (m4BackendSrc.match(/^#endif\b/gm) ?? []).length === 1,
     'Metal4JogBackend must be SDK-gated so SDKs without MTL4 declarations can compile the Metal 3 fallback'
   );
   assert.ok(
