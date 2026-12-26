@@ -27,6 +27,7 @@ public struct JogRenderFramePacket {
     public let linearSampler: MTLSamplerState
     public let msaaTexture: MTLTexture?
     public let targetMinFrameDuration: CFTimeInterval
+    public let targetPresentationTimestamp: CFTimeInterval
     public let requiresStaticBake: Bool
     public let staticBakeTarget: MTLTexture?
 
@@ -42,6 +43,7 @@ public struct JogRenderFramePacket {
         linearSampler: MTLSamplerState,
         msaaTexture: MTLTexture?,
         targetMinFrameDuration: CFTimeInterval,
+        targetPresentationTimestamp: CFTimeInterval,
         requiresStaticBake: Bool,
         staticBakeTarget: MTLTexture?
     ) {
@@ -56,6 +58,7 @@ public struct JogRenderFramePacket {
         self.linearSampler = linearSampler
         self.msaaTexture = msaaTexture
         self.targetMinFrameDuration = targetMinFrameDuration
+        self.targetPresentationTimestamp = targetPresentationTimestamp
         self.requiresStaticBake = requiresStaticBake
         self.staticBakeTarget = staticBakeTarget
     }

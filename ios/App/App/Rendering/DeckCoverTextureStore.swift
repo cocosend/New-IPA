@@ -54,8 +54,8 @@ public final class DeckCoverTextureStore: ObservableObject {
 
     // Thread-safe GPU texture & state storage readable from Metal render thread without main-actor hops.
     private let stateLock = NSLock()
-    private var gpuDevice: MTLDevice?
-    private var blitCommandQueue: MTLCommandQueue?
+    nonisolated(unsafe) private var gpuDevice: MTLDevice?
+    nonisolated(unsafe) private var blitCommandQueue: MTLCommandQueue?
     private var placeholderTexture: MTLTexture?
     private var textureA: MTLTexture?
     private var textureB: MTLTexture?

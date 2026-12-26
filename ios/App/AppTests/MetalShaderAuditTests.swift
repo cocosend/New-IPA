@@ -574,6 +574,7 @@ final class MetalShaderAuditTests: XCTestCase {
                 linearSampler: linearSampler,
                 msaaTexture: nil,
                 targetMinFrameDuration: 1.0 / 60.0,
+                targetPresentationTimestamp: 0,
                 requiresStaticBake: bakeM4.requiresBake,
                 staticBakeTarget: bakeM4.requiresBake ? bakeM4.texture : nil
             )
@@ -589,6 +590,7 @@ final class MetalShaderAuditTests: XCTestCase {
                 linearSampler: linearSampler,
                 msaaTexture: nil,
                 targetMinFrameDuration: 1.0 / 60.0,
+                targetPresentationTimestamp: 0,
                 requiresStaticBake: bakeM3.requiresBake,
                 staticBakeTarget: bakeM3.requiresBake ? bakeM3.texture : nil
             )

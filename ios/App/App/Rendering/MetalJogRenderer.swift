@@ -760,6 +760,7 @@ public final class MetalJogRenderer {
             linearSampler: linearSampler,
             msaaTexture: resolvedMSAA,
             targetMinFrameDuration: targetMinFrameDuration,
+            targetPresentationTimestamp: targetPresentationTimestamp,
             requiresStaticBake: bakeReservation.requiresBake,
             staticBakeTarget: bakeReservation.requiresBake ? bakeReservation.texture : nil
         )
