@@ -416,6 +416,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
     hostViewSrc.includes('typealias MetalJogSurfaceView = MetalJogHostView'),
     'MetalJogHostView.swift must export MetalJogSurfaceView typealias'
   );
+  assert.ok(
+    hostViewSrc.includes('#if !targetEnvironment(simulator)'),
+    'MetalJogHostView must not initialize its GPU renderer in iOS Simulator'
+  );
   assert.ok(!hostViewSrc.includes('DragGesture'), 'MetalJogHostView must NOT use SwiftUI DragGesture');
 
   assert.ok(
@@ -809,6 +813,16 @@ async function runStaticIosProjectChecks(): Promise<void> {
     suite2.includes('testCustomDeckCoverRenderingPureAndTinted')
       && suite2.includes('encoder.setFragmentTexture(coverTexture, index: 1)'),
     'MetalShaderAuditTests.swift must include testCustomDeckCoverRenderingPureAndTinted and bind fragmentTexture(1)'
+  );
+  assert.ok(
+    suite2.includes('throw XCTSkip(')
+      && (suite2.match(/try requireAppleGPUMetalRuntime\(\)/g) ?? []).length === 4,
+    'All Metal GPU audit tests must skip unsupported iOS Simulator GPU pipeline execution'
+  );
+  assert.ok(
+    suite4.includes('throw XCTSkip(')
+      && (suite4.match(/try requireAppleGPUMetalRuntime\(\)/g) ?? []).length === 2,
+    'All GPU performance audits must skip unsupported iOS Simulator GPU execution'
   );
   assert.ok(
     suite4.includes('encoder.setFragmentTexture(coverTexture, index: 1)'),

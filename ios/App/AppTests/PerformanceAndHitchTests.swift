@@ -15,9 +15,16 @@ final class PerformanceAndHitchTests: XCTestCase {
 
     private let renderSize = 256
 
+    private func requireAppleGPUMetalRuntime() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("GPU performance audits require an Apple GPU architecture unavailable in iOS Simulator.")
+        #endif
+    }
+
     // MARK: - 1. Signpost & Hitch Ratio Verification (<= 5.0 ms/s)
 
     func testDualDeckScratchAndSkinSwitchMaintainsLowHitchRatio() throws {
+        try requireAppleGPUMetalRuntime()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
         let commandQueue = try XCTUnwrap(device.makeCommandQueue(), "Failed to create MTLCommandQueue")
         let appBundle = Bundle(for: MetalJogRenderer.self)
@@ -165,6 +172,7 @@ final class PerformanceAndHitchTests: XCTestCase {
     // MARK: - 2. 500-Cycle Skin-Switch Memory Stability (phys_footprint delta <= 24 MB)
 
     func test500SkinSwitchCyclesHaveZeroVRAMOrHeapLeak() throws {
+        try requireAppleGPUMetalRuntime()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
         let commandQueue = try XCTUnwrap(device.makeCommandQueue(), "Failed to create MTLCommandQueue")
         let appBundle = Bundle(for: MetalJogRenderer.self)

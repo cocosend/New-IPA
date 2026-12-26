@@ -21,6 +21,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
         self.currentSelection = initialSelection
         super.init(physicsEngine: physicsEngine)
 
+        #if !targetEnvironment(simulator)
         self.renderer = MetalJogRenderer(
             deckSide: deckSide,
             metalLayer: metalLayer,
@@ -29,6 +30,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
             physicsEngine: physicsEngine,
             coverTextureStore: coverTextureStore
         )
+        #endif
 
         self.onInteractionBegan = { [weak self] in
             self?.renderer?.notifyInteractionBegan()

@@ -10,9 +10,16 @@ import simd
 final class MetalShaderAuditTests: XCTestCase {
     private let renderSize = 256
 
+    private func requireAppleGPUMetalRuntime() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Metal shader pipeline audits require an Apple GPU architecture unavailable in iOS Simulator.")
+        #endif
+    }
+
     // MARK: - 1. All 4 Dynamic + 4 Static Bake Pipelines Compile from App's default.metallib
 
     func testAllFourDynamicAndFourBakePipelinesCompileCleanly() throws {
+        try requireAppleGPUMetalRuntime()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
         let appBundle = Bundle(for: MetalJogRenderer.self)
         let library = try device.makeDefaultLibrary(bundle: appBundle)
@@ -31,6 +38,7 @@ final class MetalShaderAuditTests: XCTestCase {
     // MARK: - 2. Offscreen RGBA16Float Pixel Audit Across Every Reference Skin
 
     func testOffscreenRenderAllReferenceSkinsForZeroNaNPureWhiteCornersDisplayP3AndEDR() throws {
+        try requireAppleGPUMetalRuntime()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
         let commandQueue = try XCTUnwrap(device.makeCommandQueue(), "Failed to create MTLCommandQueue")
         let appBundle = Bundle(for: MetalJogRenderer.self)
@@ -215,6 +223,7 @@ final class MetalShaderAuditTests: XCTestCase {
     // MARK: - 3. Custom Deck Cover Rendering (Pure vs Tinted & All 4 Families)
 
     func testCustomDeckCoverRenderingPureAndTinted() throws {
+        try requireAppleGPUMetalRuntime()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
         let commandQueue = try XCTUnwrap(device.makeCommandQueue(), "Failed to create MTLCommandQueue")
         let appBundle = Bundle(for: MetalJogRenderer.self)
@@ -442,6 +451,7 @@ final class MetalShaderAuditTests: XCTestCase {
     // MARK: - 4. Pixel-Exact Metal 4 vs Metal 3 Offscreen Parity (< 1e-3 FP16 Tolerance)
 
     func testMetal4AndMetal3OffscreenParity() throws {
+        try requireAppleGPUMetalRuntime()
 #if ARTSS_METAL4_SDK_AVAILABLE
         if #available(iOS 26.0, *) {
             try runMetal4AndMetal3OffscreenParityAudit()
