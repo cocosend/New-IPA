@@ -254,7 +254,7 @@ final class JogPhysicsFuzzTests: XCTestCase {
 
             let snap = physics.currentSnapshot()
             let twoPi = Double.pi * 2.0
-            var angleError = (sync.referenceAngle - snap.platterAngle).truncatingRemainder(dividingBy: twoPi)
+            var angleError = (sync.referenceAngle - snap.renderAngle).truncatingRemainder(dividingBy: twoPi)
             if angleError > Double.pi { angleError -= twoPi }
             if angleError < -Double.pi { angleError += twoPi }
 

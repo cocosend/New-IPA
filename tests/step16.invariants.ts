@@ -548,6 +548,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
   for (const token of ['SplitMix64', '0..<500', '0..<250', '0.001', '0.005', '325.0', '375.0', '0.0005', 'XCTAssertLessThan']) {
     assert.ok(suite1.includes(token), `JogPhysicsFuzzTests.swift missing Stage 6 assertion token: ${token}`);
   }
+  assert.ok(
+    suite1.includes('sync.referenceAngle - snap.renderAngle'),
+    'Audio phase drift must compare against the interpolated angle actually rendered at the target presentation time'
+  );
 
   const suite2 = stripComments(readText('ios/App/AppTests/MetalShaderAuditTests.swift'));
   for (const token of ['default.metallib', 'rgba16Float', 'getBytes', '0.995', '1.05', 'bakePipelineState', 'halfBitsToFloat', 'XCTAssertGreaterThan']) {
