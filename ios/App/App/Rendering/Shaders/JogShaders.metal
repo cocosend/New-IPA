@@ -608,8 +608,10 @@ fragment half4 jogSilkFlowBakeFragment(
     return half4(result, 1.0h);
 }
 
-// Bake 2: MiniDiscCollector — authentic 72x68 rounded-square cartridge, chamfered edges,
-// 4 corner micro-screws, internal stiffening ribs, metallic/translucent shutter, 64mm disc bay.
+// Bake 2: MiniDiscCollector — collector 72x68 smoked tinted polycarbonate cartridge matching
+// the 9 collector MiniDisc reference designs: 4 corner micro-screws, alignment holes,
+// right-edge recessed brand bay, upper-left & lower-left frosted etched acrylic windows,
+// and left-side vertical-brushed dark metallic shutter.
 fragment half4 jogMiniDiscCollectorBakeFragment(
     JogFullscreenOut in [[stage_in]],
     constant JogFrameUniforms& u [[buffer(0)]]
@@ -618,12 +620,9 @@ fragment half4 jogMiniDiscCollectorBakeFragment(
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
-    // Authentic 72x68 MiniDisc cartridge proportions (ratio 72:68 -> 0.90 x 0.85)
-    float shellSdf = sdRoundedBox(p, float2(0.90f, 0.85f), 0.095f);
-    // Authentic top-right insertion chamfer notch
-    float cornerCut = (p.x + p.y) - 1.57f;
-    float cartridgeSdf = max(shellSdf, cornerCut);
-    half shellMask = aaCoverage(cartridgeSdf);
+    // Authentic 72x68 rounded-square collector MiniDisc chassis
+    float shellSdf = sdRoundedBox(p, float2(0.90f, 0.85f), 0.084f);
+    half shellMask = aaCoverage(shellSdf);
     if (shellMask <= 0.0005h) {
         return half4(pureWhite, 1.0h);
     }
@@ -634,54 +633,66 @@ fragment half4 jogMiniDiscCollectorBakeFragment(
     half3 accentP3 = half3(u.emissiveAccentP3.rgb);
     half3 shutterTint = collectorShutterColor(u.skinVariantId);
 
-    // Translucent polycarbonate thickness & internal specular wall refraction
-    float wallRim = smoothstep(-0.11f, -0.006f, cartridgeSdf);
-    half3 darkTint = shellColor * mix(0.32h, 0.52h, 1.0h - shellOpacity);
-    half3 litShell = mix(darkTint, shellColor, half(saturate(0.46f + p.y * 0.28f - p.x * 0.14f)));
+    // Smoked translucent tinted polycarbonate body & internal specular wall refraction
+    float wallRim = smoothstep(-0.098f, -0.005f, shellSdf);
+    float bodyGrad = saturate(0.45f + p.y * 0.25f - p.x * 0.12f);
+    half3 smokedBase = shellColor * mix(0.14h, 0.26h, 1.0h - shellOpacity) + half3(0.022h);
+    half3 litShell = mix(smokedBase, shellColor * 0.56h + half3(0.032h), half(bodyGrad));
     // Crystal Frost (edition 0) lifts base clarity for icy clear-acrylic look
     if (u.skinVariantId == 0u) {
         litShell = mix(litShell, half3(0.84h, 0.90h, 0.96h), 0.42h);
     }
-    litShell += accentP3 * half(wallRim * 0.34f);
+    litShell += mix(shellColor, accentP3, 0.55h) * half(wallRim * 0.34f);
 
     // Internal polycarbonate stiffening ribs & molded track cavity walls
     float ribH = abs(abs(p.y) - 0.745f) - 0.011f;
     float ribV = abs(abs(p.x) - 0.785f) - 0.011f;
     float innerWall = abs(abs(p.y) - 0.695f) - 0.006f;
     half ribs = max(max(aaCoverage(ribH), aaCoverage(ribV)), aaCoverage(innerWall) * 0.55h);
-    litShell = mix(litShell, darkTint * 0.72h, ribs * 0.52h);
+    litShell = mix(litShell, smokedBase * 0.60h, ribs * 0.68h);
 
-    // Molded grip serrations along left edge
-    float gripBand = smoothstep(-0.89f, -0.86f, p.x) * (1.0f - smoothstep(-0.80f, -0.77f, p.x)) *
-                     step(abs(p.y), 0.34f);
-    float gripGrooves = 0.5f + 0.5f * sin(p.y * 165.0f);
-    litShell = mix(litShell, darkTint * 0.55h, half(gripBand * gripGrooves * 0.52f));
+    // Right-edge recessed rectangular molded brand bay
+    float rightBaySdf = sdRoundedBox(p - float2(0.815f, 0.14f), float2(0.032f, 0.145f), 0.010f);
+    litShell = mix(litShell, smokedBase * 0.48h, aaCoverage(rightBaySdf) * 0.80h);
+    litShell += mix(half3(0.24h), accentP3, 0.30h) * aaRing(rightBaySdf, 0.0f, 0.0038f);
 
-    // 4 molded corner micro-screws / alignment cutouts
+    // 4 realistic recessed corner micro-screws & mechanical alignment sockets
     half screwSlot = 0.0h;
-    half screwHead = evaluateCornerScrews(p, float2(0.77f, 0.72f), screwSlot);
-    litShell = mix(litShell, darkTint * 0.45h + half3(0.14h), screwHead * 0.72h);
-    litShell = mix(litShell, darkTint * 0.22h, screwSlot * 0.85h);
+    half screwHead = evaluateCornerScrews(p, float2(0.775f, 0.725f), screwSlot);
+    litShell = mix(litShell, smokedBase * 0.45h + half3(0.11h), screwHead * 0.82h);
+    litShell = mix(litShell, smokedBase * 0.18h, screwSlot * 0.90h);
+    // Secondary upper-left & lower-left alignment holes
+    float holeTop = length(p - float2(-0.62f, 0.735f)) - 0.046f;
+    float holeBot = length(p - float2(-0.62f, -0.735f)) - 0.042f;
+    litShell = mix(litShell, half3(0.008h), max(aaCoverage(holeTop), aaCoverage(holeBot)) * 0.90h);
 
     // Circular 64mm disc window bevel
-    litShell += mix(half3(0.92h), accentP3, 0.45h) * aaRing(r, 0.696f, 0.0075f) * 0.58h;
-    litShell *= half(1.0f - 0.24f * float(aaRing(r, 0.710f, 0.0055f)));
+    litShell += mix(half3(0.88h), accentP3, 0.48h) * aaRing(r, 0.702f, 0.0065f) * 0.56h;
+    litShell = mix(litShell, smokedBase * 0.35h, aaCoverage(r - 0.696f));
 
-    // Right-side authentic sliding shutter (metallic / anodized finish per edition)
-    float shutterSdf = sdRoundedBox(p - float2(0.59f, 0.0f), float2(0.245f, 0.61f), 0.028f);
+    // Upper-left & lower-left frosted etched-glass polycarbonate windows (100% pure MSL)
+    float upperFrostSdf = sdRoundedBox(p - float2(-0.72f, 0.485f), float2(0.145f, 0.215f), 0.026f);
+    float lowerFrostSdf = sdRoundedBox(p - float2(-0.525f, -0.52f), float2(0.34f, 0.27f), 0.030f);
+    half frostMask = max(aaCoverage(upperFrostSdf), aaCoverage(lowerFrostSdf));
+    float frostTex = evaluateProceduralFrostEtch(p);
+    half3 frostTint = mix(half3(0.14h, 0.15h, 0.17h), discTint * 0.38h + half3(0.10h), 0.55h);
+    half3 frostCol = frostTint * half(0.75f + 0.95f * frostTex);
+    litShell = mix(litShell, frostCol, frostMask * 0.76h);
+    litShell += mix(half3(0.36h), accentP3, 0.35h) * max(aaRing(upperFrostSdf, 0.0f, 0.0042f), aaRing(lowerFrostSdf, 0.0f, 0.0042f));
+
+    // Left-side vertical-brushed dark anodized metal shutter plate (matching collector references)
+    float shutterSdf = sdRoundedBox(p - float2(-0.535f, 0.0f), float2(0.355f, 0.235f), 0.028f);
     half shutterMask = aaCoverage(shutterSdf);
-    float brushV = 0.5f + 0.5f * sin(p.x * 290.0f + sin(p.y * 14.0f) * 0.4f);
-    half3 shutterCol = shutterTint * half(0.84f + 0.16f * brushV + 0.08f * p.y);
-    shutterCol += discTint * 0.10h;
-    // Recessed shutter latch slot
-    float slotSdf = sdRoundedBox(p - float2(0.725f, 0.34f), float2(0.040f, 0.085f), 0.014f);
-    shutterCol = mix(shutterCol, darkTint * 0.40h, aaCoverage(slotSdf) * 0.88h);
-
-    litShell = mix(litShell, shutterCol, shutterMask * 0.92h);
-    litShell += half3(0.96h, 0.98h, 1.0h) * aaRing(shutterSdf, 0.0f, 0.0045f) * 0.48h;
+    float vertBrush = 0.5f + 0.5f * sin(p.x * 460.0f + sin(p.y * 28.0f) * 0.35f);
+    float shutterSheen = 0.5f + 0.5f * cos((p.x + 0.53f) * 4.2f);
+    half3 darkAnodized = mix(half3(0.032h, 0.034h, 0.038h), shutterTint * 0.16h + half3(0.024h), 0.45h);
+    half3 shutterCol = darkAnodized * half(0.72f + 0.65f * vertBrush + 0.42f * shutterSheen);
+    litShell = mix(litShell, shutterCol, shutterMask * 0.97h);
+    // Razor-thin metallic chamfer border around the left shutter
+    litShell += mix(half3(0.42h), shutterTint, 0.32h) * aaRing(shutterSdf, 0.0f, 0.0042f);
 
     // Crisp outer beveled acrylic edge highlight
-    litShell += half3(0.95h) * aaRing(cartridgeSdf, -0.008f, 0.0048f) * 0.34h;
+    litShell += mix(half3(0.86h), accentP3, 0.30h) * aaRing(shellSdf, -0.006f, 0.0046f) * 0.36h;
 
     half3 result = mix(pureWhite, litShell, shellMask);
     return half4(result, 1.0h);
@@ -962,9 +973,8 @@ fragment half4 jogMiniDiscCollectorFragment(
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
-    float shellSdf = sdRoundedBox(p, float2(0.90f, 0.85f), 0.095f);
-    float cartridgeSdf = max(shellSdf, (p.x + p.y) - 1.57f);
-    half shellMask = aaCoverage(cartridgeSdf);
+    float shellSdf = sdRoundedBox(p, float2(0.90f, 0.85f), 0.084f);
+    half shellMask = aaCoverage(shellSdf);
     if (shellMask <= 0.0005h) {
         return half4(pureWhite, 1.0h);
     }
@@ -978,11 +988,18 @@ fragment half4 jogMiniDiscCollectorFragment(
     bool hasCover = ((u.flags & kJogFlagHasCustomCover) != 0u);
     bool tintCover = ((u.flags & kJogFlagCoverTintEnabled) != 0u);
 
-    // 64mm inner optical disc bay inside 72x68 cartridge (r <= 0.690)
-    half discMask = aaCoverage(r - 0.690f);
-    // Keep right-side sliding shutter opaque in front of the optical disc
-    float shutterSdf = sdRoundedBox(p - float2(0.59f, 0.0f), float2(0.245f, 0.61f), 0.028f);
-    half visibleDiscMask = discMask * (1.0h - aaCoverage(shutterSdf) * 0.90h);
+    // Left vertical-brushed dark anodized shutter occludes the spinning disc behind it
+    float shutterSdf = sdRoundedBox(p - float2(-0.535f, 0.0f), float2(0.355f, 0.235f), 0.028f);
+    half shutterOcc = aaCoverage(shutterSdf);
+
+    // Upper-left & lower-left frosted etched-glass windows transmit softened colorful disc glare
+    float upperFrostSdf = sdRoundedBox(p - float2(-0.72f, 0.485f), float2(0.145f, 0.215f), 0.026f);
+    float lowerFrostSdf = sdRoundedBox(p - float2(-0.525f, -0.52f), float2(0.34f, 0.27f), 0.030f);
+    half frostWindowMask = max(aaCoverage(upperFrostSdf), aaCoverage(lowerFrostSdf)) * (1.0h - shutterOcc);
+
+    // 64mm inner optical disc bay inside 72x68 cartridge (r <= 0.692)
+    half discMask = aaCoverage(r - 0.692f);
+    half visibleDiscMask = discMask * (1.0h - shutterOcc);
 
     half3 baseCol = bakedShell;
     half3 emissiveCol = half3(0.0h);
@@ -1002,7 +1019,7 @@ fragment half4 jogMiniDiscCollectorFragment(
         if (hasCover) {
             // Custom cover seated inside 64mm disc under subtle translucent prismatic diffraction sheen (~20%)
             half3 coverArt = sampleRotatedDeckCover(
-                p, 0.690f, u.platterAngle, coverTexture, linearSampler, accentP3, tintCover
+                p, 0.692f, u.platterAngle, coverTexture, linearSampler, accentP3, tintCover
             );
             discColor = saturate(coverArt + filteredRainbow * half(dataZone * 0.20f));
             rainbowEmissiveGain = 0.22h;
@@ -1021,9 +1038,15 @@ fragment half4 jogMiniDiscCollectorFragment(
         half waveCov = evaluateCircularWaveform(phi, r, 0.605f, 0.018f + 0.015f * u.audioEnergy, waveformRing);
 
         // Rotating optical disc position index bar
-        float idxBand = smoothstep(0.255f, 0.275f, rotP.y) * (1.0f - smoothstep(0.635f, 0.655f, rotP.y));
+        float idxBand = smoothstep(0.36f, 0.38f, rotP.y) * (1.0f - smoothstep(0.645f, 0.665f, rotP.y));
         float idxW = max(fwidth(rotP.x), 0.002f);
         half idxMask = half((1.0f - smoothstep(0.012f - idxW, 0.012f + idxW, abs(rotP.x))) * idxBand);
+
+        // Deep dark magnetic clamping moat around hub (r in 0.225..0.345) matching collector references
+        half moatMask = aaCoverage(r - 0.345f) * (1.0h - aaCoverage(r - 0.225f));
+        half moatRing = aaRing(r, 0.345f, 0.008f);
+        discColor = mix(discColor, half3(0.022h), moatMask * 0.94h);
+        discColor += mix(half3(0.32h), discTint, 0.40h) * moatRing;
 
         // Precision metallic GGX center clamping hub (r <= 0.225) strictly ON TOP of cover
         half hubMask = aaCoverage(r - 0.225f);
@@ -1036,14 +1059,23 @@ fragment half4 jogMiniDiscCollectorFragment(
         hubSteel = mix(hubSteel, half3(0.14h, 0.15h, 0.17h), aaCoverage(r - 0.085f));
         discColor = mix(discColor, hubSteel, hubMask);
 
+        // Frosted-glass glare scattering where spinning disc / cover passes under etched glass windows
+        if (frostWindowMask > 0.001h) {
+            float frostEtch = evaluateProceduralFrostEtch(p);
+            half3 frostedTint = mix(half3(0.16h), discTint * 0.42h + half3(0.12h), 0.55h);
+            half3 diffused = mix(discColor * 0.64h + frostedTint * 0.25h, frostedTint * half(0.75f + 1.15f * frostEtch), 0.50h);
+            discColor = mix(discColor, diffused, frostWindowMask * 0.84h);
+        }
+
         // Optical transparency blend under translucent shell
-        half discReveal = hasCover ? 0.94h : mix(0.92h, 0.76h, shellOpacity);
+        half discReveal = hasCover ? 0.94h : mix(0.92h, 0.78h, shellOpacity);
         baseCol = mix(baseCol, mix(bakedShell * 0.78h + shellColor * 0.12h, discColor, discReveal), visibleDiscMask);
-        emissiveCol += (filteredRainbow * half(dataZone) * rainbowEmissiveGain + accentP3 * (waveCov * 0.42h + idxMask * 0.85h)) * visibleDiscMask;
+        emissiveCol += (filteredRainbow * half(dataZone) * rainbowEmissiveGain + accentP3 * (waveCov * 0.42h + idxMask * 0.85h))
+            * visibleDiscMask * (1.0h - frostWindowMask * 0.68h);
     }
 
     // Translucent collector acrylic edge internal glow
-    half acrylicEdge = aaRing(cartridgeSdf, -0.013f, 0.011f);
+    half acrylicEdge = aaRing(shellSdf, -0.013f, 0.011f);
     emissiveCol += accentP3 * acrylicEdge * 0.36h;
 
     half3 lit = applyEDREmissive(baseCol, emissiveCol, headroom);

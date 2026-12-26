@@ -107,6 +107,7 @@ jobs:
             "${DROP_DIR}/${IPA_FILENAME}" \
             "${DROP_DIR}/SHA256SUMS.txt" \
             "${DROP_DIR}/release-manifest.json" \
+            "${DROP_DIR}/IPA_PASSPORT.md" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${MANIFEST_SHA}" \
             --title "${TITLE}" \

@@ -226,7 +226,7 @@ public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendab
         }
     }
 
-    /// Metallic/anodized right-side shutter finish (linear Display P3).
+    /// Metallic/anodized left-side shutter tint (linear Display P3).
     public var shutterColorP3: SIMD3<Float> {
         switch self {
         case .crystalFrost:
