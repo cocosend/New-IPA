@@ -159,7 +159,7 @@ public final class MetalBackendPreferences: ObservableObject {
 
     public static func supportsMetal4(device: MTLDevice?) -> Bool {
         guard let device = device else { return false }
-        #if ARTSS_METAL4_SDK_AVAILABLE
+        #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
         if #available(iOS 26.0, *) {
             return device.supportsFamily(.metal4)
         }

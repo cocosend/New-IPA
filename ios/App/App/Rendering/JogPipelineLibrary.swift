@@ -231,7 +231,7 @@ public final class JogPipelineLibrary {
         }
 
         let builtState: MTLRenderPipelineState?
-        #if ARTSS_METAL4_SDK_AVAILABLE
+        #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
         if #available(iOS 26.0, *),
            device.supportsFamily(.metal4),
            let metal4State = compileWithMetal4Compiler(
@@ -266,7 +266,7 @@ public final class JogPipelineLibrary {
         return (builtState, addedToArchive)
     }
 
-    #if ARTSS_METAL4_SDK_AVAILABLE
+    #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
     @available(iOS 26.0, *)
     private func compileWithMetal4Compiler(
         library: MTLLibrary,
