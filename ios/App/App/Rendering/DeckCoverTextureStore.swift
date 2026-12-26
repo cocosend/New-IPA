@@ -52,18 +52,18 @@ public final class DeckCoverTextureStore: ObservableObject {
     private let coversDirectoryURL: URL
     private let workerQueue = DispatchQueue(label: "com.artss.metal.deckCoverLoader", qos: .userInitiated)
 
-    // Thread-safe GPU texture & state storage readable from Metal render thread without main-actor hops.
+    // All mutable nonisolated state below is accessed while holding stateLock.
     private let stateLock = NSLock()
     nonisolated(unsafe) private var gpuDevice: MTLDevice?
     nonisolated(unsafe) private var blitCommandQueue: MTLCommandQueue?
-    private var placeholderTexture: MTLTexture?
-    private var textureA: MTLTexture?
-    private var textureB: MTLTexture?
-    private var hasDiskCoverA: Bool = false
-    private var hasDiskCoverB: Bool = false
-    private var needsReloadA: Bool = false
-    private var needsReloadB: Bool = false
-    private var cachedTintEnabled: Bool = false
+    nonisolated(unsafe) private var placeholderTexture: MTLTexture?
+    nonisolated(unsafe) private var textureA: MTLTexture?
+    nonisolated(unsafe) private var textureB: MTLTexture?
+    nonisolated(unsafe) private var hasDiskCoverA: Bool = false
+    nonisolated(unsafe) private var hasDiskCoverB: Bool = false
+    nonisolated(unsafe) private var needsReloadA: Bool = false
+    nonisolated(unsafe) private var needsReloadB: Bool = false
+    nonisolated(unsafe) private var cachedTintEnabled: Bool = false
 
     private var memoryWarningObserver: NSObjectProtocol?
 
