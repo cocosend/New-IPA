@@ -50,7 +50,6 @@ public final class Metal4JogBackend: JogRenderBackend {
               let sharedEvent = device.makeSharedEvent() else {
             return nil
         }
-        queue.label = "ARTSS.Metal4.JogQueue.\(deckLabel)"
         cmdBuffer.label = "ARTSS.Metal4.JogCommandBuffer.\(deckLabel)"
         sharedEvent.label = "ARTSS.Metal4.JogCompletionEvent.\(deckLabel)"
 
@@ -69,8 +68,6 @@ public final class Metal4JogBackend: JogRenderBackend {
                   let argTable = try? device.makeArgumentTable(descriptor: tableDescriptor) else {
                 return nil
             }
-            allocator.label = "ARTSS.Metal4.JogAllocator.\(deckLabel).Slot\(slot)"
-            argTable.label = "ARTSS.Metal4.JogArgTable.\(deckLabel).Slot\(slot)"
             allocators.append(allocator)
             tables.append(argTable)
         }
