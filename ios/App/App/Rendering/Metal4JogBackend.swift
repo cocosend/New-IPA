@@ -8,7 +8,7 @@ import QuartzCore
 /// - 3-slot `MTL4ArgumentTable` ring for batch fragment binding (`buffer(0/1)`, `texture(0/1)`, `sampler(0)`)
 /// - Explicit `MTLResidencySet` bound to queue (mutated ONLY when resource composition changes)
 /// - Explicit cross-pass barrier between Pass 0 static skin bake and Pass 1 dynamic TBDR pass
-/// - Strict Metal 4 presentation sequence: `endCommandBuffer()` -> `waitForDrawable` -> `commit` -> `signalDrawable` -> `signalEvent` -> `present(afterMinimumDuration:)`
+/// - Strict Metal 4 presentation sequence: `endCommandBuffer()` -> `waitForDrawable` -> `commit` -> `signalDrawable` -> `signalEvent` -> `drawable.present()`
 @available(iOS 26.0, *)
 public final class Metal4JogBackend: JogRenderBackend {
     private static let ringSlotCount = 3
@@ -256,7 +256,7 @@ public final class Metal4JogBackend: JogRenderBackend {
         commandQueue.commit([commandBuffer])
         commandQueue.signalDrawable(drawable)
         commandQueue.signalEvent(completionEvent, value: signalValue)
-        drawable.present(afterMinimumDuration: packet.targetMinFrameDuration)
+        drawable.present()
         return true
     }
 

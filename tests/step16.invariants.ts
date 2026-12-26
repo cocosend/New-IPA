@@ -1090,6 +1090,7 @@ async function runStaticIosProjectChecks(): Promise<void> {
     'commandQueue.commit([commandBuffer])',
     'signalDrawable(drawable)',
     'signalEvent(',
+    'drawable.present()',
     'renderOffscreen(',
   ]) {
     assert.ok(
@@ -1097,6 +1098,10 @@ async function runStaticIosProjectChecks(): Promise<void> {
       `Metal4JogBackend.swift missing required Part 4 Metal 4 primitive: ${requiredM4Token}`
     );
   }
+  assert.ok(
+    !m4BackendSrc.includes('afterMinimumDuration') && !m3BackendSrc.includes('afterMinimumDuration'),
+    'Metal4JogBackend and Metal3JogBackend must NEVER call present(afterMinimumDuration:) when using CAMetalDisplayLink'
+  );
 
   for (const requiredPipelineM4Token of [
     'MTL4Compiler',
