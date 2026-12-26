@@ -442,13 +442,18 @@ final class MetalShaderAuditTests: XCTestCase {
     // MARK: - 4. Pixel-Exact Metal 4 vs Metal 3 Offscreen Parity (< 1e-3 FP16 Tolerance)
 
     func testMetal4AndMetal3OffscreenParity() throws {
+#if ARTSS_METAL4_SDK_AVAILABLE
         if #available(iOS 26.0, *) {
             try runMetal4AndMetal3OffscreenParityAudit()
         } else {
             throw XCTSkip("Metal 4 offscreen parity requires iOS 26.0+")
         }
+#else
+        throw XCTSkip("Metal 4 APIs are unavailable in this SDK")
+#endif
     }
 
+#if ARTSS_METAL4_SDK_AVAILABLE
     @available(iOS 26.0, *)
     private func runMetal4AndMetal3OffscreenParityAudit() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal GPU device unavailable")
@@ -638,6 +643,7 @@ final class MetalShaderAuditTests: XCTestCase {
             )
         }
     }
+#endif
 
     // MARK: - Offscreen GPU Render + Half-Float Readback
 
