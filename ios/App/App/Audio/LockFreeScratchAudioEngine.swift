@@ -33,7 +33,7 @@ public struct AudioPhaseSyncSample: Equatable, Sendable {
 ///
 /// Architectural invariants:
 /// - **Strictly lock-free render thread:** `AVAudioSourceNode` captures only raw C pointers
-///   (`UnsafeMutablePointer<ArtssLockFreeAudioDeck>`) and calls `artss_deck_render_frames(...)`
+///   (`OpaquePointer`) and calls `artss_deck_render_frames(...)`
 ///   with zero locks, zero ARC traffic, zero heap allocations, and zero logging.
 /// - **4-point Cubic Hermite interpolation + 64-sample cosine de-click ramp** in C11.
 /// - **Phase sync with Metal:** `AVAudioTime.seconds(forHostTime:)` minus `outputLatency` & A2DP offset.
@@ -82,8 +82,8 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     private var deckASourceNode: AVAudioSourceNode?
     private var deckBSourceNode: AVAudioSourceNode?
 
-    private let deckAPtr: UnsafeMutablePointer<ArtssLockFreeAudioDeck>
-    private let deckBPtr: UnsafeMutablePointer<ArtssLockFreeAudioDeck>
+    private let deckAPtr: OpaquePointer
+    private let deckBPtr: OpaquePointer
 
     // Retained PCM allocations owned by the control layer (never touched by audio thread after retirement).
     private var deckABuffers: [OwnedPcmBuffer] = []
@@ -410,7 +410,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
 
     // MARK: - Private Session & Graph Construction
 
-    private func deckPointer(for deck: JogDeckSide) -> UnsafeMutablePointer<ArtssLockFreeAudioDeck> {
+    private func deckPointer(for deck: JogDeckSide) -> OpaquePointer {
         deck == .deckA ? deckAPtr : deckBPtr
     }
 
@@ -504,7 +504,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     /// Zero Swift object captures, zero ARC operations, zero locks, zero heap allocations.
     private func makeLockFreeSourceNode(
         format: AVAudioFormat,
-        deckPtr: UnsafeMutablePointer<ArtssLockFreeAudioDeck>
+        deckPtr: OpaquePointer
     ) -> AVAudioSourceNode {
         let rawDeck = deckPtr
         return AVAudioSourceNode(format: format) { _, timestamp, frameCount, audioBufferList -> OSStatus in

@@ -231,6 +231,7 @@ public final class JogPipelineLibrary {
         }
 
         let builtState: MTLRenderPipelineState?
+        #if ARTSS_METAL4_SDK_AVAILABLE
         if #available(iOS 26.0, *),
            device.supportsFamily(.metal4),
            let metal4State = compileWithMetal4Compiler(
@@ -248,6 +249,14 @@ public final class JogPipelineLibrary {
                 builtState = try? device.makeRenderPipelineState(descriptor: descriptor)
             }
         }
+        #else
+        do {
+            builtState = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            descriptor.binaryArchives = nil
+            builtState = try? device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        #endif
 
         if let state = builtState {
             cacheLock.lock()
@@ -257,6 +266,7 @@ public final class JogPipelineLibrary {
         return (builtState, addedToArchive)
     }
 
+    #if ARTSS_METAL4_SDK_AVAILABLE
     @available(iOS 26.0, *)
     private func compileWithMetal4Compiler(
         library: MTLLibrary,
@@ -292,6 +302,7 @@ public final class JogPipelineLibrary {
             compilerTaskOptions: nil
         )
     }
+    #endif
 
     private func persistBinaryArchive() {
         guard let archive = binaryArchive, let url = binaryArchiveURL else { return }

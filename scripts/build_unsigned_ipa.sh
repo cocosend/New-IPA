@@ -18,6 +18,26 @@ PROJECT_PATH="ios/App/App.xcodeproj"
 SCHEME_NAME="App"
 BUNDLE_ID="com.artss.djcreator"
 
+# Metal 4 is an SDK-gated backend. Older/partial Xcode SDK installations can contain
+# iOS 26 availability headers without exporting the MTL4 Swift declarations. Compile
+# the Metal 4 implementation only when the active SDK actually exports MTL4CommandQueue.
+metal4_sdk_flag() {
+  local sdk_name="${1}"
+  local sdk_path
+  sdk_path="$(xcrun --sdk "${sdk_name}" --show-sdk-path 2>/dev/null || true)"
+  if [ -n "${sdk_path}" ] && grep -Rqs "MTL4CommandQueue" "${sdk_path}/System/Library/Frameworks/Metal.framework" 2>/dev/null; then
+    printf '%s' "ARTSS_METAL4_SDK_AVAILABLE"
+  fi
+}
+
+TEST_METAL4_FLAG="$(metal4_sdk_flag iphonesimulator)"
+if [ -n "${TEST_METAL4_FLAG}" ]; then
+  TEST_SWIFT_FLAGS="DEBUG ${TEST_METAL4_FLAG}"
+else
+  TEST_SWIFT_FLAGS="DEBUG"
+fi
+ARCHIVE_SWIFT_FLAGS="$(metal4_sdk_flag iphoneos)"
+
 # Guard: Never simulate Xcode tests or fabricate an IPA on non-macOS hosts.
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "ERROR: xcodebuild is not available on this host ($(uname -s))." >&2
@@ -131,6 +151,7 @@ xcodebuild test \
   -destination "${TEST_DESTINATION}" \
   -derivedDataPath "${DERIVED_TEST_DIR}" \
   -resultBundlePath "${TEST_RESULT_BUNDLE}" \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS="${TEST_SWIFT_FLAGS}" \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
@@ -170,6 +191,7 @@ xcodebuild clean archive \
   -archivePath "${ARCHIVE_PATH}" \
   ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=NO \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS="${ARCHIVE_SWIFT_FLAGS}" \
   PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID}" \
   MARKETING_VERSION="${SHORT_VER}" \
   CURRENT_PROJECT_VERSION="${BUILD_TS}" \
