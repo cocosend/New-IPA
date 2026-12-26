@@ -16,9 +16,8 @@ constant uint kFlagPlaying             = 1u << 0;
 constant uint kFlagTouching            = 1u << 1;
 constant uint kFlagScratching          = 1u << 2;
 constant uint kFlagDeckB               = 1u << 3;
-constant uint kJogFlagHasCustomCover      = 1u << 5;
-constant uint kJogFlagCoverTintEnabled    = 1u << 6;
-constant uint kJogFlagDarkObsidianSurface = 1u << 7;
+constant uint kJogFlagHasCustomCover   = 1u << 5;
+constant uint kJogFlagCoverTintEnabled = 1u << 6;
 
 // Mirror of Swift `JogFrameUniforms` (strictly 96 bytes, 16-byte aligned).
 struct JogFrameUniforms {
@@ -67,13 +66,6 @@ vertex JogFullscreenOut jogFullscreenVertex(uint vertexId [[vertex_id]]) {
 
 static inline float sqr(float x) {
     return x * x;
-}
-
-static inline half3 jogExteriorColor(constant JogFrameUniforms& u) {
-    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
-    return ((u.flags & kJogFlagDarkObsidianSurface) != 0u)
-        ? half3(0.0392h, 0.0392h, 0.0471h) // #0A0A0C Obsidian base
-        : pureWhite;                       // #FFFFFF Pure White
 }
 
 static inline float2 centeredJogCoords(float2 uv, float2 viewportSize) {
@@ -492,7 +484,7 @@ fragment half4 jogSilverCarbonBakeFragment(
     JogFullscreenOut in [[stage_in]],
     constant JogFrameUniforms& u [[buffer(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
     float phi = atan2(p.y, p.x);
@@ -579,7 +571,7 @@ fragment half4 jogSilkFlowBakeFragment(
     JogFullscreenOut in [[stage_in]],
     constant JogFrameUniforms& u [[buffer(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
     float phi = atan2(p.y, p.x);
@@ -624,7 +616,7 @@ fragment half4 jogMiniDiscCollectorBakeFragment(
     JogFullscreenOut in [[stage_in]],
     constant JogFrameUniforms& u [[buffer(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
@@ -713,7 +705,7 @@ fragment half4 jogMiniDiscObsidianBakeFragment(
     JogFullscreenOut in [[stage_in]],
     constant JogFrameUniforms& u [[buffer(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
@@ -793,7 +785,7 @@ fragment half4 jogSilverCarbonFragment(
     texture2d<half, access::sample> coverTexture [[texture(1)]],
     sampler linearSampler [[sampler(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
@@ -897,7 +889,7 @@ fragment half4 jogSilkFlowFragment(
     texture2d<half, access::sample> coverTexture [[texture(1)]],
     sampler linearSampler [[sampler(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
@@ -977,7 +969,7 @@ fragment half4 jogMiniDiscCollectorFragment(
     texture2d<half, access::sample> coverTexture [[texture(1)]],
     sampler linearSampler [[sampler(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 
@@ -1101,7 +1093,7 @@ fragment half4 jogMiniDiscObsidianFragment(
     texture2d<half, access::sample> coverTexture [[texture(1)]],
     sampler linearSampler [[sampler(0)]]
 ) {
-    const half3 pureWhite = jogExteriorColor(u);
+    const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     float2 p = centeredJogCoords(in.uv, u.viewportSize);
     float r = length(p);
 

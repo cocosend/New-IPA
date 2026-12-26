@@ -13,11 +13,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        AppShellAppearance.applyOpaquePureWhiteChrome()
 
         let win = UIWindow(windowScene: windowScene)
-        win.backgroundColor = UIColor(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
+        win.overrideUserInterfaceStyle = .light
+        win.backgroundColor = .white
         win.isOpaque = true
-        win.rootViewController = MainViewController()
+        AppShellAppearance.enforcePureWhiteWindow(win)
+        win.rootViewController = PureWhiteShellHostingController()
         self.window = win
         win.makeKeyAndVisible()
 

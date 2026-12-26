@@ -65,12 +65,6 @@ import {
 } from './jog/JogWheelRenderer';
 import { JogTouchController } from './jog/JogTouchController';
 import {
-  NativeJogBridge,
-  NATIVE_METAL_SKIN_OPTIONS,
-  type NativeMetalSkinFamily,
-  type ShellThemeId,
-} from '../platform/NativeJogBridge';
-import {
   applyPlatformClasses,
   detectPlatformProfile,
   type PlatformProfile,
@@ -388,10 +382,6 @@ export class DjReleaseUI {
   private skinImageInput!: HTMLInputElement;
   private readonly jogSkinManager: JogSkinManager;
   private jogSkinTarget: JogSkinTarget = 'BOTH';
-  private readonly nativeJogBridge = new NativeJogBridge();
-  private shellTheme: ShellThemeId = 'obsidian';
-  private activeNativeSkinId = 'sc-cyan';
-  private nativeJogWasTouching: Record<DeckId, boolean> = { A: false, B: false };
   private prevDeckHasTrack: Record<DeckId, boolean> = { A: false, B: false };
   private isDesktop = false;
   private lastQueueDrawerSig = '';
@@ -716,7 +706,6 @@ export class DjReleaseUI {
     }));
     void this.jogSkinManager.hydrate();
     void this.hydrateNativeSessionAndCrate();
-    this.initShellThemeAndNativeJogBridge();
 
     this.skinImageInput = document.createElement('input');
     this.skinImageInput.type = 'file';
@@ -2604,30 +2593,6 @@ export class DjReleaseUI {
         }
         break;
       }
-      case 'shell-theme': {
-        const nextTheme: ShellThemeId = el.dataset.theme === 'studio-light' ? 'studio-light' : 'obsidian';
-        this.applyShellTheme(nextTheme, true);
-        this.haptics.impact('soft');
-        if (this.activeDrawer === 'setup') {
-          this.renderDrawerBody();
-        }
-        this.showToast(nextTheme === 'studio-light' ? 'Theme: Pure White' : 'Theme: Obsidian Dark');
-        break;
-      }
-      case 'native-metal-skin': {
-        const skinId = el.dataset.nativeSkin ?? '';
-        const opt = NATIVE_METAL_SKIN_OPTIONS.find((item) => item.id === skinId);
-        if (opt) {
-          this.activeNativeSkinId = opt.id;
-          this.nativeJogBridge.setSkin(this.jogSkinTarget, opt.family as NativeMetalSkinFamily, opt.variant);
-          this.haptics.impact('soft');
-          if (this.activeDrawer === 'setup') {
-            this.renderDrawerBody();
-          }
-          this.showToast(`Metal 4 Jog: ${opt.label} (${this.jogSkinTarget})`);
-        }
-        break;
-      }
       case 'jog-skin-preset': {
         const pid = el.dataset.preset as JogSkinPresetId;
         if (
@@ -3522,7 +3487,6 @@ export class DjReleaseUI {
       el.setAttribute('aria-hidden', 'false');
     }
     bg?.classList.add('is-open');
-    this.syncNativeMetalJogOverlayLayout(true);
     this.renderDrawerBody();
   }
 
@@ -3536,7 +3500,6 @@ export class DjReleaseUI {
       el.setAttribute('aria-hidden', 'true');
     }
     bg?.classList.remove('is-open');
-    this.syncNativeMetalJogOverlayLayout(true);
   }
 
   private renderDrawerBody(): void {
@@ -4144,24 +4107,6 @@ export class DjReleaseUI {
       }
       // Keep ProMotion touch-boost alive briefly while platter inertia coasts to rest
       this.proMotionBoost.setInertiaTailActive(this.jogPhysics.A.inInertia || this.jogPhysics.B.inInertia);
-
-      if (this.nativeJogBridge.isAvailable) {
-        this.syncNativeMetalJogOverlayLayout(false);
-        this.nativeJogBridge.syncPlayback(
-          'A',
-          fA.isPlaying,
-          physOut.sub,
-          this.jogPhysics.A.bendRatio,
-          dA.duration > 0 ? (fA.currentTime % 0.5) / 0.5 : 0
-        );
-        this.nativeJogBridge.syncPlayback(
-          'B',
-          fB.isPlaying,
-          physOut.sub,
-          this.jogPhysics.B.bendRatio,
-          dB.duration > 0 ? (fB.currentTime % 0.5) / 0.5 : 0
-        );
-      }
     }
 
     const activeSurface = this.isDesktop
@@ -5499,30 +5444,7 @@ export class DjReleaseUI {
     const cacheKb = Math.round(diag.cacheBytes / 1024);
 
     const activeFeel = this.engineState.jogFeel;
-    const isPureWhite = this.shellTheme === 'studio-light';
     return `
-      <div class="sc-drawer-section" id="scShellThemeSection">
-        <div class="sc-drawer-sec-title">SHELL THEME</div>
-        <div class="sc-sound-grid is-pair" role="group" aria-label="Shell Theme">
-          <button class="sc-sound-card sc-jog-skin-btn ${!isPureWhite ? 'is-active' : ''}" data-action="shell-theme" data-theme="obsidian">
-            <span class="sc-sound-label">Obsidian Dark</span>
-          </button>
-          <button class="sc-sound-card sc-jog-skin-btn ${isPureWhite ? 'is-active' : ''}" data-action="shell-theme" data-theme="studio-light">
-            <span class="sc-sound-label">Pure White</span>
-          </button>
-        </div>
-      </div>
-      <div class="sc-drawer-section" id="scNativeMetalSkinSection">
-        <div class="sc-drawer-sec-title">METAL 4 JOG SKINS · 4 FAMILIES (8 COLLECTOR MD)</div>
-        <div class="sc-sound-grid is-presets">
-          ${NATIVE_METAL_SKIN_OPTIONS.map(
-            (opt) => `
-            <button class="sc-sound-card sc-jog-skin-btn ${this.activeNativeSkinId === opt.id ? 'is-active' : ''}" data-action="native-metal-skin" data-native-skin="${opt.id}">
-              <span class="sc-sound-label">${opt.label}</span>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
       <div class="sc-drawer-section" id="scJogSkinSection">
         <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
         <div class="sc-jog-skin-panel">
@@ -5593,107 +5515,6 @@ export class DjReleaseUI {
     const diag = this.jogSkinManager.getDiagnostics();
     const cacheKb = Math.round(diag.cacheBytes / 1024);
     el.innerHTML = `<span>VRAM ${diag.estimatedVramMb.toFixed(2)} MB (${diag.activeBitmaps}/2)</span><span>CACHE ${diag.cacheEntries} · ${cacheKb} KB</span>`;
-  }
-
-  private initShellThemeAndNativeJogBridge(): void {
-    let saved: ShellThemeId = 'obsidian';
-    try {
-      const raw = window.localStorage.getItem('artss_shell_theme');
-      if (raw === 'studio-light' || raw === 'obsidian') {
-        saved = raw;
-      }
-    } catch {
-      // ignore storage access errors
-    }
-    this.applyShellTheme(saved, false);
-
-    if (!this.nativeJogBridge.isAvailable) return;
-    document.documentElement.classList.add('sc-native-metal-jog-active');
-
-    this.nativeJogBridge.attachTelemetryListener((ev) => {
-      const deck: DeckId = ev.deck;
-      const wasTouching = this.nativeJogWasTouching[deck];
-      this.nativeJogWasTouching[deck] = ev.isTouching;
-
-      if (ev.isTouching && !wasTouching) {
-        this.engine.unlockAudioForMobileGesture();
-        void this.engine.initAudio();
-        if (ev.zone === 'vinyl') {
-          this.engine.beginJogTouch(deck);
-        }
-      }
-
-      if (ev.zone === 'vinyl' && ev.isScratching && Math.abs(ev.deltaAngle) > 0.0001) {
-        this.engine.rotateJog(deck, (ev.deltaAngle * 180) / Math.PI, 0.016);
-      } else if (ev.zone === 'rim' && Math.abs(ev.pitchDelta) > 0.0005) {
-        if (this.engineState.decks[deck].isPlaying) {
-          this.engine.setJogRimBend(deck, ev.pitchDelta);
-        } else if (Math.abs(ev.deltaAngle) > 0.0001) {
-          this.engine.rotateJog(deck, (ev.deltaAngle * 180) / Math.PI, 0.016);
-        }
-      }
-
-      if (!ev.isTouching && wasTouching) {
-        this.engine.releaseJog(deck);
-        this.engine.endJogRimNudge(deck);
-      }
-    });
-
-    const onViewportChange = () => this.syncNativeMetalJogOverlayLayout(true);
-    window.addEventListener('resize', onViewportChange, { signal: this.windowAbort.signal });
-    window.addEventListener('orientationchange', onViewportChange, { signal: this.windowAbort.signal });
-    window.setTimeout(() => this.syncNativeMetalJogOverlayLayout(true), 120);
-  }
-
-  private applyShellTheme(theme: ShellThemeId, persist: boolean): void {
-    this.shellTheme = theme;
-    if (theme === 'studio-light') {
-      document.documentElement.dataset.shellTheme = 'studio-light';
-    } else {
-      delete document.documentElement.dataset.shellTheme;
-    }
-    if (persist) {
-      try {
-        window.localStorage.setItem('artss_shell_theme', theme);
-      } catch {
-        // ignore storage errors
-      }
-    }
-    this.nativeJogBridge.setTheme(theme);
-    this.syncNativeMetalJogOverlayLayout(true);
-  }
-
-  private syncNativeMetalJogOverlayLayout(force: boolean): void {
-    if (!this.nativeJogBridge.isAvailable) return;
-    const iosModal = document.getElementById('scIosInstallModal');
-    const modalBlocking = this.activeDrawer !== null || (iosModal !== null && !iosModal.hidden);
-
-    const measureDeck = (deckId: DeckId) => {
-      if (modalBlocking) {
-        return { x: 0, y: 0, width: 0, height: 0, visible: false };
-      }
-      const shells = this.jogShells[deckId];
-      for (let i = 0; i < shells.length; i++) {
-        const rect = shells[i].getBoundingClientRect();
-        if (rect.width >= 40 && rect.height >= 40 && rect.bottom > 0 && rect.right > 0) {
-          return {
-            x: rect.left,
-            y: rect.top,
-            width: rect.width,
-            height: rect.height,
-            visible: true,
-          };
-        }
-      }
-      return { x: 0, y: 0, width: 0, height: 0, visible: false };
-    };
-
-    this.nativeJogBridge.updateLayout(
-      measureDeck('A'),
-      measureDeck('B'),
-      this.shellTheme !== 'studio-light',
-      force
-    );
   }
 
   private renderPwaDrawerSectionHtml(): string {

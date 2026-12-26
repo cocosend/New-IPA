@@ -72,13 +72,6 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
         renderer?.notifyCoverChanged()
     }
 
-    public func setDarkObsidianSurface(_ dark: Bool) {
-        backgroundColor = dark
-            ? UIColor(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
-            : .white
-        renderer?.setDarkObsidianSurface(dark)
-    }
-
     public func applyPlaybackTelemetry(
         isPlaying: Bool,
         audioEnergy: Float,

@@ -74,15 +74,19 @@ async function runStaticIosProjectChecks(): Promise<void> {
     `ios.backgroundColor must be pure white (#FFFFFF), got ${String(bgHex)}`
   );
 
-  // 2. SceneDelegate.swift (Hybrid Obsidian/PureWhite MainViewController + Native Metal 4 Jog Overlays)
+  // 2. SceneDelegate.swift (Pure White Studio Light Mode root)
   const sceneDelegate = stripComments(readText('ios/App/App/SceneDelegate.swift'));
   assert.ok(
-    sceneDelegate.includes('MainViewController()'),
-    'SceneDelegate must mount MainViewController()'
+    sceneDelegate.includes('PureWhiteShellHostingController()'),
+    'SceneDelegate must mount PureWhiteShellHostingController()'
   );
   assert.ok(
-    sceneDelegate.includes('isOpaque = true'),
-    'SceneDelegate must enforce opaque UIWindow'
+    sceneDelegate.includes('overrideUserInterfaceStyle = .light'),
+    'SceneDelegate must force window.overrideUserInterfaceStyle = .light'
+  );
+  assert.ok(
+    sceneDelegate.includes('backgroundColor = .white'),
+    'SceneDelegate must force window.backgroundColor = .white'
   );
   assert.ok(sceneDelegate.includes('SceneDelegateProxy.shared.scene('), 'SceneDelegate must forward events via SceneDelegateProxy.shared.scene(...)');
   assert.ok(!sceneDelegate.includes('SceneDelegateProxy.shared.handle('), 'SceneDelegate must NOT call nonexistent SceneDelegateProxy.shared.handle(...)');
@@ -96,11 +100,6 @@ async function runStaticIosProjectChecks(): Promise<void> {
   assert.ok(
     mainVc.includes('registerPluginInstance(ArtssHapticsPlugin())'),
     'MainViewController must register ArtssHapticsPlugin()'
-  );
-  assert.ok(
-    mainVc.includes('registerPluginInstance(ArtssNativeJogPlugin(controller: self))')
-      && mainVc.includes('MetalJogHostView('),
-    'MainViewController must register ArtssNativeJogPlugin and mount native MetalJogHostView overlays'
   );
   assert.ok(mainVc.includes('isOpaque = true'), 'MainViewController must enforce opaque WKWebView');
 
@@ -666,8 +665,12 @@ async function runStaticIosProjectChecks(): Promise<void> {
 
   const sceneDelegateSrc = stripComments(readText('ios/App/App/SceneDelegate.swift'));
   assert.ok(
-    sceneDelegateSrc.includes('win.rootViewController = MainViewController()'),
-    'SceneDelegate must mount hybrid MainViewController() with native Metal 4 jog overlays on cold start'
+    sceneDelegateSrc.includes('win.rootViewController = PureWhiteShellHostingController()'),
+    'SceneDelegate must mount PureWhiteShellHostingController() as window rootViewController on cold start'
+  );
+  assert.ok(
+    !/\b(MainViewController|CapacitorView|WKWebView)\b/.test(sceneDelegateSrc),
+    'SceneDelegate must never mount legacy WebView/Capacitor controllers'
   );
 
   // Ensure zero read-only SwiftUI EnvironmentValues.backgroundMaterial writes remain anywhere in ios/App/App
