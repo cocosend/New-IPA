@@ -27,7 +27,7 @@ public struct JogPhysicsSnapshot: Equatable, Sendable {
     /// Continuous unwrapped platter angle in radians.
     public let platterAngle: Double
     /// Presentation angle in radians (`platterAngle + predictedAngleOffset` during 1:1 scratch,
-    /// or sub-step linearly interpolated angle during free spin).
+    /// or projected to the latest host time during free spin).
     public let renderAngle: Double
     /// Wrapped presentation angle strictly in `[0, 2π)`.
     public let normalizedAngle: Double
@@ -577,10 +577,10 @@ public final class JogPhysicsEngine {
             // 1:1 kinematic lock + predicted touch offset (ZERO interpolation lag)
             renderAngle = Self.sanitize(platterAngle + predictedAngleOffset, fallback: platterAngle)
         } else {
-            // Exact sub-step linear interpolation during free rotation
+            // Project the last fixed-step state forward to the requested host timestamp.
             let alpha = Self.clamp(accumulator / Self.fixedDt, 0.0, 1.0)
             renderAngle = Self.sanitize(
-                previousPlatterAngle + (platterAngle - previousPlatterAngle) * alpha,
+                platterAngle + (platterAngle - previousPlatterAngle) * alpha,
                 fallback: platterAngle
             )
         }
