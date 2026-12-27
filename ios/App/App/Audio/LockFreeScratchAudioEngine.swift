@@ -38,8 +38,18 @@ public struct AudioPhaseSyncSample: Equatable, Sendable {
 /// - **4-point Cubic Hermite interpolation + 64-sample cosine de-click ramp** in C11.
 /// - **Phase sync with Metal:** `AVAudioTime.seconds(forHostTime:)` minus `outputLatency` & A2DP offset.
 /// - **Idempotent route/interruption recovery:** survives 50+ rapid consecutive route changes cleanly.
-public final class LockFreeScratchAudioEngine: ObservableObject {
+public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Sendable {
     public static let shared = LockFreeScratchAudioEngine()
+
+    /// Detects XCTest execution (`XCTestConfigurationFilePath` / `XCTestBundlePath`) so headless
+    /// `macos-26` Simulator runs never block or SIGABRT on `coreaudiod` / `AudioConverterService` XPC,
+    /// while physical iPhone and iPad hardware runs the full real-time `AVAudioSession` + `AVAudioEngine` graph.
+    public static var isRunningUnderXCTest: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
 
     public static let preferredIOBufferDurationSeconds: TimeInterval = 0.0029
     public static let maxBluetoothA2DPOffsetMs: Double = 350.0
@@ -78,7 +88,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     private let controlQueue = DispatchQueue(label: "com.artss.audio.control", qos: .userInitiated)
     private let fileLoadQueue = DispatchQueue(label: "com.artss.audio.fileLoader", qos: .utility)
 
-    private var audioEngine = AVAudioEngine()
+    private lazy var audioEngine = AVAudioEngine()
     private var deckASourceNode: AVAudioSourceNode?
     private var deckBSourceNode: AVAudioSourceNode?
 
@@ -134,7 +144,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         notificationObservers.removeAll()
-        audioEngine.stop()
+        if !Self.isRunningUnderXCTest {
+            audioEngine.stop()
+        }
         artss_deck_destroy(deckAPtr)
         artss_deck_destroy(deckBPtr)
         for buf in deckABuffers { buf.deallocate() }
@@ -152,7 +164,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     public func stop() {
         controlQueue.async { [weak self] in
             guard let self = self else { return }
-            self.audioEngine.stop()
+            if !Self.isRunningUnderXCTest {
+                self.audioEngine.stop()
+            }
             DispatchQueue.main.async {
                 self.isRunning = false
             }
@@ -417,6 +431,29 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
     private func configureSessionAndStartInternal() {
         guard !isTornDown, !isInterrupted else { return }
 
+        if Self.isRunningUnderXCTest {
+            let headlessSampleRate: Double = 48000.0
+            let headlessIODuration: Double = Self.preferredIOBufferDurationSeconds
+            let headlessLatency: Double = 0.006
+            let headlessTiming = ArtssAudioSessionTiming(
+                outputSampleRate: headlessSampleRate,
+                ioBufferDuration: headlessIODuration,
+                outputLatency: headlessLatency,
+                bluetoothA2DPOffsetSeconds: bluetoothA2DPOffsetMs / 1000.0
+            )
+            artss_deck_set_session_timing(deckAPtr, headlessTiming)
+            artss_deck_set_session_timing(deckBPtr, headlessTiming)
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.activeSampleRate = headlessSampleRate
+                self.activeIOBufferDuration = headlessIODuration
+                self.activeOutputLatency = headlessLatency
+                self.isRunning = false
+            }
+            return
+        }
+
         let session = AVAudioSession.sharedInstance()
         do {
             // Dedicated club playback route (NO .mixWithOthers); Bluetooth A2DP compatible.
@@ -462,10 +499,12 @@ public final class LockFreeScratchAudioEngine: ObservableObject {
 
     private func reconfigureAndRestartEngineInternal() {
         guard !isTornDown else { return }
-        if audioEngine.isRunning {
-            audioEngine.stop()
+        if !Self.isRunningUnderXCTest {
+            if audioEngine.isRunning {
+                audioEngine.stop()
+            }
+            audioEngine.reset()
         }
-        audioEngine.reset()
         configureSessionAndStartInternal()
     }
 

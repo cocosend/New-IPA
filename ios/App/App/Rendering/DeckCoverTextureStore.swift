@@ -20,6 +20,194 @@ public enum DeckCoverTintMode: String, CaseIterable, Identifiable, Sendable, Equ
     }
 }
 
+// MARK: - Swift 6 Sendable Lock-Guarded GPU State Box
+
+private final class LockedCoverGPUState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var gpuDevice: MTLDevice?
+    private var blitCommandQueue: MTLCommandQueue?
+    private var placeholderTexture: MTLTexture?
+    private var textureA: MTLTexture?
+    private var textureB: MTLTexture?
+    private var hasDiskCoverA: Bool
+    private var hasDiskCoverB: Bool
+    private var needsReloadA: Bool
+    private var needsReloadB: Bool
+    private var cachedTintEnabled: Bool
+
+    init(
+        initialDevice: MTLDevice?,
+        initialCommandQueue: MTLCommandQueue?,
+        initialPlaceholder: MTLTexture?,
+        existsA: Bool,
+        existsB: Bool,
+        tintEnabled: Bool
+    ) {
+        self.gpuDevice = initialDevice
+        self.blitCommandQueue = initialCommandQueue
+        self.placeholderTexture = initialPlaceholder
+        self.hasDiskCoverA = existsA
+        self.hasDiskCoverB = existsB
+        self.needsReloadA = existsA
+        self.needsReloadB = existsB
+        self.cachedTintEnabled = tintEnabled
+    }
+
+    func setTintEnabled(_ enabled: Bool) {
+        lock.lock()
+        cachedTintEnabled = enabled
+        lock.unlock()
+    }
+
+    func installUploadedTexture(_ uploaded: MTLTexture?, for deckSide: JogDeckSide, markDiskPresent: Bool) {
+        lock.lock()
+        switch deckSide {
+        case .deckA:
+            textureA = nil
+            textureA = uploaded
+            if markDiskPresent { hasDiskCoverA = true }
+            needsReloadA = false
+        case .deckB:
+            textureB = nil
+            textureB = uploaded
+            if markDiskPresent { hasDiskCoverB = true }
+            needsReloadB = false
+        }
+        lock.unlock()
+    }
+
+    func clearDeck(_ deckSide: JogDeckSide) {
+        lock.lock()
+        switch deckSide {
+        case .deckA:
+            textureA = nil
+            hasDiskCoverA = false
+            needsReloadA = false
+        case .deckB:
+            textureB = nil
+            hasDiskCoverB = false
+            needsReloadB = false
+        }
+        lock.unlock()
+    }
+
+    func clearAll() {
+        lock.lock()
+        textureA = nil
+        textureB = nil
+        hasDiskCoverA = false
+        hasDiskCoverB = false
+        needsReloadA = false
+        needsReloadB = false
+        lock.unlock()
+    }
+
+    func evictOnMemoryWarning() {
+        lock.lock()
+        textureA = nil
+        textureB = nil
+        if hasDiskCoverA { needsReloadA = true }
+        if hasDiskCoverB { needsReloadB = true }
+        lock.unlock()
+    }
+
+    func renderBinding(
+        for deckSide: JogDeckSide,
+        device: MTLDevice
+    ) -> (texture: MTLTexture?, hasCustomCover: Bool, isTintEnabled: Bool, shouldReload: Bool) {
+        lock.lock()
+        ensureGPUContextLocked(device: device)
+
+        let tintEnabled = cachedTintEnabled
+        let fallback = placeholderTexture
+        let activeTexture: MTLTexture?
+        let shouldReload: Bool
+
+        switch deckSide {
+        case .deckA:
+            activeTexture = textureA
+            shouldReload = (textureA == nil && hasDiskCoverA && needsReloadA)
+            if shouldReload { needsReloadA = false }
+        case .deckB:
+            activeTexture = textureB
+            shouldReload = (textureB == nil && hasDiskCoverB && needsReloadB)
+            if shouldReload { needsReloadB = false }
+        }
+        lock.unlock()
+
+        if let active = activeTexture {
+            return (active, true, tintEnabled, shouldReload)
+        }
+        return (fallback, false, tintEnabled, shouldReload)
+    }
+
+    var currentCoverTextures: [MTLTexture] {
+        lock.lock()
+        defer { lock.unlock() }
+        var list: [MTLTexture] = []
+        list.reserveCapacity(3)
+        if let ph = placeholderTexture { list.append(ph) }
+        if let a = textureA { list.append(a) }
+        if let b = textureB { list.append(b) }
+        return list
+    }
+
+    func placeholderCoverTexture(for device: MTLDevice) -> MTLTexture? {
+        lock.lock()
+        ensureGPUContextLocked(device: device)
+        let tex = placeholderTexture
+        lock.unlock()
+        return tex
+    }
+
+    func uploadRGBA8ToPrivateTexture(
+        pixels: [UInt8],
+        width: Int,
+        height: Int,
+        label: String
+    ) -> MTLTexture? {
+        lock.lock()
+        let device = gpuDevice ?? MTLCreateSystemDefaultDevice()
+        if gpuDevice == nil, let dev = device {
+            gpuDevice = dev
+            blitCommandQueue = dev.makeCommandQueue()
+        }
+        let queue = blitCommandQueue ?? device?.makeCommandQueue()
+        lock.unlock()
+
+        guard let gpu = device, let commandQueue = queue else { return nil }
+        return DeckCoverTextureStore.blitUploadPrivateSRGBTexture(
+            device: gpu,
+            commandQueue: commandQueue,
+            pixels: pixels,
+            width: width,
+            height: height,
+            label: label
+        )
+    }
+
+    private func ensureGPUContextLocked(device: MTLDevice) {
+        if gpuDevice == nil {
+            gpuDevice = device
+            blitCommandQueue = device.makeCommandQueue()
+        }
+        if placeholderTexture == nil, let dev = gpuDevice {
+            placeholderTexture = DeckCoverTextureStore.makePlaceholderCoverTexture(
+                device: dev,
+                commandQueue: blitCommandQueue
+            )
+        }
+    }
+}
+
+private final class WeakCoverStoreBox: @unchecked Sendable {
+    weak var store: DeckCoverTextureStore?
+
+    init(_ store: DeckCoverTextureStore) {
+        self.store = store
+    }
+}
+
 // MARK: - Isolated GPU Deck Cover Texture Store
 
 /// Manages persistent per-deck (`Deck A` / `Deck B`) user cover artwork on disk (`Documents/DeckCovers/`)
@@ -40,30 +228,16 @@ public final class DeckCoverTextureStore: ObservableObject {
     @Published public var tintMode: DeckCoverTintMode {
         didSet {
             userDefaults.set(tintMode.rawValue, forKey: Self.tintModeStorageKey)
-            stateLock.lock()
-            cachedTintEnabled = (tintMode == .tinted)
-            stateLock.unlock()
+            gpuState.setTintEnabled(tintMode == .tinted)
             coverRevision &+= 1
         }
     }
     @Published public private(set) var coverRevision: UInt64 = 0
 
     private let userDefaults: UserDefaults
-    private let coversDirectoryURL: URL
-    private let workerQueue = DispatchQueue(label: "com.artss.metal.deckCoverLoader", qos: .userInitiated)
-
-    // All mutable nonisolated state below is accessed while holding stateLock.
-    private let stateLock = NSLock()
-    nonisolated(unsafe) private var gpuDevice: MTLDevice?
-    nonisolated(unsafe) private var blitCommandQueue: MTLCommandQueue?
-    nonisolated(unsafe) private var placeholderTexture: MTLTexture?
-    nonisolated(unsafe) private var textureA: MTLTexture?
-    nonisolated(unsafe) private var textureB: MTLTexture?
-    nonisolated(unsafe) private var hasDiskCoverA: Bool = false
-    nonisolated(unsafe) private var hasDiskCoverB: Bool = false
-    nonisolated(unsafe) private var needsReloadA: Bool = false
-    nonisolated(unsafe) private var needsReloadB: Bool = false
-    nonisolated(unsafe) private var cachedTintEnabled: Bool = false
+    nonisolated private let coversDirectoryURL: URL
+    nonisolated private let workerQueue = DispatchQueue(label: "com.artss.metal.deckCoverLoader", qos: .userInitiated)
+    nonisolated private let gpuState: LockedCoverGPUState
 
     private var memoryWarningObserver: NSObjectProtocol?
 
@@ -76,42 +250,53 @@ public final class DeckCoverTextureStore: ObservableObject {
         let savedTint = userDefaults.string(forKey: Self.tintModeStorageKey)
             .flatMap(DeckCoverTintMode.init(rawValue:)) ?? .pure
         self.tintMode = savedTint
-        self.cachedTintEnabled = (savedTint == .tinted)
 
         let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        self.coversDirectoryURL = docsURL.appendingPathComponent("DeckCovers", isDirectory: true)
+        let dirURL = docsURL.appendingPathComponent("DeckCovers", isDirectory: true)
+        self.coversDirectoryURL = dirURL
 
+        var initDevice: MTLDevice?
+        var initQueue: MTLCommandQueue?
+        var initPlaceholder: MTLTexture?
         #if !targetEnvironment(simulator)
         if let dev = device ?? MTLCreateSystemDefaultDevice() {
-            self.gpuDevice = dev
-            self.blitCommandQueue = dev.makeCommandQueue()
-            self.placeholderTexture = Self.makePlaceholderCoverTexture(device: dev, commandQueue: self.blitCommandQueue)
+            initDevice = dev
+            initQueue = dev.makeCommandQueue()
+            initPlaceholder = Self.makePlaceholderCoverTexture(device: dev, commandQueue: initQueue)
         }
         #endif
 
-        let existsA = FileManager.default.fileExists(atPath: coverFileURL(for: .deckA).path)
-        let existsB = FileManager.default.fileExists(atPath: coverFileURL(for: .deckB).path)
+        let urlA = dirURL.appendingPathComponent("deck_a_cover.jpg", isDirectory: false)
+        let urlB = dirURL.appendingPathComponent("deck_b_cover.jpg", isDirectory: false)
+        let existsA = FileManager.default.fileExists(atPath: urlA.path)
+        let existsB = FileManager.default.fileExists(atPath: urlB.path)
         self.hasCoverA = existsA
         self.hasCoverB = existsB
-        self.hasDiskCoverA = existsA
-        self.hasDiskCoverB = existsB
-        self.needsReloadA = existsA
-        self.needsReloadB = existsB
+
+        let sharedState = LockedCoverGPUState(
+            initialDevice: initDevice,
+            initialCommandQueue: initQueue,
+            initialPlaceholder: initPlaceholder,
+            existsA: existsA,
+            existsB: existsB,
+            tintEnabled: (savedTint == .tinted)
+        )
+        self.gpuState = sharedState
 
         self.memoryWarningObserver = notificationCenter.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
-        ) { [weak self] _ in
-            self?.handleMemoryWarning()
+        ) { _ in
+            sharedState.evictOnMemoryWarning()
         }
 
         if existsA {
-            scheduleReloadFromDisk(for: .deckA)
+            scheduleReloadFromDisk(for: .deckA, weakSelf: WeakCoverStoreBox(self))
         }
         if existsB {
-            scheduleReloadFromDisk(for: .deckB)
+            scheduleReloadFromDisk(for: .deckB, weakSelf: WeakCoverStoreBox(self))
         }
     }
 
@@ -126,12 +311,20 @@ public final class DeckCoverTextureStore: ObservableObject {
     /// Center-crops `image` to `512×512` off the main thread, persists JPEG (0.90) to `Documents/DeckCovers/`,
     /// and uploads into a `.private` `.rgba8Unorm_srgb` GPU texture via `MTLBlitCommandEncoder`.
     public func setCover(_ image: UIImage, for deckSide: JogDeckSide) {
+        guard let cgImage = image.cgImage else { return }
+        let orientation = image.imageOrientation
         let fileURL = coverFileURL(for: deckSide)
         let dirURL = coversDirectoryURL
+        let state = gpuState
+        let weakSelf = WeakCoverStoreBox(self)
+        let dimension = Self.coverDimension
 
-        workerQueue.async { [weak self] in
-            guard let self = self else { return }
-            guard let prepared = Self.prepareSquareRGBA8AndJPEG(from: image, dimension: Self.coverDimension) else {
+        workerQueue.async {
+            guard let prepared = Self.prepareSquareRGBA8AndJPEG(
+                cgImage: cgImage,
+                orientation: orientation,
+                dimension: dimension
+            ) else {
                 return
             }
 
@@ -144,35 +337,22 @@ public final class DeckCoverTextureStore: ObservableObject {
                 // Continue GPU upload even if disk persistence encountered a transient error.
             }
 
-            let uploaded = self.uploadRGBA8ToPrivateTexture(
+            let uploaded = state.uploadRGBA8ToPrivateTexture(
                 pixels: prepared.rgbaBytes,
-                width: Self.coverDimension,
-                height: Self.coverDimension,
+                width: dimension,
+                height: dimension,
                 label: "ARTSS.DeckCover.\(deckSide.label)"
             )
+            state.installUploadedTexture(uploaded, for: deckSide, markDiskPresent: true)
+            let hasUploaded = (uploaded != nil)
 
-            self.stateLock.lock()
-            switch deckSide {
-            case .deckA:
-                self.textureA = nil
-                self.textureA = uploaded
-                self.hasDiskCoverA = true
-                self.needsReloadA = false
-            case .deckB:
-                self.textureB = nil
-                self.textureB = uploaded
-                self.hasDiskCoverB = true
-                self.needsReloadB = false
-            }
-            self.stateLock.unlock()
-
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
+            Task { @MainActor in
+                guard let store = weakSelf.store else { return }
                 switch deckSide {
-                case .deckA: self.hasCoverA = (uploaded != nil)
-                case .deckB: self.hasCoverB = (uploaded != nil)
+                case .deckA: store.hasCoverA = hasUploaded
+                case .deckB: store.hasCoverB = hasUploaded
                 }
-                self.coverRevision &+= 1
+                store.coverRevision &+= 1
             }
         }
     }
@@ -180,19 +360,7 @@ public final class DeckCoverTextureStore: ObservableObject {
     /// Deletes custom cover artwork for a single deck from disk and deterministically releases its GPU texture.
     public func clearCover(for deckSide: JogDeckSide) {
         let fileURL = coverFileURL(for: deckSide)
-
-        stateLock.lock()
-        switch deckSide {
-        case .deckA:
-            textureA = nil
-            hasDiskCoverA = false
-            needsReloadA = false
-        case .deckB:
-            textureB = nil
-            hasDiskCoverB = false
-            needsReloadB = false
-        }
-        stateLock.unlock()
+        gpuState.clearDeck(deckSide)
 
         switch deckSide {
         case .deckA: hasCoverA = false
@@ -209,15 +377,7 @@ public final class DeckCoverTextureStore: ObservableObject {
     public func clearAllCovers() {
         let urlA = coverFileURL(for: .deckA)
         let urlB = coverFileURL(for: .deckB)
-
-        stateLock.lock()
-        textureA = nil
-        textureB = nil
-        hasDiskCoverA = false
-        hasDiskCoverB = false
-        needsReloadA = false
-        needsReloadB = false
-        stateLock.unlock()
+        gpuState.clearAll()
 
         hasCoverA = false
         hasCoverB = false
@@ -237,145 +397,59 @@ public final class DeckCoverTextureStore: ObservableObject {
         for deckSide: JogDeckSide,
         device: MTLDevice
     ) -> (texture: MTLTexture?, hasCustomCover: Bool, isTintEnabled: Bool) {
-        stateLock.lock()
-        ensureGPUContextLocked(device: device)
-
-        let tintEnabled = cachedTintEnabled
-        let fallback = placeholderTexture
-        let activeTexture: MTLTexture?
-        let shouldReload: Bool
-
-        switch deckSide {
-        case .deckA:
-            activeTexture = textureA
-            shouldReload = (textureA == nil && hasDiskCoverA && needsReloadA)
-            if shouldReload { needsReloadA = false }
-        case .deckB:
-            activeTexture = textureB
-            shouldReload = (textureB == nil && hasDiskCoverB && needsReloadB)
-            if shouldReload { needsReloadB = false }
+        let result = gpuState.renderBinding(for: deckSide, device: device)
+        if result.shouldReload {
+            scheduleReloadFromDisk(for: deckSide, weakSelf: WeakCoverStoreBox(self))
         }
-        stateLock.unlock()
-
-        if shouldReload {
-            scheduleReloadFromDisk(for: deckSide)
-        }
-
-        if let active = activeTexture {
-            return (active, true, tintEnabled)
-        }
-        return (fallback, false, tintEnabled)
+        return (result.texture, result.hasCustomCover, result.isTintEnabled)
     }
 
     /// All currently resident GPU cover textures (for Metal 4 `MTLResidencySet` registration in Part 4).
     public nonisolated var currentCoverTextures: [MTLTexture] {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        var list: [MTLTexture] = []
-        list.reserveCapacity(3)
-        if let ph = placeholderTexture { list.append(ph) }
-        if let a = textureA { list.append(a) }
-        if let b = textureB { list.append(b) }
-        return list
+        gpuState.currentCoverTextures
     }
 
     /// Returns the `1×1` `.private` placeholder texture (always safe to bind at `fragmentTexture(1)`).
     public nonisolated func placeholderCoverTexture(for device: MTLDevice) -> MTLTexture? {
-        stateLock.lock()
-        ensureGPUContextLocked(device: device)
-        let tex = placeholderTexture
-        stateLock.unlock()
-        return tex
+        gpuState.placeholderCoverTexture(for: device)
     }
 
     // MARK: - Memory Warning & Disk Reload
-
-    private nonisolated func handleMemoryWarning() {
-        stateLock.lock()
-        textureA = nil
-        textureB = nil
-        if hasDiskCoverA { needsReloadA = true }
-        if hasDiskCoverB { needsReloadB = true }
-        stateLock.unlock()
-    }
 
     private nonisolated func coverFileURL(for deckSide: JogDeckSide) -> URL {
         let filename = (deckSide == .deckA) ? "deck_a_cover.jpg" : "deck_b_cover.jpg"
         return coversDirectoryURL.appendingPathComponent(filename, isDirectory: false)
     }
 
-    private nonisolated func scheduleReloadFromDisk(for deckSide: JogDeckSide) {
+    private nonisolated func scheduleReloadFromDisk(for deckSide: JogDeckSide, weakSelf: WeakCoverStoreBox) {
         let fileURL = coverFileURL(for: deckSide)
-        workerQueue.async { [weak self] in
-            guard let self = self else { return }
+        let state = gpuState
+        let dimension = Self.coverDimension
+
+        workerQueue.async {
             guard let data = try? Data(contentsOf: fileURL),
                   let image = UIImage(data: data),
-                  let prepared = Self.prepareSquareRGBA8AndJPEG(from: image, dimension: Self.coverDimension) else {
+                  let cgImage = image.cgImage,
+                  let prepared = Self.prepareSquareRGBA8AndJPEG(
+                      cgImage: cgImage,
+                      orientation: image.imageOrientation,
+                      dimension: dimension
+                  ) else {
                 return
             }
 
-            let uploaded = self.uploadRGBA8ToPrivateTexture(
+            let uploaded = state.uploadRGBA8ToPrivateTexture(
                 pixels: prepared.rgbaBytes,
-                width: Self.coverDimension,
-                height: Self.coverDimension,
+                width: dimension,
+                height: dimension,
                 label: "ARTSS.DeckCover.\(deckSide.label)"
             )
+            state.installUploadedTexture(uploaded, for: deckSide, markDiskPresent: false)
 
-            self.stateLock.lock()
-            switch deckSide {
-            case .deckA:
-                self.textureA = nil
-                self.textureA = uploaded
-                self.needsReloadA = false
-            case .deckB:
-                self.textureB = nil
-                self.textureB = uploaded
-                self.needsReloadB = false
-            }
-            self.stateLock.unlock()
-
-            Task { @MainActor [weak self] in
-                self?.coverRevision &+= 1
+            Task { @MainActor in
+                weakSelf.store?.coverRevision &+= 1
             }
         }
-    }
-
-    // MARK: - Private Blit Upload Helpers (.shared staging -> .private GPU)
-
-    private nonisolated func ensureGPUContextLocked(device: MTLDevice) {
-        if gpuDevice == nil {
-            gpuDevice = device
-            blitCommandQueue = device.makeCommandQueue()
-        }
-        if placeholderTexture == nil, let dev = gpuDevice {
-            placeholderTexture = Self.makePlaceholderCoverTexture(device: dev, commandQueue: blitCommandQueue)
-        }
-    }
-
-    private nonisolated func uploadRGBA8ToPrivateTexture(
-        pixels: [UInt8],
-        width: Int,
-        height: Int,
-        label: String
-    ) -> MTLTexture? {
-        stateLock.lock()
-        let device = gpuDevice ?? MTLCreateSystemDefaultDevice()
-        if gpuDevice == nil, let dev = device {
-            gpuDevice = dev
-            blitCommandQueue = dev.makeCommandQueue()
-        }
-        let queue = blitCommandQueue ?? device?.makeCommandQueue()
-        stateLock.unlock()
-
-        guard let gpu = device, let commandQueue = queue else { return nil }
-        return Self.blitUploadPrivateSRGBTexture(
-            device: gpu,
-            commandQueue: commandQueue,
-            pixels: pixels,
-            width: width,
-            height: height,
-            label: label
-        )
     }
 
     /// Uploads raw RGBA8 pixel bytes into a `.private` `.rgba8Unorm_srgb` `MTLTexture` via a `.shared`
@@ -514,11 +588,11 @@ public final class DeckCoverTextureStore: ObservableObject {
     }
 
     private nonisolated static func prepareSquareRGBA8AndJPEG(
-        from image: UIImage,
+        cgImage: CGImage,
+        orientation: UIImage.Orientation,
         dimension: Int
     ) -> PreparedCoverData? {
         guard dimension > 0,
-              let cgImage = image.cgImage,
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
             return nil
         }
@@ -528,7 +602,6 @@ public final class DeckCoverTextureStore: ObservableObject {
         guard rawW > 0, rawH > 0 else { return nil }
 
         // Compute oriented logical size after EXIF orientation normalization
-        let orientation = image.imageOrientation
         let swapsAxes = (orientation == .left || orientation == .leftMirrored ||
                          orientation == .right || orientation == .rightMirrored)
         let orientedW = swapsAxes ? rawH : rawW

@@ -274,7 +274,7 @@ public final class MetalJogRenderer {
         preferMetal4: Bool
     ) -> JogRenderBackend? {
         #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
-        if #available(iOS 26.0, *), preferMetal4, device.supportsFamily(.metal4) {
+        if #available(iOS 26.0, *), preferMetal4, device.supportsFamily(.apple7), device.supportsFamily(.metal4) {
             if let metal4 = Metal4JogBackend(
                 device: device,
                 pipelineLibrary: pipelineLibrary,
@@ -297,7 +297,7 @@ public final class MetalJogRenderer {
         allowMetal4Backend = enabled
         let targetKind: JogBackendKind
         #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
-        if #available(iOS 26.0, *), enabled, device.supportsFamily(.metal4) {
+        if #available(iOS 26.0, *), enabled, device.supportsFamily(.apple7), device.supportsFamily(.metal4) {
             targetKind = .metal4
         } else {
             targetKind = .metal3

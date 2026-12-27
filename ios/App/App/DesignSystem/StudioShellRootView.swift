@@ -1668,4 +1668,17 @@ public final class PureWhiteShellHostingController: UIHostingController<StudioSh
         view.isOpaque = true
         view.backgroundColor = .white
     }
+
+    public override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if overrideUserInterfaceStyle != .light {
+            overrideUserInterfaceStyle = .light
+        }
+        if !view.isOpaque {
+            view.isOpaque = true
+        }
+        if view.backgroundColor != .white {
+            view.backgroundColor = .white
+        }
+    }
 }

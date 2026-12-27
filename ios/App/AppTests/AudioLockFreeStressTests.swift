@@ -235,4 +235,69 @@ final class AudioLockFreeStressTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 3. Headless XCTest CI Simulator Guard & Phase-Locked Offline DSP Continuity
+
+    func testHeadlessXCTestBootstrapSkipsHardwareAudioRPCAndPreservesOfflineDSP() {
+        XCTAssertTrue(
+            LockFreeScratchAudioEngine.isRunningUnderXCTest,
+            "XCTest harness must engage headless CoreAudio RPC guard to prevent macos-26 AudioConverterService deadlocks"
+        )
+
+        let suiteName = "com.artss.tests.audio.headless.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let engine = LockFreeScratchAudioEngine(userDefaults: defaults, autoStart: true)
+        engine.bluetoothA2DPOffsetMs = LockFreeScratchAudioEngine.bluetoothA2DPPresetMs
+        engine.reconfigureAndRestartEngine()
+        engine.waitForPendingControlOperations()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+
+        XCTAssertFalse(engine.isRunning, "Hardware AVAudioEngine must stay quiescent under headless XCTest")
+        XCTAssertEqual(engine.activeSampleRate, 48000.0, accuracy: 1.0)
+        XCTAssertEqual(
+            engine.activeIOBufferDuration,
+            LockFreeScratchAudioEngine.preferredIOBufferDurationSeconds,
+            accuracy: 0.0001
+        )
+        XCTAssertGreaterThanOrEqual(engine.activeOutputLatency, 0.0)
+
+        let frameCount = 256
+        let outL = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let outR = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        defer {
+            outL.deallocate()
+            outR.deallocate()
+        }
+
+        let cmd = ArtssAudioInputCommand(
+            targetRate: 1.0,
+            targetPlatterAngle: 1.25,
+            gain: 1.0,
+            isPlaying: 1,
+            isScratching: 0,
+            isTouching: 0
+        )
+        engine.publishDirectCommand(cmd, for: .deckA)
+        engine.renderOfflineTestFrames(
+            deck: .deckA,
+            frameCount: frameCount,
+            hostTimeAnchor: 5_000_000,
+            outLeft: outL,
+            outRight: outR
+        )
+
+        var peak: Float = 0.0
+        for s in 0..<frameCount {
+            XCTAssertTrue(outL[s].isFinite && outR[s].isFinite)
+            peak = max(peak, max(abs(outL[s]), abs(outR[s])))
+        }
+        XCTAssertGreaterThan(peak, 0.05, "Offline Hermite DSP kernel must remain active under headless XCTest guard")
+
+        let sync = engine.audioSynchronizedAngle(for: .deckA, targetPresentationTimestamp: 10.0)
+        XCTAssertTrue(sync.isValid)
+        XCTAssertTrue(sync.referenceAngle.isFinite)
+        XCTAssertEqual(sync.bluetoothA2DPOffsetSeconds, 0.220, accuracy: 0.0001)
+    }
 }

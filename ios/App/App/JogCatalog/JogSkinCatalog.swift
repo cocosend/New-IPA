@@ -208,21 +208,21 @@ public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendab
     public var discTintP3: SIMD3<Float> {
         switch self {
         case .crystalFrost:
-            return SIMD3<Float>(0.90, 0.95, 1.00)
+            return SIMD3<Float>(0.92, 0.96, 1.00)
         case .goldPro:
-            return SIMD3<Float>(1.00, 0.76, 0.24)
+            return SIMD3<Float>(1.00, 0.80, 0.22)
         case .deepCobalt:
-            return SIMD3<Float>(0.24, 0.56, 1.00)
+            return SIMD3<Float>(0.18, 0.58, 1.00)
         case .ultraviolet74:
-            return SIMD3<Float>(0.76, 0.34, 1.00)
+            return SIMD3<Float>(0.80, 0.30, 1.00)
         case .cyberCyan:
-            return SIMD3<Float>(0.18, 0.96, 0.90)
+            return SIMD3<Float>(0.12, 0.98, 0.92)
         case .acidEmerald:
-            return SIMD3<Float>(0.28, 1.00, 0.42)
+            return SIMD3<Float>(0.24, 1.00, 0.38)
         case .solarTangerine:
-            return SIMD3<Float>(1.00, 0.56, 0.14)
+            return SIMD3<Float>(1.00, 0.52, 0.10)
         case .rubyCrimson:
-            return SIMD3<Float>(1.00, 0.20, 0.26)
+            return SIMD3<Float>(1.00, 0.16, 0.22)
         }
     }
 
@@ -232,7 +232,7 @@ public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendab
         case .crystalFrost:
             return SIMD3<Float>(0.84, 0.87, 0.91)
         case .goldPro:
-            return SIMD3<Float>(0.86, 0.68, 0.30)
+            return SIMD3<Float>(0.92, 0.74, 0.34)
         case .deepCobalt:
             return SIMD3<Float>(0.16, 0.30, 0.58)
         case .ultraviolet74:
@@ -252,21 +252,21 @@ public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendab
     public var emissiveAccentP3: SIMD3<Float> {
         switch self {
         case .crystalFrost:
-            return SIMD3<Float>(0.18, 0.84, 1.00)
+            return SIMD3<Float>(0.14, 0.88, 1.00)
         case .goldPro:
-            return SIMD3<Float>(1.00, 0.78, 0.12)
+            return SIMD3<Float>(1.00, 0.80, 0.10)
         case .deepCobalt:
-            return SIMD3<Float>(0.08, 0.42, 1.00)
+            return SIMD3<Float>(0.05, 0.44, 1.00)
         case .ultraviolet74:
-            return SIMD3<Float>(0.72, 0.14, 1.00)
+            return SIMD3<Float>(0.76, 0.10, 1.00)
         case .cyberCyan:
-            return SIMD3<Float>(0.02, 0.98, 0.92)
+            return SIMD3<Float>(0.00, 1.00, 0.94)
         case .acidEmerald:
-            return SIMD3<Float>(0.10, 1.00, 0.36)
+            return SIMD3<Float>(0.06, 1.00, 0.34)
         case .solarTangerine:
-            return SIMD3<Float>(1.00, 0.42, 0.04)
+            return SIMD3<Float>(1.00, 0.40, 0.02)
         case .rubyCrimson:
-            return SIMD3<Float>(1.00, 0.08, 0.22)
+            return SIMD3<Float>(1.00, 0.05, 0.18)
         }
     }
 
@@ -287,14 +287,14 @@ public enum MiniDiscCollectorEdition: UInt32, CaseIterable, Identifiable, Sendab
     /// Adaptive EDR boost cap consumed by `MetalJogRenderer` and `JogShaders.metal`.
     public var edrBoost: Float {
         switch self {
-        case .crystalFrost: return 1.95
-        case .goldPro: return 2.05
-        case .deepCobalt: return 2.05
-        case .ultraviolet74: return 2.10
-        case .cyberCyan: return 2.05
-        case .acidEmerald: return 2.05
-        case .solarTangerine: return 2.08
-        case .rubyCrimson: return 2.10
+        case .crystalFrost: return 2.02
+        case .goldPro: return 2.12
+        case .deepCobalt: return 2.12
+        case .ultraviolet74: return 2.16
+        case .cyberCyan: return 2.14
+        case .acidEmerald: return 2.14
+        case .solarTangerine: return 2.15
+        case .rubyCrimson: return 2.18
         }
     }
 }
@@ -436,37 +436,37 @@ public enum JogSkinCatalog {
                 // Matte carbon weave + brushed silver alloy platter + Electric Ice-Cyan Display P3 ring
                 return JogSkinLinearP3Palette(
                     primaryColorP3: SIMD4<Float>(0.026, 0.032, 0.042, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.70, 0.74, 0.79, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(0.00, 0.80, 1.00, 1.0),
-                    edrMultiplier: 2.05
+                    secondaryColorP3: SIMD4<Float>(0.72, 0.76, 0.81, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(0.00, 0.84, 1.00, 1.0),
+                    edrMultiplier: 2.12
                 )
             case .silverCarbonCrimson:
                 // Matte carbon weave + cool silver alloy platter + Vivid Crimson Display P3 ring
                 return JogSkinLinearP3Palette(
                     primaryColorP3: SIMD4<Float>(0.030, 0.024, 0.028, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.72, 0.73, 0.76, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(1.00, 0.04, 0.16, 1.0),
-                    edrMultiplier: 2.10
+                    secondaryColorP3: SIMD4<Float>(0.74, 0.75, 0.78, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(1.00, 0.03, 0.14, 1.0),
+                    edrMultiplier: 2.16
                 )
             }
 
         case .silkFlow:
             switch selection.silkVariant {
             case .silkCrimson:
-                // +30% Display P3 ruby-crimson silk + electric ice-cyan Deck A center accent
+                // High-chroma Display P3 ruby-crimson silk + electric ice-cyan Deck A center accent
                 return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(1.00, 0.02, 0.15, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.42, 0.008, 0.06, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(0.00, 0.78, 1.00, 1.0),
-                    edrMultiplier: 2.05
+                    primaryColorP3: SIMD4<Float>(1.00, 0.015, 0.13, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.46, 0.006, 0.055, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(0.00, 0.82, 1.00, 1.0),
+                    edrMultiplier: 2.14
                 )
             case .silkUltraviolet:
-                // +30% Display P3 electric ultraviolet silk + vivid tangerine Deck B center accent
+                // High-chroma Display P3 electric ultraviolet silk + vivid tangerine Deck B center accent
                 return JogSkinLinearP3Palette(
-                    primaryColorP3: SIMD4<Float>(0.68, 0.015, 1.00, 1.0),
-                    secondaryColorP3: SIMD4<Float>(0.24, 0.008, 0.44, 1.0),
-                    emissiveAccentP3: SIMD4<Float>(1.00, 0.36, 0.01, 1.0),
-                    edrMultiplier: 2.10
+                    primaryColorP3: SIMD4<Float>(0.72, 0.012, 1.00, 1.0),
+                    secondaryColorP3: SIMD4<Float>(0.26, 0.006, 0.48, 1.0),
+                    emissiveAccentP3: SIMD4<Float>(1.00, 0.38, 0.008, 1.0),
+                    edrMultiplier: 2.18
                 )
             }
 

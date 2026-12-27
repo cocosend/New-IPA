@@ -281,6 +281,23 @@ public enum AppShellAppearance {
         tabBar.tintColor = AppShellDesignTokens.uiInkPrimary
         tabBar.unselectedItemTintColor = AppShellDesignTokens.uiInkSecondary
         tabBar.overrideUserInterfaceStyle = .light
+
+        let toolbarAppearance = UIToolbarAppearance()
+        toolbarAppearance.configureWithOpaqueBackground()
+        toolbarAppearance.backgroundColor = AppShellDesignTokens.uiCanvasPrimary
+        toolbarAppearance.shadowColor = AppShellDesignTokens.uiHairlineStroke
+
+        let toolbar = UIToolbar.appearance()
+        toolbar.standardAppearance = toolbarAppearance
+        toolbar.compactAppearance = toolbarAppearance
+        if #available(iOS 15.0, *) {
+            toolbar.scrollEdgeAppearance = toolbarAppearance
+            toolbar.compactScrollEdgeAppearance = toolbarAppearance
+        }
+        toolbar.isTranslucent = false
+        toolbar.barTintColor = AppShellDesignTokens.uiCanvasPrimary
+        toolbar.tintColor = AppShellDesignTokens.uiInkPrimary
+        toolbar.overrideUserInterfaceStyle = .light
     }
 
     /// Forces every connected `UIWindow` to permanent Light Mode and opaque `#FFFFFF`.
@@ -305,6 +322,8 @@ public struct PureWhiteShellRootModifier: ViewModifier {
             .toolbarBackground(AppShellDesignTokens.canvasPrimary, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.light, for: .navigationBar)
+            .toolbarBackground(AppShellDesignTokens.canvasPrimary, for: .bottomBar)
+            .toolbarColorScheme(.light, for: .bottomBar)
 
         if #available(iOS 16.4, *) {
             base.presentationBackground(AppShellDesignTokens.canvasPrimary)

@@ -161,7 +161,7 @@ public final class MetalBackendPreferences: ObservableObject {
         guard let device = device else { return false }
         #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
         if #available(iOS 26.0, *) {
-            return device.supportsFamily(.metal4)
+            return device.supportsFamily(.apple7) && device.supportsFamily(.metal4)
         }
         #endif
         return false

@@ -322,25 +322,28 @@ static inline half3 evaluateMiniDiscDiffraction(
 // MARK: - 2.3 Display P3 & Adaptive EDR with Soft ACES/Filmic Shoulder-Rolloff
 
 static inline half3 softShoulderRolloff(half3 x, half ceiling) {
-    // Chromaticity-preserving Filmic/ACES shoulder curve so saturated P3 accents stay vivid up to `ceiling`.
+    // Chromaticity-preserving ACES/Filmic shoulder curve keeping Display P3 hues vivid up to `ceiling`.
     half peak = max(x.r, max(x.g, x.b));
     if (peak <= 0.0001h) {
         return half3(0.0h);
     }
     half safeCeiling = max(ceiling, 1.0h);
-    half knee = safeCeiling * 0.78h;
+    half knee = safeCeiling * 0.76h;
     if (peak <= knee) {
         return x;
     }
     half excess = peak - knee;
     half span = max(safeCeiling - knee, 0.05h);
-    half mappedPeak = knee + span * (excess / (excess + span));
+    half norm = excess / span;
+    // Smooth rational ACES-style toe-to-shoulder asymptote approaching `safeCeiling` without hue skew.
+    half compressed = (norm * (1.0h + 0.35h * norm)) / (1.0h + norm * (1.0h + 0.35h * norm));
+    half mappedPeak = knee + span * compressed;
     return x * (mappedPeak / peak);
 }
 
 static inline half3 applyEDREmissive(half3 baseColor, half3 emissiveColor, half headroom) {
     half clampedHeadroom = clamp(headroom, 1.0h, 2.2h);
-    // Keep diffuse base strictly within [0.0, 1.0] linear Display P3; boost ONLY emissive accents.
+    // Keep diffuse base strictly within [0.0, 1.0] linear Display P3; scale ONLY emissive accents by headroom.
     half3 calibratedBase = saturate(baseColor);
     half3 boostedEmissive = max(emissiveColor, half3(0.0h)) * clampedHeadroom;
     half3 combined = calibratedBase + boostedEmissive;
@@ -930,13 +933,13 @@ fragment half4 jogSilkFlowFragment(
         float swirlB = cos(phiRot * 5.0f - r * 11.4f + sin(r * 6.5f) * 0.9f);
         float swirlC = sin(phiRot * 2.0f + r * 14.0f + u.audioEnergy * 1.6f);
 
-        float ribbon1 = pow(saturate(0.5f + 0.5f * swirlA), 2.0f);
-        float ribbon2 = pow(saturate(0.5f + 0.5f * swirlB), 2.8f);
-        float crest   = pow(saturate(0.5f + 0.5f * (swirlA * 0.6f + swirlC * 0.4f)), 4.6f);
+        float ribbon1 = pow(saturate(0.5f + 0.5f * swirlA), 1.9f);
+        float ribbon2 = pow(saturate(0.5f + 0.5f * swirlB), 2.7f);
+        float crest   = pow(saturate(0.5f + 0.5f * (swirlA * 0.6f + swirlC * 0.4f)), 4.2f);
 
-        silkBase = mix(secondaryP3 * 0.44h, primaryP3 * 1.14h, half(ribbon1 * 0.86f + ribbon2 * 0.30f));
-        silkBase *= half(0.76f + 0.24f * smoothstep(0.24f, 0.78f, r));
-        silkEmissive = primaryP3 * half(crest * (0.68f + 0.28f * u.audioEnergy));
+        silkBase = saturate(mix(secondaryP3 * 0.40h, primaryP3 * 1.18h, half(ribbon1 * 0.88f + ribbon2 * 0.32f)));
+        silkBase *= half(0.78f + 0.22f * smoothstep(0.24f, 0.78f, r));
+        silkEmissive = primaryP3 * half(crest * (0.76f + 0.32f * u.audioEnergy));
     }
 
     // Crisp radial white position needle stripe with boosted EDR aura (strictly ON TOP of cover)
@@ -944,16 +947,16 @@ fragment half4 jogSilkFlowFragment(
     float stripeW = max(fwidth(rotP.x), 0.002f);
     half posStripe = half((1.0f - smoothstep(0.014f - stripeW, 0.014f + stripeW, abs(rotP.x))) * stripeMask);
     silkBase = mix(silkBase, half3(0.98h, 0.99h, 1.0h), posStripe);
-    silkEmissive += half3(0.90h, 0.94h, 1.0h) * posStripe * 0.92h;
+    silkEmissive += half3(0.90h, 0.94h, 1.0h) * posStripe * 0.95h;
 
     half waveMask = evaluateCircularWaveform(phi, r, 0.765f, 0.024f + 0.018f * u.audioEnergy, waveformRing);
-    silkEmissive += hubAccentP3 * waveMask * 0.42h;
+    silkEmissive += hubAccentP3 * waveMask * 0.48h;
 
     half hubMask = aaCoverage(r - 0.305f);
-    half3 hubBase = mix(half3(0.028h, 0.032h, 0.040h), hubAccentP3 * 0.48h, half(smoothstep(0.18f, 0.305f, r)));
+    half3 hubBase = mix(half3(0.028h, 0.032h, 0.040h), hubAccentP3 * 0.50h, half(smoothstep(0.18f, 0.305f, r)));
     half hubRim = aaRing(r, 0.298f, 0.012f);
     silkBase = mix(silkBase, hubBase, hubMask);
-    silkEmissive = mix(silkEmissive, hubAccentP3 * hubRim * 1.10h, hubMask);
+    silkEmissive = mix(silkEmissive, hubAccentP3 * hubRim * 1.15h, hubMask);
 
     half3 platterLit = applyEDREmissive(silkBase, silkEmissive, headroom);
     half3 composed = mix(baked, platterLit, innerPlatterMask);
@@ -1010,7 +1013,7 @@ fragment half4 jogMiniDiscCollectorFragment(
 
         // Full 8-order optical diffraction (d = 1600.0 nm, spectral_zucconi6, 2 lights)
         half3 rawDiffraction = evaluateMiniDiscDiffraction(p, phi, u.platterAngle, u.angularVelocity, 8);
-        half3 filterColor = mix(half3(0.68h), discTint * 1.10h + accentP3 * 0.25h, mix(0.45h, 0.78h, shellOpacity));
+        half3 filterColor = mix(half3(0.72h), discTint * 1.15h + accentP3 * 0.28h, mix(0.48h, 0.82h, shellOpacity));
         half3 filteredRainbow = rawDiffraction * filterColor;
         float dataZone = smoothstep(0.22f, 0.25f, r) * (1.0f - smoothstep(0.655f, 0.685f, r));
 
@@ -1022,16 +1025,21 @@ fragment half4 jogMiniDiscCollectorFragment(
                 p, 0.692f, u.platterAngle, coverTexture, linearSampler, accentP3, tintCover
             );
             discColor = saturate(coverArt + filteredRainbow * half(dataZone * 0.20f));
-            rainbowEmissiveGain = 0.22h;
+            rainbowEmissiveGain = 0.24h;
         } else {
             half3 opticalMetal = evaluateAnisotropicBrushedMetal(
                 p, r, phi, u.platterAngle, u.angularVelocity,
-                mix(half3(0.28h, 0.30h, 0.34h), discTint * 0.42h, 0.45h),
-                half3(0.80h, 0.82h, 0.86h),
-                0.52f
+                mix(half3(0.24h, 0.26h, 0.30h), discTint * 0.56h, 0.62h),
+                mix(half3(0.82h, 0.84h, 0.88h), discTint, 0.42h),
+                0.56f
             );
-            discColor = opticalMetal * mix(half3(0.78h), discTint, 0.35h) + filteredRainbow * half(dataZone * 0.62f);
-            rainbowEmissiveGain = 0.82h;
+            // Collector MiniDisc radial butterfly specular lobes matching physical Sony/Axia/TDK/Maxell reference discs
+            float lobePhase = phi - u.platterAngle * 0.24f + 0.66f;
+            float butterflyLobe = pow(abs(sin(lobePhase * 2.0f)), 2.1f);
+            float concentricGroove = 0.90f + 0.10f * sin(r * 490.0f);
+            half3 butterflyTint = discTint * half(0.32f * butterflyLobe * concentricGroove * dataZone);
+            discColor = saturate(opticalMetal * mix(half3(0.76h), discTint, 0.46h) + butterflyTint + filteredRainbow * half(dataZone * 0.68f));
+            rainbowEmissiveGain = 0.90h;
         }
 
         // Subtle circular audio energy ring inside translucent cartridge

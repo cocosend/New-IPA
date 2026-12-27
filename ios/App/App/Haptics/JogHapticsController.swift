@@ -22,7 +22,7 @@ public enum PadHapticStyle: String, CaseIterable, Sendable, Equatable {
 /// - Rate-limits high-frequency cue/scrub ticks during fast backspins (`>= 28 ms` / `>= 22 ms`)
 ///   so the Taptic Engine never saturates.
 /// - Recovers cleanly via `stoppedHandler`, `resetHandler`, and `didBecomeActiveNotification`.
-public final class JogHapticsController: ObservableObject {
+public final class JogHapticsController: ObservableObject, @unchecked Sendable {
     public static let shared = JogHapticsController()
 
     public static let baseHapticSharpness: Float = 0.85
@@ -58,7 +58,7 @@ public final class JogHapticsController: ObservableObject {
         self.supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
         installLifecycleObserver()
-        if supportsHaptics && isEnabled {
+        if supportsHaptics && isEnabled && !LockFreeScratchAudioEngine.isRunningUnderXCTest {
             createAndStartEngine()
         }
     }
@@ -118,7 +118,7 @@ public final class JogHapticsController: ObservableObject {
     }
 
     public func restartEngineIfNeeded() {
-        guard isEnabled, supportsHaptics else { return }
+        guard isEnabled, supportsHaptics, !LockFreeScratchAudioEngine.isRunningUnderXCTest else { return }
         if engine == nil {
             createAndStartEngine()
             return
@@ -135,7 +135,7 @@ public final class JogHapticsController: ObservableObject {
     // MARK: - CoreHaptics Engine Setup & Recovery
 
     private func createAndStartEngine() {
-        guard supportsHaptics else { return }
+        guard supportsHaptics, !LockFreeScratchAudioEngine.isRunningUnderXCTest else { return }
         do {
             let hapticEngine = try CHHapticEngine(audioSession: AVAudioSession.sharedInstance())
             hapticEngine.isMutedForAudio = true

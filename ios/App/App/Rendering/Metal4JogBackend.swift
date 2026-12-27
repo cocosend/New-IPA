@@ -10,7 +10,7 @@ import QuartzCore
 /// - Explicit cross-pass barrier between Pass 0 static skin bake and Pass 1 dynamic TBDR pass
 /// - Strict Metal 4 presentation sequence: `endCommandBuffer()` -> `waitForDrawable` -> `commit` -> `signalDrawable` -> `signalEvent` -> `drawable.present()`
 @available(iOS 26.0, *)
-public final class Metal4JogBackend: JogRenderBackend {
+public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
     private static let ringSlotCount = 3
 
     public let kind: JogBackendKind = .metal4
@@ -23,6 +23,9 @@ public final class Metal4JogBackend: JogRenderBackend {
     private let commandBuffer: any MTL4CommandBuffer
     private let commandAllocators: [any MTL4CommandAllocator]
     private let argumentTables: [any MTL4ArgumentTable]
+    private let bakeArgumentTables: [any MTL4ArgumentTable]
+    private let dynamicPassDescriptors: [MTL4RenderPassDescriptor]
+    private let bakePassDescriptors: [MTL4RenderPassDescriptor]
     private let residencySet: any MTLResidencySet
     private let offscreenResidencySet: any MTLResidencySet
 
@@ -40,8 +43,8 @@ public final class Metal4JogBackend: JogRenderBackend {
         pipelineLibrary: JogPipelineLibrary,
         deckLabel: String = "Deck"
     ) {
-        // Require Apple GPU Family Metal 4 hardware (A14 Bionic / Apple GPU Family 7 and newer).
-        guard device.supportsFamily(.metal4) else {
+        // Require Apple GPU Family 7+ (A14 Bionic / iPhone 12 Pro+) and Metal 4 runtime support.
+        guard device.supportsFamily(.apple7), device.supportsFamily(.metal4) else {
             return nil
         }
 
@@ -57,19 +60,47 @@ public final class Metal4JogBackend: JogRenderBackend {
         allocators.reserveCapacity(Self.ringSlotCount)
         var tables: [any MTL4ArgumentTable] = []
         tables.reserveCapacity(Self.ringSlotCount)
+        var bakeTables: [any MTL4ArgumentTable] = []
+        bakeTables.reserveCapacity(Self.ringSlotCount)
+        var dynamicPasses: [MTL4RenderPassDescriptor] = []
+        dynamicPasses.reserveCapacity(Self.ringSlotCount)
+        var bakePasses: [MTL4RenderPassDescriptor] = []
+        bakePasses.reserveCapacity(Self.ringSlotCount)
 
         let tableDescriptor = MTL4ArgumentTableDescriptor()
         tableDescriptor.maxBufferBindCount = 2
         tableDescriptor.maxTextureBindCount = 2
         tableDescriptor.maxSamplerStateBindCount = 1
 
-        for slot in 0..<Self.ringSlotCount {
+        let bakeTableDescriptor = MTL4ArgumentTableDescriptor()
+        bakeTableDescriptor.maxBufferBindCount = 1
+        bakeTableDescriptor.maxTextureBindCount = 0
+        bakeTableDescriptor.maxSamplerStateBindCount = 0
+
+        for _ in 0..<Self.ringSlotCount {
             guard let allocator = device.makeCommandAllocator(),
-                  let argTable = try? device.makeArgumentTable(descriptor: tableDescriptor) else {
+                  let argTable = try? device.makeArgumentTable(descriptor: tableDescriptor),
+                  let bakeArgTable = try? device.makeArgumentTable(descriptor: bakeTableDescriptor) else {
                 return nil
             }
             allocators.append(allocator)
             tables.append(argTable)
+            bakeTables.append(bakeArgTable)
+
+            let dynPass = MTL4RenderPassDescriptor()
+            dynPass.depthAttachment = nil
+            dynPass.stencilAttachment = nil
+            dynPass.colorAttachments[0].loadAction = .clear
+            dynPass.colorAttachments[0].clearColor = MTLClearColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            dynamicPasses.append(dynPass)
+
+            let bPass = MTL4RenderPassDescriptor()
+            bPass.depthAttachment = nil
+            bPass.stencilAttachment = nil
+            bPass.colorAttachments[0].loadAction = .clear
+            bPass.colorAttachments[0].clearColor = MTLClearColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            bPass.colorAttachments[0].storeAction = .store
+            bakePasses.append(bPass)
         }
 
         let residencyDesc = MTLResidencySetDescriptor()
@@ -101,6 +132,9 @@ public final class Metal4JogBackend: JogRenderBackend {
         self.commandBuffer = cmdBuffer
         self.commandAllocators = allocators
         self.argumentTables = tables
+        self.bakeArgumentTables = bakeTables
+        self.dynamicPassDescriptors = dynamicPasses
+        self.bakePassDescriptors = bakePasses
         self.residencySet = mainResidency
         self.offscreenResidencySet = offscreenResidency
         self.completionEvent = sharedEvent
@@ -179,6 +213,7 @@ public final class Metal4JogBackend: JogRenderBackend {
         let slot = ((packet.slotIndex % Self.ringSlotCount) + Self.ringSlotCount) % Self.ringSlotCount
         let allocator = commandAllocators[slot]
         let argTable = argumentTables[slot]
+        let bakeArgTable = bakeArgumentTables[slot]
 
         // Zero per-frame command allocations: recycle the slot's MTL4CommandAllocator & MTL4CommandBuffer.
         allocator.reset()
@@ -188,9 +223,10 @@ public final class Metal4JogBackend: JogRenderBackend {
         var didEncodeBakePass = false
         if packet.requiresStaticBake, let bakeTarget = packet.staticBakeTarget {
             guard encodeStaticBakePass(
+                slot: slot,
                 bakeTarget: bakeTarget,
                 packet: packet,
-                argTable: argTable
+                argTable: bakeArgTable
             ) else {
                 commandBuffer.endCommandBuffer()
                 return false
@@ -198,15 +234,15 @@ public final class Metal4JogBackend: JogRenderBackend {
             didEncodeBakePass = true
         }
 
-        // Batch-bind Pass 1 resources into the slot's MTL4ArgumentTable.
+        // Batch-bind Pass 1 resources into the slot's dedicated dynamic MTL4ArgumentTable.
         argTable.setAddress(packet.uniformBuffer.gpuAddress, index: 0)
         argTable.setAddress(packet.waveformBuffer.gpuAddress, index: 1)
         argTable.setTexture(packet.bakedStaticTexture.gpuResourceID, index: 0)
         argTable.setTexture(packet.coverTexture.gpuResourceID, index: 1)
         argTable.setSamplerState(packet.linearSampler.gpuResourceID, index: 0)
 
-        // Pass 1 (TBDR single pass): .memoryless MSAA -> .multisampleResolve into drawable.texture.
-        let renderPass = MTL4RenderPassDescriptor()
+        // Pass 1 (TBDR single pass, zero descriptor allocation): .memoryless MSAA -> .multisampleResolve into drawable.texture.
+        let renderPass = dynamicPassDescriptors[slot]
         renderPass.depthAttachment = nil
         renderPass.stencilAttachment = nil
         if let msaa = packet.msaaTexture {
@@ -217,12 +253,15 @@ public final class Metal4JogBackend: JogRenderBackend {
             renderPass.colorAttachments[0].storeAction = .multisampleResolve
         } else {
             renderPass.colorAttachments[0].texture = targetTexture
+            renderPass.colorAttachments[0].resolveTexture = nil
             renderPass.colorAttachments[0].loadAction = .clear
             renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
             renderPass.colorAttachments[0].storeAction = .store
         }
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else {
+            renderPass.colorAttachments[0].texture = nil
+            renderPass.colorAttachments[0].resolveTexture = nil
             commandBuffer.endCommandBuffer()
             return false
         }
@@ -241,6 +280,10 @@ public final class Metal4JogBackend: JogRenderBackend {
         encoder.setArgumentTable(argTable, stages: .fragment)
         encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+
+        // Release transient drawable/MSAA references from the cached pass descriptor immediately after encoding.
+        renderPass.colorAttachments[0].texture = nil
+        renderPass.colorAttachments[0].resolveTexture = nil
 
         // Strict Metal 4 submission & explicit drawable synchronization order:
         // 1. endCommandBuffer -> 2. waitForDrawable -> 3. commit -> 4. signalDrawable -> 5. signalEvent -> 6. present
@@ -305,6 +348,7 @@ public final class Metal4JogBackend: JogRenderBackend {
         let slot = ((packet.slotIndex % Self.ringSlotCount) + Self.ringSlotCount) % Self.ringSlotCount
         let allocator = commandAllocators[slot]
         let argTable = argumentTables[slot]
+        let bakeArgTable = bakeArgumentTables[slot]
 
         allocator.reset()
         commandBuffer.beginCommandBuffer(allocator: allocator)
@@ -312,9 +356,10 @@ public final class Metal4JogBackend: JogRenderBackend {
         var didEncodeBakePass = false
         if packet.requiresStaticBake, let bakeTarget = packet.staticBakeTarget {
             guard encodeStaticBakePass(
+                slot: slot,
                 bakeTarget: bakeTarget,
                 packet: packet,
-                argTable: argTable
+                argTable: bakeArgTable
             ) else {
                 commandBuffer.endCommandBuffer()
                 return false
@@ -400,6 +445,13 @@ public final class Metal4JogBackend: JogRenderBackend {
         lastResidencySignature.removeAll()
         residencyLock.unlock()
 
+        for pass in dynamicPassDescriptors {
+            pass.colorAttachments[0].texture = nil
+            pass.colorAttachments[0].resolveTexture = nil
+        }
+        for pass in bakePassDescriptors {
+            pass.colorAttachments[0].texture = nil
+        }
         for allocator in commandAllocators {
             allocator.reset()
         }
@@ -408,6 +460,7 @@ public final class Metal4JogBackend: JogRenderBackend {
     // MARK: - Private Pass 0 Static Bake
 
     private func encodeStaticBakePass(
+        slot: Int,
         bakeTarget: MTLTexture,
         packet: JogRenderFramePacket,
         argTable: any MTL4ArgumentTable
@@ -421,7 +474,7 @@ public final class Metal4JogBackend: JogRenderBackend {
 
         argTable.setAddress(packet.uniformBuffer.gpuAddress, index: 0)
 
-        let bakePass = MTL4RenderPassDescriptor()
+        let bakePass = bakePassDescriptors[slot]
         bakePass.depthAttachment = nil
         bakePass.stencilAttachment = nil
         bakePass.colorAttachments[0].texture = bakeTarget
@@ -430,6 +483,7 @@ public final class Metal4JogBackend: JogRenderBackend {
         bakePass.colorAttachments[0].storeAction = .store
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: bakePass) else {
+            bakePass.colorAttachments[0].texture = nil
             return false
         }
         encoder.label = "ARTSS.M4.StaticSkinBakePass.\(deckLabel)"
@@ -437,6 +491,7 @@ public final class Metal4JogBackend: JogRenderBackend {
         encoder.setArgumentTable(argTable, stages: .fragment)
         encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+        bakePass.colorAttachments[0].texture = nil
         return true
     }
 }

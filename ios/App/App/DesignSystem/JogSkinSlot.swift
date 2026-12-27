@@ -185,7 +185,7 @@ public struct JogSkinSelectorView: View {
         .scrollContentBackground(.hidden)
         .background(AppShellDesignTokens.canvasPrimary)
         .sheet(item: $activeCoverPickerDeck) { deck in
-            DeckCoverPickerView(
+            let pickerSheet = DeckCoverPickerView(
                 deckSide: deck,
                 onImagePicked: { image in
                     coverTextureStore.setCover(image, for: deck)
@@ -194,7 +194,15 @@ public struct JogSkinSelectorView: View {
                     activeCoverPickerDeck = nil
                 }
             )
+            .preferredColorScheme(.light)
+            .background(Color.white.opacity(1.0).ignoresSafeArea())
             .ignoresSafeArea()
+
+            if #available(iOS 16.4, *) {
+                pickerSheet.presentationBackground(Color.white.opacity(1.0))
+            } else {
+                pickerSheet
+            }
         }
     }
 
