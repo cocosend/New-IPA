@@ -233,6 +233,18 @@ export interface MixAutoPlanState {
   energyTransition: string;
   keyMatchLabel: string;
   keyMatchDetail: string;
+  // V3 Auto-Section & Spectral Intelligence Telemetry
+  transitionQualityIndex?: number; // 0..100 predicted blend smoothness
+  strategyLabel?: string; // e.g. DROP LOCK, VOCAL POCKET, HARMONIC GLIDE
+  sectionBridgeLabel?: string; // e.g. OUTRO → DROP
+  harmonicTrajectoryBadge?: string; // e.g. KEY LIFT +1, BRIGHT PIVOT
+  phaseErrorMs?: number; // live signed phase drift in ms
+  phaseLockQuality01?: number; // 0..1 servo lock quality
+  vocalPocketBars?: number; // count of bars with vocal mid-pocket carve
+  highCarveBars?: number; // count of bars with high-transient de-harshing
+  perBarVocalPocketDb?: readonly number[];
+  perBarHighCarveDb?: readonly number[];
+  perBarFilterTensionHz?: readonly number[];
 }
 
 export interface RecorderRuntimeState {

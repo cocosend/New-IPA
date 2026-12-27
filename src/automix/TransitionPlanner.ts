@@ -15,9 +15,13 @@
 import type { AutoMixMode, TransitionBars, TransitionProfileId } from '../types';
 import type { UnifiedTrackAnalysis } from '../audio/dsp/trackAnalysisCore';
 import {
+  evaluateExtendedHarmonicTrajectory,
   evaluateHarmonicPair,
   resolveBeatmatchSolution,
+  solveBpmBridge,
   type BeatmatchSolution,
+  type BpmBridgeSolution,
+  type ExtendedHarmonicTrajectory,
   type HarmonicEvaluation,
 } from './HarmonicEngine';
 import {
@@ -29,6 +33,10 @@ import {
   planSafetyPhraseLoop,
   type SafetyLoopPlan,
 } from './SafetyPhraseLoop';
+import {
+  analyzeTransitionSectionMatrix,
+  type TransitionSectionMatrix,
+} from './SectionIntelligenceEngine';
 import {
   getProfileBaseBars,
   getProfileDisplayName,
@@ -77,7 +85,9 @@ export interface TransitionPlan {
   readonly tempoGlideMode: TempoGlideMode;
   readonly dubBeatFraction: 0.75 | 0.5;
   readonly beatmatch: BeatmatchSolution;
+  readonly bpmBridge: BpmBridgeSolution;
   readonly harmonic: HarmonicEvaluation;
+  readonly harmonicTrajectory: ExtendedHarmonicTrajectory;
   readonly harmonyScore: number; // 0..100
   readonly deltaEnergy: number; // incoming - outgoing
   readonly dualVocalRisk: number; // 0..1
@@ -86,6 +96,7 @@ export interface TransitionPlan {
   readonly dynamicVocalPocketActive: boolean;
   readonly maxVocalPocketDb: number;
   readonly safetyLoop: SafetyLoopPlan;
+  readonly sectionMatrix: TransitionSectionMatrix;
   readonly lowBpmConfidence: boolean;
   readonly cuePlan: PairPhraseCuePlan;
   readonly outgoingRunwayBars: number;
@@ -559,11 +570,19 @@ export function planTransition(
     outConf < LOW_BPM_CONFIDENCE_THRESHOLD || inConf < LOW_BPM_CONFIDENCE_THRESHOLD;
 
   const beatmatch = resolveBeatmatchSolution(tgtOrigBpm, srcBpm);
+  const bpmBridge = solveBpmBridge(tgtOrigBpm, srcBpm, lowBpmConfidence);
   const harmonic = evaluateHarmonicPair(
     outgoingTrack.camelotKey,
     incomingTrack.camelotKey,
     resolveKeyConfidence(outgoingTrack),
     resolveKeyConfidence(incomingTrack)
+  );
+  const harmonicTrajectory = evaluateExtendedHarmonicTrajectory(
+    outgoingTrack.camelotKey,
+    incomingTrack.camelotKey,
+    resolveKeyConfidence(outgoingTrack),
+    resolveKeyConfidence(incomingTrack),
+    beatmatch.targetStartRate
   );
   const harmonyScore = Math.round(clamp(safeFinite(harmonic.score, 0.5), 0, 1) * 100);
 
@@ -662,6 +681,27 @@ export function planTransition(
     transitionBars
   );
 
+  // V3 Cross-Track Auto-Section & 3-Band Spectral Masking Matrix
+  const sectionMatrix = analyzeTransitionSectionMatrix({
+    profile,
+    transitionBars,
+    bassSwapBar: cuePlan.bassSwapBar,
+    mixOutBar: cuePlan.mixOutBar,
+    mixInBar: cuePlan.mixInBar,
+    outAnalysis: outgoingTrack.analysis,
+    inAnalysis: incomingTrack.analysis,
+    outEnergy,
+    inEnergy,
+    outVocal,
+    inVocal,
+    outSub: clamp(safeFinite(outgoingTrack.subEnergy, 0.5), 0, 1),
+    inSub: clamp(safeFinite(incomingTrack.subEnergy, 0.5), 0, 1),
+    harmonic,
+    beatmatch,
+    safetyLoopRequired: safetyLoop.required,
+    lowBpmConfidence,
+  });
+
   const dualVocalRisk = clamp(
     Math.max(prelimVocalRisk * 0.65, safeFinite(cuePlan.avgDualVocalOverlap, 0)),
     0,
@@ -694,7 +734,9 @@ export function planTransition(
     tempoGlideMode,
     dubBeatFraction,
     beatmatch,
+    bpmBridge,
     harmonic,
+    harmonicTrajectory,
     harmonyScore,
     deltaEnergy: Number(deltaEnergy.toFixed(3)),
     dualVocalRisk: Number(dualVocalRisk.toFixed(3)),
@@ -702,6 +744,7 @@ export function planTransition(
     dynamicVocalPocketActive: pocket.active,
     maxVocalPocketDb: pocket.maxCutDb,
     safetyLoop,
+    sectionMatrix,
     lowBpmConfidence,
     cuePlan,
     outgoingRunwayBars,

@@ -556,11 +556,147 @@ function refineRouteLocalSearch(
         improved = true;
       }
     }
+
+    // Pass C (V3): Or-Opt-2 adjacent harmonic-pair block relocation (preserves strong 2-track mini-sets)
+    if (n >= 6 && n <= 96) {
+      const pairWindow = Math.min(24, n - 2);
+      for (let from = 0; from < n - 1; from++) {
+        const m0 = route[from];
+        const m1 = route[from + 1];
+        const lo = Math.max(0, from - pairWindow);
+        const hi = Math.min(n - 2, from + pairWindow);
+        let bestTo = -1;
+        let bestPairCost = bestCost - 0.03;
+
+        for (let to = lo; to <= hi; to++) {
+          if (to === from) continue;
+          let wp = 0;
+          for (let p = 0; p < n; p++) {
+            if (p === from || p === from + 1) continue;
+            if (wp === to) {
+              work[wp++] = m0;
+              work[wp++] = m1;
+            }
+            work[wp++] = route[p];
+          }
+          if (wp === to) {
+            work[wp++] = m0;
+            work[wp++] = m1;
+          }
+          const candCost = evaluateRouteIndices(work, n, anchorCost, pairCost, arcCostTable);
+          if (candCost < bestPairCost) {
+            bestPairCost = candCost;
+            bestTo = to;
+          }
+        }
+
+        if (bestTo >= 0) {
+          let wp = 0;
+          for (let p = 0; p < n; p++) {
+            if (p === from || p === from + 1) continue;
+            if (wp === bestTo) {
+              work[wp++] = m0;
+              work[wp++] = m1;
+            }
+            work[wp++] = route[p];
+          }
+          if (wp === bestTo) {
+            work[wp++] = m0;
+            work[wp++] = m1;
+          }
+          for (let p = 0; p < n; p++) route[p] = work[p];
+          bestCost = bestPairCost;
+          improved = true;
+        }
+      }
+    }
   }
 }
 
+export interface QueueFlowStepDiagnostic {
+  readonly id: string;
+  readonly harmonicTag: string;
+  readonly deltaBpmPercent: number;
+  readonly energyDelta: number;
+  readonly seamless: boolean;
+}
+
+export interface QueueFlowAnalysis {
+  readonly routeScore: SmartOrderRouteScore;
+  readonly harmonicCohesionPct: number;
+  readonly bpmSmoothnessPct: number;
+  readonly seamlessRatioPct: number;
+  readonly steps: readonly QueueFlowStepDiagnostic[];
+}
+
 /**
- * Sorts `items` into globally optimized Smart Order V2 starting from `anchor`
+ * Evaluates full V3 set-flow telemetry for a sorted or user-ordered queue starting from `anchor`.
+ */
+export function analyzeQueueFlow<T extends SortableTrackItem>(
+  seq: readonly T[],
+  anchor: SmartOrderAnchor
+): QueueFlowAnalysis {
+  const routeScore = scoreSmartOrderRoute(seq, anchor);
+  if (seq.length === 0) {
+    return {
+      routeScore,
+      harmonicCohesionPct: 100,
+      bpmSmoothnessPct: 100,
+      seamlessRatioPct: 100,
+      steps: [],
+    };
+  }
+
+  const anc = normalizeAnchor(anchor);
+  const norm = normalizeItems(seq, anc);
+  const steps: QueueFlowStepDiagnostic[] = [];
+  let harmonicSum = 0;
+  let bpmSmoothSum = 0;
+  let seamlessCount = 0;
+
+  let curBpm = anc.bpm;
+  let curEnergy = anc.energy;
+  let curKey = anc.camelotKey;
+  let curKeyConf = anc.keyConfidence;
+
+  for (let i = 0; i < norm.length; i++) {
+    const it = norm[i];
+    const bm = resolveBeatmatchSolution(it.bpm, curBpm);
+    const harm = evaluateHarmonicPair(curKey, it.camelotKey, curKeyConf, it.keyConfidence);
+    const dEnergy = Number((it.energy - curEnergy).toFixed(3));
+    const seamless = bm.canSeamlessBeatmatch && !harm.isClash;
+
+    harmonicSum += harm.score;
+    bpmSmoothSum += clamp(1 - bm.absDeltaBpmPercent / 12, 0, 1);
+    if (seamless) seamlessCount++;
+
+    steps.push({
+      id: it.id,
+      harmonicTag: harm.tag,
+      deltaBpmPercent: bm.deltaBpmPercent,
+      energyDelta: dEnergy,
+      seamless,
+    });
+
+    if (it.hasBpm) curBpm = it.bpm;
+    if (it.hasEnergy) curEnergy = it.energy;
+    if (it.hasKey) {
+      curKey = it.camelotKey;
+      curKeyConf = it.keyConfidence;
+    }
+  }
+
+  return {
+    routeScore,
+    harmonicCohesionPct: Math.round((harmonicSum / norm.length) * 100),
+    bpmSmoothnessPct: Math.round((bpmSmoothSum / norm.length) * 100),
+    seamlessRatioPct: Math.round((seamlessCount / norm.length) * 100),
+    steps,
+  };
+}
+
+/**
+ * Sorts `items` into globally optimized Smart Order V3 starting from `anchor`
  * (currently playing / standby deck). 100% deterministic, fast up to 200+ tracks.
  */
 export function sortQueueSmartOrder<T extends SortableTrackItem>(
@@ -609,7 +745,7 @@ export function sortQueueSmartOrder<T extends SortableTrackItem>(
       bestCost = beamCost;
     }
 
-    // Stage 2: Fast deterministic 2-Opt + Or-Opt-1 local refinement
+    // Stage 2: Fast deterministic 2-Opt + Or-Opt-1 + Or-Opt-2 local refinement
     refineRouteLocalSearch(bestRoute, n, anchorCost, pairCost, arcCostTable);
   }
 

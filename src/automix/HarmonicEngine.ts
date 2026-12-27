@@ -236,3 +236,136 @@ export function resolveBeatmatchSolution(
     octaveMultiplier: best.mult,
   };
 }
+
+export type HarmonicShiftDirection = 'HOLD' | 'LIFT' | 'COOL' | 'PIVOT' | 'CONTRAST';
+
+export interface ExtendedHarmonicTrajectory {
+  readonly base: HarmonicEvaluation;
+  readonly signedWheelSteps: number; // -6..+6 clockwise on Camelot wheel
+  readonly direction: HarmonicShiftDirection;
+  readonly moodPivot: boolean; // A <-> B (minor <-> major)
+  readonly pitchDriftSemitones: number; // semitone shift if KeyLock is OFF at targetStartRate
+  readonly recommendedKeyLock: boolean;
+  readonly trajectoryBadge: string;
+}
+
+/**
+ * Computes signed Camelot wheel direction (+1/+2 energy lift, -1/-2 cool down,
+ * relative major/minor pivot, or contrast jump) plus un-locked pitch drift in semitones.
+ */
+export function evaluateExtendedHarmonicTrajectory(
+  camA: string | undefined | null,
+  camB: string | undefined | null,
+  keyConfidenceA?: number,
+  keyConfidenceB?: number,
+  targetStartRate = 1.0
+): ExtendedHarmonicTrajectory {
+  const base = evaluateHarmonicPair(camA, camB, keyConfidenceA, keyConfidenceB);
+  const safeRate = Number.isFinite(targetStartRate) && targetStartRate > 0.2 ? targetStartRate : 1.0;
+  const pitchDriftSemitones = Number((12 * Math.log2(safeRate)).toFixed(2));
+  const recommendedKeyLock = Math.abs(pitchDriftSemitones) >= 0.35;
+
+  const a = parseCamelotKey(camA);
+  const b = parseCamelotKey(camB);
+  if (!a || !b || base.relation === 'ATONAL_NEUTRAL' || base.relation === 'UNKNOWN') {
+    return {
+      base,
+      signedWheelSteps: 0,
+      direction: 'HOLD',
+      moodPivot: false,
+      pitchDriftSemitones,
+      recommendedKeyLock,
+      trajectoryBadge: base.relation === 'ATONAL_NEUTRAL' ? 'PERC NEUTRAL' : 'KEY HOLD',
+    };
+  }
+
+  let signedSteps = (b.number - a.number + 12) % 12;
+  if (signedSteps > 6) signedSteps -= 12;
+  const moodPivot = a.mode !== b.mode;
+
+  let direction: HarmonicShiftDirection = 'HOLD';
+  let trajectoryBadge = 'KEY LOCK';
+  if (signedSteps === 0 && !moodPivot) {
+    direction = 'HOLD';
+    trajectoryBadge = 'KEY LOCK';
+  } else if (signedSteps === 0 && moodPivot) {
+    direction = 'PIVOT';
+    trajectoryBadge = b.mode === 'B' ? 'BRIGHT PIVOT' : 'DEEP PIVOT';
+  } else if (signedSteps > 0 && signedSteps <= 2 && !moodPivot) {
+    direction = 'LIFT';
+    trajectoryBadge = signedSteps === 2 ? 'ENERGY +2' : 'KEY LIFT +1';
+  } else if (signedSteps < 0 && signedSteps >= -2 && !moodPivot) {
+    direction = 'COOL';
+    trajectoryBadge = signedSteps === -2 ? 'COOL -2' : 'SMOOTH -1';
+  } else if (Math.abs(signedSteps) === 1 && moodPivot) {
+    direction = 'PIVOT';
+    trajectoryBadge = signedSteps > 0 ? 'MODAL LIFT' : 'MODAL COOL';
+  } else {
+    direction = 'CONTRAST';
+    trajectoryBadge = 'CONTRAST CUT';
+  }
+
+  return {
+    base,
+    signedWheelSteps: signedSteps,
+    direction,
+    moodPivot,
+    pitchDriftSemitones,
+    recommendedKeyLock,
+    trajectoryBadge,
+  };
+}
+
+export type BpmBridgeStrategy =
+  | 'DIRECT_LOCK'
+  | 'SCURVE_GLIDE'
+  | 'OCTAVE_HALFTIME'
+  | 'OCTAVE_DOUBLETIME'
+  | 'BREAKDOWN_RESET';
+
+export interface BpmBridgeSolution {
+  readonly beatmatch: BeatmatchSolution;
+  readonly strategy: BpmBridgeStrategy;
+  readonly perceivedStretchScore: number; // 0..100 (100 = zero stretch)
+  readonly recommendedGlideBars: 8 | 16 | 32;
+}
+
+/**
+ * Solves the cleanest musical BPM bridge strategy between outgoing and incoming tracks.
+ */
+export function solveBpmBridge(
+  targetOriginalBpm: number,
+  sourceCurrentBpm: number,
+  lowBpmConfidence = false
+): BpmBridgeSolution {
+  const beatmatch = resolveBeatmatchSolution(targetOriginalBpm, sourceCurrentBpm);
+  if (lowBpmConfidence || !beatmatch.canSeamlessBeatmatch) {
+    return {
+      beatmatch,
+      strategy: 'BREAKDOWN_RESET',
+      perceivedStretchScore: lowBpmConfidence ? 50 : Math.max(15, Math.round(100 - beatmatch.absDeltaBpmPercent * 6.5)),
+      recommendedGlideBars: 8,
+    };
+  }
+
+  let strategy: BpmBridgeStrategy = 'SCURVE_GLIDE';
+  if (beatmatch.octaveMultiplier === 0.5) {
+    strategy = 'OCTAVE_HALFTIME';
+  } else if (beatmatch.octaveMultiplier === 2) {
+    strategy = 'OCTAVE_DOUBLETIME';
+  } else if (beatmatch.absDeltaBpmPercent <= 1.2) {
+    strategy = 'DIRECT_LOCK';
+  }
+
+  const perceivedStretchScore = Math.round(clamp(100 - beatmatch.absDeltaBpmPercent * 7.5, 35, 100));
+  const recommendedGlideBars: 8 | 16 | 32 =
+    beatmatch.absDeltaBpmPercent <= 2.2 ? 16 : beatmatch.absDeltaBpmPercent <= 5.5 ? 32 : 8;
+
+  return {
+    beatmatch,
+    strategy,
+    perceivedStretchScore,
+    recommendedGlideBars,
+  };
+}
+

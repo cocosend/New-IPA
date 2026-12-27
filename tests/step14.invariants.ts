@@ -379,6 +379,12 @@ function testOverlayCacheAndZeroGradRenderer(): void {
   params.progress01 = 0.42;
   params.remainingSec = 8;
   params.subEnergy01 = 0.7;
+  params.midEnergy01 = 0.55;
+  params.highEnergy01 = 0.62;
+  params.velocityRatio = 1.45;
+  params.beatPhase01 = 0.12;
+  params.loopActive = true;
+  params.autoMixActive = true;
   params.bassSwapImpulse01 = 0.5;
   params.hotCueProgress0 = 0.1;
   params.hotCueProgress1 = 0.3;

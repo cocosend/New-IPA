@@ -54,6 +54,11 @@ import {
   PhaseLockServo,
 } from './PhaseLockServo';
 import type { SafetyLoopPlan } from './SafetyPhraseLoop';
+import {
+  formatStrategyTagLabel,
+  sampleSectionMatrixInto,
+  type ZeroAllocSectionSample,
+} from './SectionIntelligenceEngine';
 
 const FSM_CODE_MAP: Record<AutoMixFsmState, number> = {
   IDLE: 0,
@@ -235,6 +240,16 @@ export class AutoMixDirector {
     tgtReverbSend: 0,
     inBassSwapPhase: false,
     inExitPhase: false,
+  };
+
+  // Preallocated zero-GC V3 Auto-Section spectral masking scratch sample
+  private readonly sectionSample: ZeroAllocSectionSample = {
+    lowCarveDb: 0,
+    midCarveDb: 0,
+    highCarveDb: 0,
+    filterTensionHz: 20,
+    fxSendScale: 1,
+    confidence: 1,
   };
 
   constructor(core: AudioCore, host: AutoMixHostBridge) {
@@ -679,6 +694,15 @@ export class AutoMixDirector {
     planState.keyMatchDetail = `${srcDeck.camelotKey} → ${tgtDeck.camelotKey} · ΔBPM ${plan.beatmatch.absDeltaBpmPercent.toFixed(1)}%`;
     planState.energyLabel = tgtDeck.energyTag;
     planState.energyTransition = plan.selectionReason;
+    planState.transitionQualityIndex = plan.sectionMatrix.transitionQualityIndex;
+    planState.strategyLabel = formatStrategyTagLabel(plan.sectionMatrix.strategyTag);
+    planState.sectionBridgeLabel = plan.sectionMatrix.sectionBridgeLabel;
+    planState.harmonicTrajectoryBadge = plan.harmonicTrajectory.trajectoryBadge;
+    planState.vocalPocketBars = plan.cuePlan.vocalClashBars ?? 0;
+    planState.highCarveBars = plan.sectionMatrix.highTransientClashBars;
+    planState.perBarVocalPocketDb = plan.vocalPocketDb;
+    planState.perBarHighCarveDb = plan.sectionMatrix.perBarHighCarveDb;
+    planState.perBarFilterTensionHz = plan.sectionMatrix.perBarFilterTensionHz;
   }
 
   /**
@@ -1065,7 +1089,7 @@ export class AutoMixDirector {
       }
     }
 
-    // Evaluate zero-allocation benchmark profile curves + bar-accurate dynamic vocal Mid-pocket
+    // Evaluate zero-allocation benchmark profile curves + V3 multi-band Auto-Section spectral masking
     const dualVocalRisk =
       this.activePlan?.dualVocalRisk ??
       this.pairPlan?.avgDualVocalOverlap ??
@@ -1074,6 +1098,7 @@ export class AutoMixDirector {
       this.activePlan?.vocalPocketDb,
       this.lastBarsElapsed
     );
+    sampleSectionMatrixInto(this.activePlan?.sectionMatrix, this.lastBarsElapsed, this.sectionSample);
     evaluateTransitionProfileFrame(
       this.activeStyle,
       p,
@@ -1081,7 +1106,8 @@ export class AutoMixDirector {
       dualVocalRisk,
       this.frame,
       dynamicPocketDb,
-      this.transitionBars
+      this.transitionBars,
+      this.sectionSample
     );
     const f = this.frame;
 
@@ -1248,8 +1274,12 @@ export class AutoMixDirector {
       );
       const servoOut = this.phaseServo.step(phaseErrMs, win.audioDt > 0 ? win.audioDt : 0.022);
       servoTrim = servoOut.rateTrimRatio;
+      planState.phaseErrorMs = Number(servoOut.errorMs.toFixed(1));
+      planState.phaseLockQuality01 = Number(servoOut.lockQuality01.toFixed(2));
     } else {
       this.phaseServo.reset();
+      planState.phaseErrorMs = 0;
+      planState.phaseLockQuality01 = 1;
     }
 
     if (

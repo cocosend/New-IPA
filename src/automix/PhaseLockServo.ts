@@ -20,6 +20,8 @@ export interface PhaseLockTickOutput {
   errorMs: number;
   rateTrimRatio: number; // additive ratio around 0, e.g. +0.0022 => rate * 1.0022
   engaged: boolean;
+  jitterMs: number; // smoothed absolute beatgrid jitter (ms)
+  lockQuality01: number; // 0..1 (1 = < 1ms studio phase lock)
 }
 
 /**
@@ -61,12 +63,17 @@ export class PhaseLockServo {
   private currentTrim = 0;
   private integralMsSec = 0;
   private lastErrorMs = 0;
+  private smoothedJitterMs = 0;
+  private lockQuality = 1;
+  private tickCount = 0;
 
   // Preallocated zero-GC output struct mutated in-place
   private readonly out: PhaseLockTickOutput = {
     errorMs: 0,
     rateTrimRatio: 0,
     engaged: false,
+    jitterMs: 0,
+    lockQuality01: 1,
   };
 
   public reset(): void {
@@ -74,9 +81,14 @@ export class PhaseLockServo {
     this.currentTrim = 0;
     this.integralMsSec = 0;
     this.lastErrorMs = 0;
+    this.smoothedJitterMs = 0;
+    this.lockQuality = 1;
+    this.tickCount = 0;
     this.out.errorMs = 0;
     this.out.rateTrimRatio = 0;
     this.out.engaged = false;
+    this.out.jitterMs = 0;
+    this.out.lockQuality01 = 1;
   }
 
   public isEngaged(): boolean {
@@ -87,15 +99,31 @@ export class PhaseLockServo {
     return this.lastErrorMs;
   }
 
+  public getJitterMs(): number {
+    return this.smoothedJitterMs;
+  }
+
+  public getLockQuality01(): number {
+    return this.lockQuality;
+  }
+
   /**
    * Evaluates one LookaheadScheduler tick (dtSec ~ 0.022s) and returns the bounded micro-trim
-   * ratio in [-0.003, +0.003] (strictly zero heap allocations).
+   * ratio in [-0.003, +0.003] plus smoothed jitter & lockQuality01 (strictly zero heap allocations).
    */
   public step(errorMs: number, dtSec: number): Readonly<PhaseLockTickOutput> {
     const safeErr = Number.isFinite(errorMs) ? errorMs : 0;
     const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(0.1, dtSec) : 0.022;
     const absErr = safeErr < 0 ? -safeErr : safeErr;
+    const errDelta = this.tickCount > 0 ? Math.abs(safeErr - this.lastErrorMs) : 0;
     this.lastErrorMs = safeErr;
+    this.tickCount++;
+
+    // Exponentially smoothed phase jitter (ms) & instantaneous lock quality (0..1)
+    const jitterAlpha = 1 - Math.exp(-safeDt * 4.5);
+    this.smoothedJitterMs += (errDelta - this.smoothedJitterMs) * jitterAlpha;
+    const targetQuality = Math.max(0, Math.min(1, 1 - absErr / 14.0 - this.smoothedJitterMs / 24.0));
+    this.lockQuality += (targetQuality - this.lockQuality) * jitterAlpha;
 
     // Hysteresis deadband: engage at > 3.5 ms, release once locked <= 1.4 ms
     if (!this.engaged) {
@@ -131,7 +159,9 @@ export class PhaseLockServo {
     }
 
     // Slew-limit rate trim so pitch glides smoothly without zippering
-    const maxSlew = 0.0012 * (safeDt / 0.022);
+    // Slightly faster initial pull-in during the first 1.5s after launch
+    const slewBase = this.tickCount < 70 ? 0.00145 : 0.0012;
+    const maxSlew = slewBase * (safeDt / 0.022);
     const delta = desiredTrim - this.currentTrim;
     if (delta > maxSlew) {
       this.currentTrim += maxSlew;
@@ -148,6 +178,8 @@ export class PhaseLockServo {
     this.out.errorMs = safeErr;
     this.out.rateTrimRatio = this.currentTrim;
     this.out.engaged = this.engaged;
+    this.out.jitterMs = this.smoothedJitterMs;
+    this.out.lockQuality01 = this.lockQuality;
     return this.out;
   }
 }

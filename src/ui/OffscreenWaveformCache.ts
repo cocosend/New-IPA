@@ -206,20 +206,25 @@ export function bakeThreeBandWaveformToContext(
       const idx = (y * w + x) << 2;
 
       // Core sub-bass energy glows deeper ultramarine/violet near centerline;
-      // outer envelope reveals crisp turquoise mids & amber/white transient tips
+      // inner RMS body gains subtle luminous studio punch; outer peaks reveal crisp air tips
       let r = baseR;
       let g = baseG;
       let b = baseB;
       if (dist <= subPx && l > 0.25) {
-        const subMix = 0.36 * (1 - dist / Math.max(1, subPx));
-        r = r * (1 - subMix) + 84 * subMix;
-        g = g * (1 - subMix) + 64 * subMix;
+        const subMix = 0.42 * (1 - dist / Math.max(1, subPx));
+        r = r * (1 - subMix) + 88 * subMix;
+        g = g * (1 - subMix) + 68 * subMix;
         b = b * (1 - subMix) + 255 * subMix;
-      } else if (normDist > 0.72 && hi > 0.24) {
-        const tipMix = (normDist - 0.72) * 2.2;
+      } else if (normDist < 0.36) {
+        const coreBoost = (1 - normDist / 0.36) * 0.24;
+        r = r + (255 - r) * coreBoost;
+        g = g + (255 - g) * coreBoost;
+        b = b + (255 - b) * coreBoost;
+      } else if (normDist > 0.70 && hi > 0.22) {
+        const tipMix = Math.min(1, (normDist - 0.70) * 2.4);
         r = r + (255 - r) * tipMix;
-        g = g + (232 - g) * tipMix;
-        b = b + (190 - b) * tipMix;
+        g = g + (236 - g) * tipMix;
+        b = b + (196 - b) * tipMix;
       }
 
       // Soft vertical edge AA
@@ -230,7 +235,7 @@ export function bakeThreeBandWaveformToContext(
       data[idx] = (r * mirrorDim) | 0;
       data[idx + 1] = (g * mirrorDim) | 0;
       data[idx + 2] = (b * mirrorDim) | 0;
-      data[idx + 3] = (238 * edgeAlpha) | 0;
+      data[idx + 3] = (242 * edgeAlpha) | 0;
     }
   }
 
@@ -375,29 +380,48 @@ export class DeckRgbWaveformRenderer {
     c.fillStyle = '#07090F';
     c.fillRect(0, 0, targetW, targetH);
 
-    // Subtle horizontal gridlines
-    c.fillStyle = 'rgba(255,255,255,0.045)';
+    // Subtle horizontal gridlines + 16 studio beat-ruler ticks along top
+    c.fillStyle = 'rgba(255,255,255,0.055)';
     c.fillRect(0, (targetH * 0.5) | 0, targetW, 1);
+    const tickW = Math.max(1, Math.round(this.dpr * 0.75));
+    const tickH = Math.max(2, Math.round(this.dpr * 2.5));
+    c.fillStyle = 'rgba(255,255,255,0.08)';
+    for (let i = 1; i < 16; i++) {
+      c.fillRect(Math.round((targetW * i) / 16), 0, tickW, i % 4 === 0 ? tickH + 2 : tickH);
+    }
 
     if (spec && spec.bins > 4) {
       bakeThreeBandWaveformToContext(c, targetW, targetH, spec, {
         topMargin: Math.max(2, Math.round(2 * this.dpr)),
-        bottomMargin: Math.max(2, Math.round(2 * this.dpr)),
+        bottomMargin: Math.max(3, Math.round(3 * this.dpr)),
         drawCenterline: true,
       });
 
-      // Subtle phrase markers (intro / drop / outro) baked statically into the offscreen layer
+      // Phrase markers & bottom section ribbon baked statically into the offscreen layer
       if (phraseMarkers.length > 0) {
+        const railH = Math.max(2, Math.round(2 * this.dpr));
         for (let i = 0; i < phraseMarkers.length; i++) {
           const m = phraseMarkers[i];
           const mx = Math.round(m.pos01 * targetW);
-          c.fillStyle =
+          const nextX =
+            i + 1 < phraseMarkers.length
+              ? Math.round(phraseMarkers[i + 1].pos01 * targetW)
+              : targetW;
+          const color =
             m.type === 'drop'
-              ? 'rgba(255, 196, 82, 0.42)'
+              ? 'rgba(255, 196, 82, 0.52)'
               : m.type === 'outro'
-                ? 'rgba(124, 58, 237, 0.36)'
-                : 'rgba(14, 224, 188, 0.28)';
+                ? 'rgba(139, 92, 246, 0.48)'
+                : m.type === 'build'
+                  ? 'rgba(255, 116, 38, 0.42)'
+                  : m.type === 'breakdown'
+                    ? 'rgba(72, 229, 250, 0.40)'
+                    : 'rgba(14, 224, 188, 0.36)';
+          c.fillStyle = color;
           c.fillRect(mx, 0, Math.max(1, Math.round(this.dpr)), targetH);
+          if (nextX > mx + 2) {
+            c.fillRect(mx, targetH - railH, nextX - mx, railH);
+          }
         }
       }
     }
@@ -494,8 +518,12 @@ export class DeckRgbWaveformRenderer {
     }
 
     if (!deck.hasTrack) {
-      ctx.fillStyle = 'rgba(180, 198, 224, 0.28)';
-      ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
+      // Crisp studio empty-deck calibration silhouette + high-contrast legible label
+      ctx.fillStyle = this.deckId === 'A' ? 'rgba(72, 229, 250, 0.22)' : 'rgba(255, 116, 38, 0.22)';
+      ctx.fillRect(8, h * 0.5 - 0.5, 22, 1);
+      ctx.fillRect(w - 30, h * 0.5 - 0.5, 22, 1);
+      ctx.fillStyle = 'rgba(218, 230, 248, 0.68)';
+      ctx.font = '700 9.5px "JetBrains Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(this.emptyPlaceholder, w * 0.5, h * 0.5);

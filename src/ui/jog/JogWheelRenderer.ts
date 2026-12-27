@@ -217,36 +217,60 @@ export class SharedJogOverlayCache {
     ctx.fillStyle = housingGrad;
     ctx.fill();
 
-    // Thin 1px metallic bevel rim
+    // Thin 1px metallic CNC bevel rim + inner chamfer highlight
     ctx.beginPath();
     ctx.arc(cx, cy, outerR - 1, 0, TWO_PI);
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = Math.max(1, size / 280);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = Math.max(1, size / 270);
     ctx.stroke();
 
-    // 60 crisp perimeter micro-ticks (skip heavy passes in eco)
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR * 0.968, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(0,0,0,0.48)';
+    ctx.lineWidth = Math.max(0.8, size / 310);
+    ctx.stroke();
+
+    // 60 crisp perimeter micro-ticks + Technics/CDJ-3000X pitch strobe dots (skip heavy passes in eco)
     if (tier !== 'eco') {
       ctx.lineCap = 'round';
       for (let i = 0; i < 60; i++) {
         const a = -HALF_PI + (i / 60) * TWO_PI;
         const cos = Math.cos(a);
         const sin = Math.sin(a);
+        const isCardinal = i % 15 === 0;
         const isMajor = i % 5 === 0;
-        const r1 = outerR * (isMajor ? 0.905 : 0.922);
-        const r2 = outerR * 0.955;
+        const r1 = outerR * (isCardinal ? 0.892 : isMajor ? 0.905 : 0.922);
+        const r2 = outerR * 0.958;
         ctx.beginPath();
         ctx.moveTo(cx + cos * r1, cy + sin * r1);
         ctx.lineTo(cx + cos * r2, cy + sin * r2);
-        ctx.strokeStyle = isMajor ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.11)';
-        ctx.lineWidth = isMajor ? Math.max(1.1, size / 210) : Math.max(0.7, size / 320);
+        ctx.strokeStyle = isCardinal
+          ? 'rgba(255,255,255,0.44)'
+          : isMajor
+            ? 'rgba(255,255,255,0.28)'
+            : 'rgba(255,255,255,0.11)';
+        ctx.lineWidth = isCardinal
+          ? Math.max(1.35, size / 185)
+          : isMajor
+            ? Math.max(1.1, size / 210)
+            : Math.max(0.7, size / 320);
         ctx.stroke();
+
+        // Secondary machined strobe dimple on even indices (ultra/balanced)
+        if (tier === 'ultra' && i % 2 === 0) {
+          const dotR = outerR * 0.875;
+          ctx.beginPath();
+          ctx.arc(cx + cos * dotR, cy + sin * dotR, Math.max(0.65, size / 360), 0, TWO_PI);
+          ctx.fillStyle = isMajor ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.09)';
+          ctx.fill();
+        }
       }
     }
 
     // Deep recessed shadow seat for rotating disc
     const seatGrad = ctx.createRadialGradient(cx, cy, innerR * 0.88, cx, cy, innerR * 1.07);
-    seatGrad.addColorStop(0, 'rgba(0,0,0,0.86)');
-    seatGrad.addColorStop(0.68, 'rgba(0,0,0,0.52)');
+    seatGrad.addColorStop(0, 'rgba(0,0,0,0.88)');
+    seatGrad.addColorStop(0.68, 'rgba(0,0,0,0.54)');
     seatGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.beginPath();
     ctx.arc(cx, cy, innerR * 1.07, 0, TWO_PI);
@@ -255,8 +279,8 @@ export class SharedJogOverlayCache {
   }
 
   /**
-   * Layer 3 Static Glass Specular Overlay: fixed diagonal glass reflection,
-   * edge vignette, and subtle center spindle recess (remains fixed while Layer 2 spins).
+   * Layer 3 Static Glass Specular Overlay: fixed dual-lobe anisotropic vinyl sheen,
+   * edge vignette, and sapphire center spindle recess (remains fixed while Layer 2 spins).
    */
   private paintStaticGlass(
     ctx: Overlay2DContextLike,
@@ -276,47 +300,71 @@ export class SharedJogOverlayCache {
     ctx.clip();
 
     // Subtle edge vignette around spinning disc
-    const vig = ctx.createRadialGradient(cx, cy, discR * 0.58, cx, cy, discR);
+    const vig = ctx.createRadialGradient(cx, cy, discR * 0.56, cx, cy, discR);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(0.82, 'rgba(0,0,0,0.18)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.56)');
+    vig.addColorStop(0.80, 'rgba(0,0,0,0.20)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.58)');
     ctx.fillStyle = vig;
     ctx.fillRect(cx - discR, cy - discR, discR * 2, discR * 2);
 
-    // Fixed diagonal studio glass specular sheen
+    // Fixed diagonal studio glass specular sheen + counter-lobe anisotropic reflection
     if (tier !== 'eco') {
       const sheen = ctx.createLinearGradient(
-        cx - discR * 0.85,
-        cy - discR * 0.85,
-        cx + discR * 0.75,
-        cy + discR * 0.75
+        cx - discR * 0.88,
+        cy - discR * 0.88,
+        cx + discR * 0.78,
+        cy + discR * 0.78
       );
-      sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
-      sheen.addColorStop(0.24, 'rgba(255,255,255,0.035)');
-      sheen.addColorStop(0.56, 'rgba(255,255,255,0)');
-      sheen.addColorStop(0.88, 'rgba(255,255,255,0.015)');
-      sheen.addColorStop(1, 'rgba(255,255,255,0.10)');
+      sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
+      sheen.addColorStop(0.22, 'rgba(255,255,255,0.045)');
+      sheen.addColorStop(0.50, 'rgba(255,255,255,0)');
+      sheen.addColorStop(0.84, 'rgba(255,255,255,0.025)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0.13)');
       ctx.fillStyle = sheen;
+      ctx.fillRect(cx - discR, cy - discR, discR * 2, discR * 2);
+
+      // Subtle cross-axis studio rim light for realistic anisotropic vinyl groove sheen
+      const crossSheen = ctx.createLinearGradient(
+        cx + discR * 0.72,
+        cy - discR * 0.72,
+        cx - discR * 0.72,
+        cy + discR * 0.72
+      );
+      crossSheen.addColorStop(0, 'rgba(255,255,255,0.09)');
+      crossSheen.addColorStop(0.42, 'rgba(255,255,255,0)');
+      crossSheen.addColorStop(0.58, 'rgba(255,255,255,0)');
+      crossSheen.addColorStop(1, 'rgba(255,255,255,0.07)');
+      ctx.fillStyle = crossSheen;
       ctx.fillRect(cx - discR, cy - discR, discR * 2, discR * 2);
     }
 
     ctx.restore();
 
     // Recessed center sapphire spindle lens ring mask (keeps center readout crisp)
-    const hubGrad = ctx.createRadialGradient(cx, cy, spindleR * 0.65, cx, cy, spindleR * 1.12);
-    hubGrad.addColorStop(0, 'rgba(11,13,16,0.72)');
-    hubGrad.addColorStop(0.78, 'rgba(11,13,16,0.42)');
-    hubGrad.addColorStop(1, 'rgba(11,13,16,0)');
+    const hubGrad = ctx.createRadialGradient(cx, cy, spindleR * 0.62, cx, cy, spindleR * 1.15);
+    hubGrad.addColorStop(0, 'rgba(9,11,15,0.78)');
+    hubGrad.addColorStop(0.76, 'rgba(9,11,15,0.46)');
+    hubGrad.addColorStop(1, 'rgba(9,11,15,0)');
     ctx.beginPath();
-    ctx.arc(cx, cy, spindleR * 1.12, 0, TWO_PI);
+    ctx.arc(cx, cy, spindleR * 1.15, 0, TWO_PI);
     ctx.fillStyle = hubGrad;
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(cx, cy, spindleR * 1.02, 0, TWO_PI);
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = Math.max(0.8, size / 300);
+    ctx.arc(cx, cy, spindleR * 1.03, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+    ctx.lineWidth = Math.max(0.9, size / 280);
     ctx.stroke();
+
+    // Top-left sapphire dome lens highlight arc
+    if (tier !== 'eco') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, spindleR * 0.94, -Math.PI * 0.82, -Math.PI * 0.24);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = Math.max(0.8, size / 300);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
   }
 
   private flushSurfaces(): void {
@@ -365,6 +413,13 @@ export interface JogRenderParams {
   hotCueProgress1: number;
   hotCueProgress2: number;
   hotCueProgress3: number;
+  // V2 optional studio telemetry fields (zero-alloc primitives)
+  midEnergy01?: number;
+  highEnergy01?: number;
+  velocityRatio?: number;
+  beatPhase01?: number;
+  loopActive?: boolean;
+  autoMixActive?: boolean;
 }
 
 /**
@@ -395,11 +450,17 @@ export function createJogRenderParams(): JogRenderParams {
     hotCueProgress1: -1,
     hotCueProgress2: -1,
     hotCueProgress3: -1,
+    midEnergy01: 0,
+    highEnergy01: 0,
+    velocityRatio: 0,
+    beatPhase01: 0,
+    loopActive: false,
+    autoMixActive: false,
   };
 }
 
 /**
- * Zero-allocation 3-layer CDJ-3000X jog renderer.
+ * Zero-allocation 3-layer CDJ-3000X jog renderer (V2).
  * Reuses cached `SharedJogOverlayCache` (Layer 1 & Layer 3) and pre-formatted color strings.
  * Strictly ZERO `createLinearGradient` / `createRadialGradient` / array or object allocations per frame.
  */
@@ -407,7 +468,8 @@ export class JogWheelRenderer {
   private readonly sharedOverlays: SharedJogOverlayCache;
   private cachedAccentKey = -1;
   private cachedAccentStroke = 'rgb(78,168,184)';
-  private cachedAccentGlow = 'rgba(78,168,184,0.32)';
+  private cachedAccentGlow = 'rgba(78,168,184,0.34)';
+  private cachedAccentSoft = 'rgba(78,168,184,0.16)';
   private cachedSize = 0;
   private cx = 0;
   private cy = 0;
@@ -440,6 +502,7 @@ export class JogWheelRenderer {
     this.cachedAccentKey = key;
     this.cachedAccentStroke = `rgb(${cr},${cg},${cb})`;
     this.cachedAccentGlow = `rgba(${cr},${cg},${cb},0.34)`;
+    this.cachedAccentSoft = `rgba(${cr},${cg},${cb},0.16)`;
   }
 
   public renderDeckJog(ctx: Overlay2DContextLike, p: Readonly<JogRenderParams>): void {
@@ -457,6 +520,10 @@ export class JogWheelRenderer {
     const progressR = this.progressR;
     const spindleR = this.spindleR;
     const isEco = p.tier === 'eco';
+    const midE = p.midEnergy01 ?? 0;
+    const highE = p.highEnergy01 ?? 0;
+    const velRatio = p.velocityRatio ?? (p.isPlaying ? 1 : 0);
+    const beatPhase = p.beatPhase01 ?? 0;
 
     ctx.setTransform(p.dpr, 0, 0, p.dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
@@ -486,16 +553,52 @@ export class JogWheelRenderer {
       ctx.lineWidth = 2.0;
       ctx.stroke();
 
-      // Audio-reactive sub-bass + restrained BASS_SWAP chromatic pulse
+      // Soft reactive outer halo bloom (pure stroke, 0 gradients)
+      const energyTotal = p.subEnergy01 * 0.6 + midE * 0.25 + highE * 0.15;
+      if (p.hasTrack && (energyTotal > 0.06 || p.bassSwapImpulse01 > 0.04 || p.autoMixActive)) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, ledR, 0, TWO_PI);
+        ctx.strokeStyle = p.bassSwapImpulse01 > 0.22 ? '#FFD6A0' : this.cachedAccentGlow;
+        ctx.globalAlpha = Math.min(0.68, 0.20 + energyTotal * 0.42 + p.bassSwapImpulse01 * 0.35);
+        ctx.lineWidth = 5.2 + p.subEnergy01 * 3.2;
+        ctx.stroke();
+      }
+
+      // Audio-reactive sub-bass + restrained BASS_SWAP chromatic LED ring
+      const beatKick = p.isPlaying && beatPhase < 0.22 ? (1 - beatPhase / 0.22) * 0.22 : 0;
       const ledAlpha = p.hasTrack
-        ? Math.min(1, 0.28 + p.subEnergy01 * 0.46 + p.bassSwapImpulse01 * 0.36)
-        : 0.14;
+        ? Math.min(1, 0.30 + p.subEnergy01 * 0.44 + p.bassSwapImpulse01 * 0.36 + beatKick)
+        : 0.16;
       ctx.beginPath();
       ctx.arc(cx, cy, ledR, 0, TWO_PI);
       ctx.strokeStyle = p.bassSwapImpulse01 > 0.22 ? '#FFD6A0' : this.cachedAccentStroke;
       ctx.globalAlpha = ledAlpha;
-      ctx.lineWidth = 1.8 + p.subEnergy01 * 1.4 + p.bassSwapImpulse01 * 1.1;
+      ctx.lineWidth = 1.9 + p.subEnergy01 * 1.45 + p.bassSwapImpulse01 * 1.15;
       ctx.stroke();
+
+      // 4-Beat Quarter-Arc Phase Pulse Ring when playing (ultra/balanced, 0 alloc)
+      if (p.hasTrack && p.isPlaying) {
+        const beatArcSpan = TWO_PI * 0.22;
+        const beatStart = -HALF_PI + beatPhase * TWO_PI - beatArcSpan * 0.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ledR, beatStart, beatStart + beatArcSpan);
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.globalAlpha = 0.28 + highE * 0.38;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+
+      // AutoMix Active Violet Sync Ring Indicator
+      if (p.autoMixActive) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, ledR - 2.6, 0, TWO_PI);
+        ctx.strokeStyle = '#B398FF';
+        ctx.globalAlpha = 0.36 + p.bassSwapImpulse01 * 0.42;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
       ctx.globalAlpha = 1;
     }
 
@@ -513,18 +616,37 @@ export class JogWheelRenderer {
       const d = discR * 2;
       ctx.drawImage(p.skinBitmap, -discR, -discR, d, d);
     } else {
-      // Pure vector minimal_ring / eco fallback (0 raster allocations)
+      // Pure vector minimal_ring / eco fallback with precision vinyl micro-grooves (0 raster allocs)
       ctx.fillStyle = '#0b0d10';
       ctx.fillRect(-discR, -discR, discR * 2, discR * 2);
       ctx.beginPath();
+      ctx.arc(0, 0, discR * 0.86, 0, TWO_PI);
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.beginPath();
       ctx.arc(0, 0, discR * 0.72, 0, TWO_PI);
-      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
       ctx.lineWidth = 1.0;
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(0, 0, discR * 0.54, 0, TWO_PI);
+      ctx.arc(0, 0, discR * 0.56, 0, TWO_PI);
       ctx.strokeStyle = this.cachedAccentGlow;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.35;
+      ctx.stroke();
+    }
+
+    // Dynamic velocity motion-blur arc trail behind optical needle when spinning/scratching
+    if (!isEco && Math.abs(velRatio) > 0.12) {
+      const trailSpan = Math.min(0.68, Math.abs(velRatio) * 0.16);
+      const dir = velRatio >= 0 ? -1 : 1;
+      const a0 = -HALF_PI;
+      const a1 = -HALF_PI + dir * trailSpan;
+      ctx.beginPath();
+      ctx.arc(0, 0, discR * 0.88, dir < 0 ? a1 : a0, dir < 0 ? a0 : a1);
+      ctx.strokeStyle = this.cachedAccentSoft;
+      ctx.lineWidth = Math.max(3.5, discR * 0.12);
+      ctx.lineCap = 'round';
       ctx.stroke();
     }
 
@@ -533,16 +655,26 @@ export class JogWheelRenderer {
     ctx.moveTo(0, -discR + 2);
     ctx.lineTo(0, -spindleR - 4);
     ctx.strokeStyle = p.isVinylTouched ? '#FFFFFF' : this.cachedAccentStroke;
-    ctx.lineWidth = p.isVinylTouched ? 3.0 : 2.2;
+    ctx.lineWidth = p.isVinylTouched ? 3.2 : 2.3;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
     ctx.moveTo(0, -discR + 2);
-    ctx.lineTo(0, -discR + Math.max(12, discR * 0.24));
+    ctx.lineTo(0, -discR + Math.max(12, discR * 0.26));
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
+
+    // Secondary subtle 180-degree balance reticle tick for instant spin velocity read
+    if (!isEco) {
+      ctx.beginPath();
+      ctx.moveTo(0, discR - 3);
+      ctx.lineTo(0, discR - Math.max(7, discR * 0.10));
+      ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
 
     ctx.restore();
 
@@ -554,6 +686,17 @@ export class JogWheelRenderer {
       ctx.drawImage(glass, 0, 0, size, size);
     }
 
+    // Active Loop Emerald Inner Collar Indicator
+    if (p.hasTrack && p.loopActive) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, spindleR * 1.12, 0, TWO_PI);
+      ctx.strokeStyle = '#0EE0BC';
+      ctx.globalAlpha = 0.84;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
     // Fixed track progress / remaining arc around outer bezel
     if (p.hasTrack && p.progress01 > 0) {
       const clampedProg = p.progress01 > 1 ? 1 : p.progress01;
@@ -561,8 +704,8 @@ export class JogWheelRenderer {
       ctx.beginPath();
       ctx.arc(cx, cy, progressR, -HALF_PI, -HALF_PI + clampedProg * TWO_PI);
       ctx.strokeStyle = urgent ? '#FF3C4B' : this.cachedAccentStroke;
-      ctx.globalAlpha = 0.88;
-      ctx.lineWidth = 2.1;
+      ctx.globalAlpha = 0.90;
+      ctx.lineWidth = 2.2;
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -581,8 +724,8 @@ export class JogWheelRenderer {
       ctx.beginPath();
       ctx.arc(cx, cy, discR * 0.70, 0, TWO_PI);
       ctx.strokeStyle = '#FFFFFF';
-      ctx.globalAlpha = 0.42;
-      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.7;
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else if (p.isRimTouched && p.rimBendRatio !== 0) {
@@ -596,8 +739,8 @@ export class JogWheelRenderer {
         -HALF_PI + (p.rimBendRatio >= 0 ? bendSpan : 0)
       );
       ctx.strokeStyle = '#FFFFFF';
-      ctx.globalAlpha = 0.82;
-      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.84;
+      ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -606,8 +749,8 @@ export class JogWheelRenderer {
     // Fixed 12-o'clock top-dead-center optical index prism
     ctx.beginPath();
     ctx.moveTo(cx, 1.5);
-    ctx.lineTo(cx - 4.0, 8.2);
-    ctx.lineTo(cx + 4.0, 8.2);
+    ctx.lineTo(cx - 4.2, 8.4);
+    ctx.lineTo(cx + 4.2, 8.4);
     ctx.closePath();
     ctx.fillStyle = p.isVinylTouched || p.isRimTouched ? '#FFFFFF' : this.cachedAccentStroke;
     ctx.fill();

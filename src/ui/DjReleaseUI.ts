@@ -86,6 +86,15 @@ import {
 } from '../automix/AutoHookSuggester';
 import type { UnifiedTrackAnalysis } from '../audio/dsp/trackAnalysisCore';
 
+declare const __BUILD_META__:
+  | {
+      readonly version: string;
+      readonly builtAt: string;
+      readonly releaseTag: string;
+      readonly iosNativeBuild: boolean;
+    }
+  | undefined;
+
 type MobileTab = 'DECKS' | 'MIX' | 'STEMS' | 'AUTO';
 type DesktopCenterTab = 'MIX' | 'STEMS' | 'FX' | 'AUTO';
 type DeckFocusView = 'A' | 'AB' | 'B';
@@ -854,6 +863,7 @@ export class DjReleaseUI {
           <div class="sc-brand">
             <span class="sc-brand-mark"></span>
             <span class="sc-brand-title">ARTSS</span>
+            <span class="sc-brand-ver" id="scAppVersion">v${typeof __BUILD_META__ !== 'undefined' ? __BUILD_META__.version : '2.0.0'}</span>
             <span class="sc-desk-bpm-pill">
               <span class="sc-master-bpm" id="scDeskMasterBpm">${dA.hasTrack ? dA.bpm.toFixed(1) : '--.-'}</span>
               <span class="sc-master-unit">BPM</span>
@@ -1124,6 +1134,13 @@ export class DjReleaseUI {
                     <span class="sc-hud-k" id="hudCamelotLabel">${this.tr('camelot')}</span>
                     <span class="sc-hud-camelot-val" id="hudCamelotVal">${s.mixAuto.keyMatchLabel}</span>
                   </div>
+                </div>
+
+                <!-- Engine V3 Auto-Section Intelligence Strip: Section Bridge · Strategy · Quality Index -->
+                <div class="sc-automix-v3-strip" id="scAutoMixV3Strip">
+                  <span class="sc-v3-bridge" id="hudV3Bridge">${s.mixAuto.sectionBridgeLabel ?? 'OUTRO → DROP'}</span>
+                  <span class="sc-v3-pill" id="hudV3Strategy">${s.mixAuto.strategyLabel ?? 'DROP LOCK'}</span>
+                  <span class="sc-v3-pill" id="hudV3Quality">V3 · ${s.mixAuto.transitionQualityIndex ? `Q${s.mixAuto.transitionQualityIndex}` : 'READY'}</span>
                 </div>
 
                 <!-- Live Multi-Track Set Status Strip -->
@@ -4068,6 +4085,12 @@ export class DjReleaseUI {
           rp.hotCueProgress1 = dA.duration > 0 && dA.hotCues[1] !== null ? dA.hotCues[1] / dA.duration : -1;
           rp.hotCueProgress2 = dA.duration > 0 && dA.hotCues[2] !== null ? dA.hotCues[2] / dA.duration : -1;
           rp.hotCueProgress3 = dA.duration > 0 && dA.hotCues[3] !== null ? dA.hotCues[3] / dA.duration : -1;
+          rp.midEnergy01 = physOut.mid;
+          rp.highEnergy01 = physOut.high;
+          rp.velocityRatio = jpA.velocityRatio;
+          rp.beatPhase01 = fA.beatPhase;
+          rp.loopActive = dA.loopBeats > 0;
+          rp.autoMixActive = s.mixAuto.active;
 
           const canvasesA = this.jogCanvases.A;
           for (let i = 0; i < canvasesA.length; i++) {
@@ -4118,6 +4141,12 @@ export class DjReleaseUI {
           rp.hotCueProgress1 = dB.duration > 0 && dB.hotCues[1] !== null ? dB.hotCues[1] / dB.duration : -1;
           rp.hotCueProgress2 = dB.duration > 0 && dB.hotCues[2] !== null ? dB.hotCues[2] / dB.duration : -1;
           rp.hotCueProgress3 = dB.duration > 0 && dB.hotCues[3] !== null ? dB.hotCues[3] / dB.duration : -1;
+          rp.midEnergy01 = physOut.mid;
+          rp.highEnergy01 = physOut.high;
+          rp.velocityRatio = jpB.velocityRatio;
+          rp.beatPhase01 = fB.beatPhase;
+          rp.loopActive = dB.loopBeats > 0;
+          rp.autoMixActive = s.mixAuto.active;
 
           const canvasesB = this.jogCanvases.B;
           for (let i = 0; i < canvasesB.length; i++) {
@@ -4923,6 +4952,22 @@ export class DjReleaseUI {
       camEl.classList.toggle('is-lift', !isMatch && isLift);
       camEl.classList.toggle('is-clash', !isMatch && !isLift && isClash);
     }
+
+    // Engine V3 Auto-Section Intelligence Telemetry Strip (diff-checked, <= 15Hz)
+    const bridgeTxt = ma.sectionBridgeLabel || 'OUTRO → DROP';
+    const stratTxt = ma.strategyLabel || 'DROP LOCK';
+    const qIdx = ma.transitionQualityIndex ?? 0;
+    const phaseMs = ma.phaseErrorMs ?? 0;
+    const qTxt =
+      ma.active && Math.abs(phaseMs) > 0.05
+        ? `${phaseMs > 0 ? '+' : ''}${phaseMs.toFixed(1)}ms · Q${qIdx || 90}`
+        : qIdx > 0
+          ? `V3 · Q${qIdx}`
+          : 'V3 · READY';
+    this.setText('hudV3Bridge', bridgeTxt);
+    this.setText('hudV3Strategy', stratTxt);
+    this.setText('hudV3Quality', qTxt);
+    this.byId('hudV3Quality')?.classList.toggle('is-high', qIdx >= 80);
 
     // Compact Global AutoMix Strip (visible across desktop tabs when AutoMix or AutoSet is active)
     const gStrip = this.byId('scGlobalAutoStrip');

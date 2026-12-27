@@ -294,6 +294,21 @@ select {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
 }
 
+.sc-brand-ver {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-hair);
+  line-height: 1.2;
+}
+
 .sc-desk-bpm-pill {
   display: none;
   align-items: baseline;
@@ -3917,6 +3932,51 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sc-automix-v3-strip {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-raised);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sc-v3-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hair);
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.sc-v3-pill.is-high {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.sc-v3-bridge {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-auto-meta-line {
+  white-space: normal;
+  line-height: 1.35;
+  overflow: visible;
 }
 
 .sc-hud-val.is-swap {

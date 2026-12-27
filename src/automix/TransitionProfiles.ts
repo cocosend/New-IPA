@@ -183,12 +183,39 @@ export function evaluateTransitionProfileFrame(
   dualVocalRisk01: number,
   out: TransitionControlFrame,
   dynamicVocalPocketDb = 0,
-  transitionBars: TransitionBars = 16
+  transitionBars: TransitionBars = 16,
+  sectionSample?: {
+    readonly lowCarveDb: number;
+    readonly midCarveDb: number;
+    readonly highCarveDb: number;
+    readonly filterTensionHz: number;
+    readonly fxSendScale: number;
+  } | null
 ): void {
   const p = clamp(Number.isFinite(progress01) ? progress01 : 0, 0, 1);
   const swapPt = clamp(Number.isFinite(swapFrac) ? swapFrac : 0.5, 0.25, 0.8);
   const safeVocal = Number.isFinite(dualVocalRisk01) ? dualVocalRisk01 : 0;
-  const pocketDb = clamp(Number.isFinite(dynamicVocalPocketDb) ? dynamicVocalPocketDb : 0, -6.5, 0);
+  const secMid = sectionSample && Number.isFinite(sectionSample.midCarveDb) ? sectionSample.midCarveDb : 0;
+  const rawPocket =
+    Math.abs(dynamicVocalPocketDb) >= Math.abs(secMid) ? dynamicVocalPocketDb : secMid;
+  const pocketDb = clamp(Number.isFinite(rawPocket) ? rawPocket : 0, -6.5, 0);
+  const highCarveDb =
+    sectionSample && Number.isFinite(sectionSample.highCarveDb)
+      ? clamp(sectionSample.highCarveDb, -3.5, 0)
+      : 0;
+  const lowPreCarveDb =
+    sectionSample && Number.isFinite(sectionSample.lowCarveDb)
+      ? clamp(sectionSample.lowCarveDb, -4.0, 0)
+      : 0;
+  const fxScale =
+    sectionSample && Number.isFinite(sectionSample.fxSendScale)
+      ? clamp(sectionSample.fxSendScale, 0.6, 1.35)
+      : 1.0;
+  const secTensionHz =
+    sectionSample && Number.isFinite(sectionSample.filterTensionHz)
+      ? clamp(sectionSample.filterTensionHz, 20, 135)
+      : 20;
+
   // When per-bar dynamic pocket is active, avoid double-carving with the static fallback curve
   const staticVocalCarve = pocketDb < -0.1 ? 0 : clamp(safeVocal * 4.2, 0, 4.2);
 
@@ -213,15 +240,17 @@ export function evaluateTransitionProfileFrame(
   out.tgtReverbSend = 0;
 
   if (profile === 'CLUB_SWAP') {
-    // ── CLUB_SWAP (Base 16 bars, Adaptive Bar-1 Phrase-Lock + Pre-Swap Tension Lift) ──
+    // ── CLUB_SWAP (Base 16 bars, Adaptive Bar-1 Phrase-Lock + V3 Multi-Band Sculpting) ──
     const swapped = p >= swapPt;
     const exitStart = clamp(Math.max(swapPt + 0.18, 0.72), 0.68, 0.88);
     out.inBassSwapPhase = swapped && p < exitStart;
     out.inExitPhase = p >= exitStart;
 
-    // Low band: strict isolator kill before/after exact Bar-1 Bass Swap boundary
+    // Low band: strict isolator kill before/after exact Bar-1 Bass Swap boundary + subtle pre-swap duck
     out.srcLowKill = swapped;
-    out.srcLowDb = swapped ? -24 : -1.5 * smoothstep(swapPt - 0.12, swapPt, p);
+    out.srcLowDb = swapped
+      ? -24
+      : clamp(-1.5 * smoothstep(swapPt - 0.12, swapPt, p) + lowPreCarveDb * 0.55, -12, 0);
     out.tgtLowKill = !swapped;
     out.tgtLowDb = swapped ? 0 : -24;
 
@@ -233,8 +262,12 @@ export function evaluateTransitionProfileFrame(
     out.tgtHighDb = -1.5 * (1 - bars1to4);
     out.tgtMidDb = -3.0 * (1 - preSwapRise) - staticVocalCarve * 0.3 * (1 - preSwapRise);
 
-    // Dynamic vocal Mid-pocket (3–6 dB) carved cleanly on outgoing Deck A on exact clash bars
-    out.srcHighDb = clamp(-1.2 * preSwapRise - 5.2 * postSwapExit + pocketDb * 0.25, -24, 12);
+    // Dynamic vocal Mid-pocket (3–6 dB) + V3 hi-hat transient de-harshing carve on outgoing Deck A
+    out.srcHighDb = clamp(
+      -1.2 * preSwapRise - 5.2 * postSwapExit + pocketDb * 0.25 + highCarveDb * (0.45 + 0.55 * preSwapRise),
+      -24,
+      12
+    );
     out.srcMidDb = clamp(
       -(3.0 + staticVocalCarve * 0.75) * preSwapRise -
         (5.6 + staticVocalCarve * 0.35) * postSwapExit +
@@ -244,7 +277,7 @@ export function evaluateTransitionProfileFrame(
     );
 
     // Pre-Bass-Swap subtle club tension micro-effect:
-    // 1–2 bars before swapPt, gently lift outgoing HPF 30 Hz -> 95 Hz;
+    // 1–2 bars before swapPt, gently lift outgoing HPF 30 Hz -> 95 Hz (or energy-calibrated V3 peak);
     // right at swapPt (Bar 1 new bass hit), cleanly snap back to 20 Hz (flat 0.5)
     // before the post-swap exit HPF sweep glides out!
     const preLiftBars = transitionBars >= 16 ? 2.0 : 1.0;
@@ -254,7 +287,8 @@ export function evaluateTransitionProfileFrame(
 
     if (!swapped && p >= liftStart) {
       const liftU = smoothstep(liftStart, swapPt, p);
-      const liftHz = 30 + (95 - 30) * liftU;
+      const baseHz = 30 + (95 - 30) * liftU;
+      const liftHz = secTensionHz > 30 ? Math.max(baseHz, secTensionHz * 0.92) : baseHz;
       out.srcPreSwapHpfHz = Number(liftHz.toFixed(2));
       out.srcFilter01 = hpfHzToBipolarFilterPos(liftHz);
     } else if (!swapped) {
@@ -272,8 +306,12 @@ export function evaluateTransitionProfileFrame(
     }
 
     const tailBell = smoothstep(swapPt + 0.04, 0.84, p) * (1 - smoothstep(0.86, 1.0, p));
-    out.srcReverbSend = 0.21 * tailBell;
-    out.srcDelaySend = 0.14 * smoothstep(Math.max(swapPt + 0.1, 0.64), 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
+    out.srcReverbSend = clamp(0.21 * tailBell * fxScale, 0, 0.42);
+    out.srcDelaySend = clamp(
+      0.14 * smoothstep(Math.max(swapPt + 0.1, 0.64), 0.88, p) * (1 - smoothstep(0.9, 1.0, p)) * fxScale,
+      0,
+      0.34
+    );
 
     out.crossfaderTowardTarget =
       p < swapPt
@@ -283,14 +321,16 @@ export function evaluateTransitionProfileFrame(
   }
 
   if (profile === 'HARMONIC_FLOW') {
-    // ── HARMONIC_FLOW (Base 32 bars, Seamless Melodic Blend + Vocal Mid-Pocket) ──
+    // ── HARMONIC_FLOW (Base 32 bars, Seamless Melodic Blend + V3 Cross-Sculpted Air & Vocal Pocket) ──
     const swapped = p >= swapPt;
     const exitStart = clamp(Math.max(swapPt + 0.12, 0.82), 0.78, 0.92);
     out.inBassSwapPhase = swapped && p < exitStart;
     out.inExitPhase = p >= exitStart;
 
     out.srcLowKill = swapped;
-    out.srcLowDb = swapped ? -24 : -3.0 * smoothstep(swapPt - 0.14, swapPt, p);
+    out.srcLowDb = swapped
+      ? -24
+      : clamp(-3.0 * smoothstep(swapPt - 0.14, swapPt, p) + lowPreCarveDb * 0.45, -12, 0);
     out.tgtLowKill = !swapped;
     out.tgtLowDb = swapped ? 0 : -24;
 
@@ -303,12 +343,16 @@ export function evaluateTransitionProfileFrame(
     );
     out.tgtMidDb = clamp(-(7.2 * (1 - midTransfer) + (1.2 + staticVocalCarve * 0.6) * overlapBell), -24, 12);
 
-    out.srcHighDb = clamp(-5.0 * smoothstep(0.42, 0.98, p) + pocketDb * 0.25, -24, 12);
+    out.srcHighDb = clamp(
+      -5.0 * smoothstep(0.42, 0.98, p) + pocketDb * 0.25 + highCarveDb * overlapBell * 0.8,
+      -24,
+      12
+    );
     out.tgtHighDb = -4.2 * (1 - smoothstep(0.02, 0.48, p));
 
     const tailExit = smoothstep(swapPt, 0.98, p);
     out.srcFilter01 = 0.5 + 0.16 * tailExit;
-    out.srcReverbSend = 0.17 * smoothstep(swapPt, 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
+    out.srcReverbSend = clamp(0.17 * smoothstep(swapPt, 0.88, p) * (1 - smoothstep(0.9, 1.0, p)) * fxScale, 0, 0.36);
     out.crossfaderTowardTarget = smootherstep(0.0, 1.0, p);
     return;
   }
@@ -325,12 +369,15 @@ export function evaluateTransitionProfileFrame(
   out.srcLowKill = p >= entryPt * 0.78;
   out.srcLowDb = p >= entryPt * 0.78 ? -24 : -16 * smoothstep(0.0, entryPt * 0.78, p);
   out.srcMidDb = clamp(-8.5 * smoothstep(entryPt * 0.85, 0.9, p) + pocketDb * 0.5, -24, 12);
-  out.srcHighDb = -6.0 * smoothstep(entryPt, 0.94, p);
-  out.srcDelaySend =
-    p < entryPt + 0.12
+  out.srcHighDb = clamp(-6.0 * smoothstep(entryPt, 0.94, p) + highCarveDb * 0.4, -24, 12);
+  out.srcDelaySend = clamp(
+    (p < entryPt + 0.12
       ? 0.64 * buildPhase
-      : 0.64 * (1 - smoothstep(entryPt + 0.12, 0.82, p));
-  out.srcReverbSend = 0.28 * buildPhase * (1 - smoothstep(0.76, 1.0, p));
+      : 0.64 * (1 - smoothstep(entryPt + 0.12, 0.82, p))) * Math.min(1.12, fxScale),
+    0,
+    0.68
+  );
+  out.srcReverbSend = clamp(0.28 * buildPhase * (1 - smoothstep(0.76, 1.0, p)) * Math.min(1.15, fxScale), 0, 0.46);
   out.srcVolScale = p < entryPt ? 1.0 : Math.max(0.0, exitDecay);
 
   if (p < entryPt) {

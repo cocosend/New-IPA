@@ -124,6 +124,8 @@ export interface VisualPhysicsOutput {
   accentR: number;
   accentG: number;
   accentB: number;
+  transientPeak: number; // fast punch transient envelope for micro-highlights
+  tensionGlow: number; // rising harmonic/build-up aura during active transitions
 }
 
 function parseHexColorInto(hex: string, out: RgbTuple, fallbackR: number, fallbackG: number, fallbackB: number): void {
@@ -154,6 +156,8 @@ export class VisualPhysicsEngine {
   private readonly blendBand = new AsymmetricSpringBand({ attackTauSec: 0.09, releaseOmega: 7.2 });
   private readonly swapImpulseBand = new AsymmetricSpringBand({ attackTauSec: 0.026, releaseOmega: 8.8 });
   private readonly deckColorBand = new AsymmetricSpringBand({ attackTauSec: 0.14, releaseOmega: 6.5 });
+  private readonly transientBand = new AsymmetricSpringBand({ attackTauSec: 0.011, releaseOmega: 22.0 });
+  private readonly tensionBand = new AsymmetricSpringBand({ attackTauSec: 0.12, releaseOmega: 5.4 });
 
   private prevBassSwapEdge = false;
   private prevMixAutoActive = false;
@@ -174,6 +178,8 @@ export class VisualPhysicsEngine {
     accentR: 255,
     accentG: 59,
     accentB: 48,
+    transientPeak: 0,
+    tensionGlow: 0,
   };
 
   public setPaletteColors(deckAHex: string, deckBHex: string): void {
@@ -211,6 +217,8 @@ export class VisualPhysicsEngine {
     this.blendBand.reset(0);
     this.swapImpulseBand.reset(0);
     this.deckColorBand.reset(0);
+    this.transientBand.reset(0);
+    this.tensionBand.reset(0);
     this.prevBassSwapEdge = false;
     this.prevMixAutoActive = false;
     this.swapHoldTimerSec = 0;
@@ -223,6 +231,8 @@ export class VisualPhysicsEngine {
     this.output.accentR = this.colorA.r;
     this.output.accentG = this.colorA.g;
     this.output.accentB = this.colorA.b;
+    this.output.transientPeak = 0;
+    this.output.tensionGlow = 0;
   }
 
   public get state(): Readonly<VisualPhysicsOutput> {
@@ -240,6 +250,12 @@ export class VisualPhysicsEngine {
     const rawMid = input.anyActive ? clamp01((input.midA + input.midB) * 0.78 * gain) : 0;
     const rawHigh = input.anyActive ? clamp01((input.highA + input.highB) * 0.85 * gain) : 0;
     const rawBlend = input.mixAutoActive ? Math.sin(clamp01(input.mixAutoProgress) * Math.PI) * gain : 0;
+    const rawTransient = input.anyActive
+      ? clamp01(Math.max(rawSub * 0.82, rawHigh * 0.96, (rawSub + rawHigh) * 0.56))
+      : 0;
+    const rawTension = input.mixAutoActive
+      ? clamp01((rawBlend * 0.72 + (input.isBassSwapPhase ? 0.32 : 0)) * gain)
+      : 0;
 
     // Detect clean rising edge of Bass Swap (either FSM entering BASS_SWAP or bassSwapDone latching)
     if (!input.mixAutoActive && this.prevMixAutoActive) {
@@ -284,6 +300,8 @@ export class VisualPhysicsEngine {
     const high = this.highBand.step(rawHigh, dt);
     const mixBlend = this.blendBand.step(rawBlend, dt);
     const bassSwapImpulse = this.swapImpulseBand.step(swapTarget, dt);
+    const transientPeak = this.transientBand.step(rawTransient, dt);
+    const tensionGlow = this.tensionBand.step(rawTension, dt);
 
     // Bidirectional smooth interpolation for Deck A <-> Deck B palette ownership
     // (use exact symmetric critically damped step regardless of direction A->B or B->A)
@@ -310,6 +328,8 @@ export class VisualPhysicsEngine {
     this.output.accentR = Math.round(baseR + (255 - baseR) * chrom);
     this.output.accentG = Math.round(baseG + (206 - baseG) * chrom);
     this.output.accentB = Math.round(baseB + (96 - baseB) * chrom);
+    this.output.transientPeak = transientPeak;
+    this.output.tensionGlow = tensionGlow;
 
     return this.output;
   }
