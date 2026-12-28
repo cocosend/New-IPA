@@ -20,7 +20,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         win.backgroundColor = .white
         win.isOpaque = true
         AppShellAppearance.enforcePureWhiteWindow(win)
-        win.rootViewController = PureWhiteShellHostingController()
+        win.rootViewController = MainViewController()
         self.window = win
         win.makeKeyAndVisible()
 

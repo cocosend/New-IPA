@@ -67,6 +67,49 @@ export const PRESET_ACCENT_RGB: Record<JogSkinPresetId, JogSkinAccentRgb> = {
   CARBON_MATTE: { r: 120, g: 130, b: 144 },
 };
 
+export type JogGallerySkinCategory = 'VINYL' | 'MINIDISC';
+
+export interface JogGallerySkinSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly category: JogGallerySkinCategory;
+  readonly assetUrl: string;
+  readonly accentRgb: JogSkinAccentRgb;
+}
+
+export const JOG_GALLERY_SKINS: readonly JogGallerySkinSpec[] = [
+  { id: 'gallery-01', label: '01 Sunrise', category: 'VINYL', assetUrl: 'skins/gallery/skin-01.jpg', accentRgb: { r: 235, g: 128, b: 64 } },
+  { id: 'gallery-02', label: '02 Golden Horizon', category: 'VINYL', assetUrl: 'skins/gallery/skin-02.jpg', accentRgb: { r: 218, g: 166, b: 78 } },
+  { id: 'gallery-03', label: '03 Cosmic Cat', category: 'VINYL', assetUrl: 'skins/gallery/skin-03.jpg', accentRgb: { r: 142, g: 124, b: 224 } },
+  { id: 'gallery-04', label: '04 Industrial Perc', category: 'VINYL', assetUrl: 'skins/gallery/skin-04.jpg', accentRgb: { r: 154, g: 164, b: 178 } },
+  { id: 'gallery-05', label: '05 Glitch Matrix', category: 'VINYL', assetUrl: 'skins/gallery/skin-05.jpg', accentRgb: { r: 72, g: 214, b: 196 } },
+  { id: 'gallery-06', label: '06 Liquid Marble', category: 'VINYL', assetUrl: 'skins/gallery/skin-06.jpg', accentRgb: { r: 168, g: 142, b: 186 } },
+  { id: 'gallery-07', label: '07 Nebula Fluid', category: 'VINYL', assetUrl: 'skins/gallery/skin-07.jpg', accentRgb: { r: 104, g: 148, b: 228 } },
+  { id: 'gallery-08', label: '08 Resonance Jade', category: 'VINYL', assetUrl: 'skins/gallery/skin-08.jpg', accentRgb: { r: 78, g: 184, b: 152 } },
+  { id: 'gallery-09', label: '09 Sunset Beach', category: 'VINYL', assetUrl: 'skins/gallery/skin-09.jpg', accentRgb: { r: 224, g: 112, b: 92 } },
+  { id: 'gallery-10', label: '10 MD Ruby Red', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-10.jpg', accentRgb: { r: 218, g: 58, b: 76 } },
+  { id: 'gallery-11', label: '11 MD Solar Orange', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-11.jpg', accentRgb: { r: 232, g: 118, b: 48 } },
+  { id: 'gallery-12', label: '12 MD Lime Matrix', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-12.jpg', accentRgb: { r: 132, g: 204, b: 72 } },
+  { id: 'gallery-13', label: '13 MD Gold Pro', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-13.jpg', accentRgb: { r: 212, g: 172, b: 68 } },
+  { id: 'gallery-14', label: '14 MD Blue Laser', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-14.jpg', accentRgb: { r: 64, g: 158, b: 234 } },
+  { id: 'gallery-15', label: '15 MD Violet Deck', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-15.jpg', accentRgb: { r: 156, g: 98, b: 226 } },
+  { id: 'gallery-16', label: '16 MD Rainbow Prism', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-16.jpg', accentRgb: { r: 112, g: 196, b: 214 } },
+  { id: 'gallery-17', label: '17 MD Magenta', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-17.jpg', accentRgb: { r: 224, g: 76, b: 168 } },
+  { id: 'gallery-18', label: '18 MD Copper Prism', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-18.jpg', accentRgb: { r: 198, g: 124, b: 84 } },
+  { id: 'gallery-19', label: '19 MD Ultra Violet', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-19.jpg', accentRgb: { r: 134, g: 82, b: 220 } },
+  { id: 'gallery-20', label: '20 MD Rose Quartz', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-20.jpg', accentRgb: { r: 216, g: 118, b: 148 } },
+  { id: 'gallery-21', label: '21 MD Champagne', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-21.jpg', accentRgb: { r: 204, g: 178, b: 124 } },
+  { id: 'gallery-22', label: '22 MD Amber Matrix', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-22.jpg', accentRgb: { r: 224, g: 146, b: 56 } },
+  { id: 'gallery-23', label: '23 MD Silver Chrome', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-23.jpg', accentRgb: { r: 168, g: 178, b: 192 } },
+  { id: 'gallery-24', label: '24 MD Emerald', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-24.jpg', accentRgb: { r: 58, g: 188, b: 136 } },
+  { id: 'gallery-25', label: '25 MD Indigo Wave', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-25.jpg', accentRgb: { r: 88, g: 116, b: 224 } },
+  { id: 'gallery-26', label: '26 MD Burgundy', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-26.jpg', accentRgb: { r: 176, g: 64, b: 88 } },
+];
+
+export function getGallerySkinById(id: string): JogGallerySkinSpec | undefined {
+  return JOG_GALLERY_SKINS.find((s) => s.id === id);
+}
+
 const clampNum = (v: number, min: number, max: number): number =>
   !Number.isFinite(v) ? min : v < min ? min : v > max ? max : v;
 

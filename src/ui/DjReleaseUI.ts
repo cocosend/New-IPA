@@ -25,7 +25,6 @@ import {
   TransitionMacroId,
 } from '../types';
 import {
-  buildMiniPlatterPreviewSvg,
   getSkinSpec,
   HARDWARE_SKINS,
   HardwareSkinId,
@@ -42,8 +41,18 @@ import {
 import { RenderScheduler } from './RenderScheduler';
 import { VisualPhysicsEngine, type VisualPhysicsInput } from './VisualPhysics';
 import { JogSkinManager } from './skins/JogSkinManager';
-import { SKIN_PRESET_IDS } from './skins/jogSkinFormat';
+import {
+  JOG_GALLERY_SKINS,
+  SKIN_PRESET_IDS,
+  getGallerySkinById,
+  type JogGallerySkinCategory,
+} from './skins/jogSkinFormat';
 import type { JogSkinPresetId, JogSkinTarget } from './skins/jogSkinTypes';
+import {
+  NativeJogBridge,
+  type NativeJogDeckRect,
+  type NativeJogTelemetryEvent,
+} from '../platform/NativeJogBridge';
 import {
   JOG_FEEL_PRESET_IDS,
   beginRimTouch,
@@ -390,7 +399,11 @@ export class DjReleaseUI {
   private batchFileInput: HTMLInputElement;
   private skinImageInput!: HTMLInputElement;
   private readonly jogSkinManager: JogSkinManager;
+  private readonly nativeJogBridge: NativeJogBridge;
   private jogSkinTarget: JogSkinTarget = 'BOTH';
+  private activeGallerySkinId: Record<DeckId, string | null> = { A: null, B: null };
+  private galleryFilter: 'ALL' | JogGallerySkinCategory = 'ALL';
+  private nativeJogTouchActive: Record<DeckId, boolean> = { A: false, B: false };
   private prevDeckHasTrack: Record<DeckId, boolean> = { A: false, B: false };
   private isDesktop = false;
   private lastQueueDrawerSig = '';
@@ -603,6 +616,10 @@ export class DjReleaseUI {
       },
     });
     this.engine.registerSkinDiagnosticsProvider(() => this.jogSkinManager.getDiagnostics());
+    this.nativeJogBridge = new NativeJogBridge();
+    this.nativeJogBridge.attachTelemetryListener((ev: NativeJogTelemetryEvent) => {
+      this.handleNativeJogTelemetry(ev);
+    });
     this.jogTouchController = new JogTouchController({
       hasTrack: (deckId) => this.engineState.decks[deckId].hasTrack,
       isPlaying: (deckId) => this.engineState.decks[deckId].isPlaying,
@@ -841,6 +858,69 @@ export class DjReleaseUI {
         'title',
         this.skin.isDark ? 'Pure White' : 'Obsidian Dark'
       );
+    }
+    this.nativeJogBridge.setTheme(this.skin.isDark ? 'obsidian' : 'studio-light');
+    this.syncNativeJogLayout(true);
+  }
+
+  private measureNativeJogRect(deckId: DeckId): NativeJogDeckRect {
+    if (this.activeDrawer !== null) {
+      return { x: 0, y: 0, width: 0, height: 0, visible: false };
+    }
+    const list = this.jogCanvases[deckId];
+    for (let i = 0; i < list.length; i++) {
+      const el = list[i]?.canvas;
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 40 && r.height >= 40) {
+        return {
+          x: r.left,
+          y: r.top,
+          width: r.width,
+          height: r.height,
+          visible: true,
+        };
+      }
+    }
+    return { x: 0, y: 0, width: 0, height: 0, visible: false };
+  }
+
+  private syncNativeJogLayout(force = false): void {
+    if (!this.nativeJogBridge.isAvailable) return;
+    const rectA = this.measureNativeJogRect('A');
+    const rectB = this.measureNativeJogRect('B');
+    this.nativeJogBridge.updateLayout(rectA, rectB, this.skin.isDark, force);
+  }
+
+  private handleNativeJogTelemetry(ev: NativeJogTelemetryEvent): void {
+    const deckId = ev.deck;
+    const wasTouching = this.nativeJogTouchActive[deckId];
+    const nowTouching = ev.isTouching || ev.isScratching;
+
+    if (nowTouching && !wasTouching) {
+      this.nativeJogTouchActive[deckId] = true;
+      this.engine.unlockAudioForMobileGesture();
+      void this.engine.initAudio();
+      if (ev.zone === 'vinyl') {
+        this.engine.beginJogTouch(deckId);
+      }
+    }
+
+    if (ev.zone === 'vinyl' && Math.abs(ev.deltaAngle) > 0.0001) {
+      const deltaDeg = (ev.deltaAngle * 180) / Math.PI;
+      this.engine.rotateJog(deckId, deltaDeg, 0.016);
+    } else if (ev.zone === 'rim') {
+      if (this.engineState.decks[deckId].isPlaying) {
+        this.engine.setJogRimBend(deckId, ev.pitchDelta);
+      } else if (Math.abs(ev.deltaAngle) > 0.0001) {
+        this.engine.rotateJog(deckId, (ev.deltaAngle * 180) / Math.PI, 0.016);
+      }
+    }
+
+    if (!nowTouching && wasTouching) {
+      this.nativeJogTouchActive[deckId] = false;
+      this.engine.releaseJog(deckId);
+      this.engine.endJogRimNudge(deckId);
     }
   }
 
@@ -2643,6 +2723,9 @@ export class DjReleaseUI {
           pid === 'OBSIDIAN_VINYL' ||
           pid === 'CARBON_MATTE'
         ) {
+          if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
+          if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+          this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
           void this.jogSkinManager.setPreset(this.jogSkinTarget, pid).then(() => {
             this.haptics.impact('soft');
             if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
@@ -2655,7 +2738,55 @@ export class DjReleaseUI {
         }
         break;
       }
+      case 'jog-skin-gallery': {
+        const gid = el.dataset.galleryId || '';
+        const spec = getGallerySkinById(gid);
+        if (spec) {
+          if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = spec.id;
+          if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = spec.id;
+          this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, spec.assetUrl);
+          void this.jogSkinManager.applyGallerySkin(this.jogSkinTarget, spec.assetUrl).then((ok) => {
+            this.haptics.impact('soft');
+            if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+              this.renderDrawerBody();
+            }
+            if (ok) {
+              this.showToast(`${this.tr('toastSkinUpdated')}: ${spec.label} (${this.jogSkinTarget})`);
+            }
+          });
+        }
+        break;
+      }
+      case 'jog-gallery-filter': {
+        const f = el.dataset.filter;
+        if (f === 'ALL' || f === 'VINYL' || f === 'MINIDISC') {
+          this.galleryFilter = f;
+          this.haptics.impact('light');
+          this.renderDrawerBody();
+        }
+        break;
+      }
+      case 'carousel-step': {
+        const trackId = el.dataset.track || '';
+        const dir = Number(el.dataset.dir) < 0 ? -1 : 1;
+        const track = document.getElementById(trackId);
+        if (track) {
+          const stepPx = Math.max(160, Math.round(track.clientWidth * 0.72));
+          const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+          if (dir > 0 && track.scrollLeft >= maxScroll - 8) {
+            track.scrollTo({ left: 0, behavior: 'smooth' });
+          } else if (dir < 0 && track.scrollLeft <= 8) {
+            track.scrollTo({ left: maxScroll, behavior: 'smooth' });
+          } else {
+            track.scrollBy({ left: dir * stepPx, behavior: 'smooth' });
+          }
+          this.haptics.impact('light');
+        }
+        break;
+      }
       case 'jog-skin-artwork': {
+        if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
+        if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
         void this.jogSkinManager.setArtworkMode(this.jogSkinTarget).then(() => {
           this.haptics.impact('soft');
           if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
@@ -2666,6 +2797,9 @@ export class DjReleaseUI {
         break;
       }
       case 'jog-skin-minimal': {
+        if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
+        if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+        this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
         this.jogSkinManager.setMinimalRing(this.jogSkinTarget);
         this.haptics.impact('soft');
         this.renderDrawerBody();
@@ -2677,6 +2811,9 @@ export class DjReleaseUI {
         break;
       }
       case 'jog-skin-reset': {
+        if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
+        if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+        this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
         void this.jogSkinManager.resetSkin(this.jogSkinTarget).then(() => {
           this.haptics.impact('soft');
           if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
@@ -3605,21 +3742,36 @@ export class DjReleaseUI {
         bodyEl.innerHTML = `
           ${tabsHtml}
           <div class="sc-drawer-section">
-            <div class="sc-drawer-sec-title">${this.tr('setupSkinsChasisTitle')} · ${HARDWARE_SKINS.length}</div>
-            <div class="sc-skin-grid">
-              ${HARDWARE_SKINS.map(
-                (sk) => `
-                <button class="sc-skin-card ${sk.id === this.skinId ? 'is-active' : ''}" data-action="select-skin" data-skin-id="${sk.id}">
-                  <div class="sc-skin-preview" style="background:radial-gradient(circle at 25% 50%, ${sk.swatchAccentA}22, transparent 58%), radial-gradient(circle at 75% 50%, ${sk.swatchAccentB}22, transparent 58%), ${sk.swatchBg}">
-                    ${buildMiniPlatterPreviewSvg('A', sk)}
-                    ${buildMiniPlatterPreviewSvg('B', sk)}
-                  </div>
-                  <div class="sc-skin-meta">
-                    <span class="sc-skin-name">${sk.name}</span>
-                    <span class="sc-skin-badge" style="color:${sk.swatchAccentA}">${sk.badge}</span>
-                  </div>
-                </button>`
-              ).join('')}
+            <div class="sc-drawer-sec-title">${this.tr('setupSkinsChasisTitle')} · ${HARDWARE_SKINS.length} (7 DARK · 3 WHITE)</div>
+            <div class="sc-carousel-wrap">
+              <button class="sc-carousel-nav" data-action="carousel-step" data-track="scThemeCarouselTrack" data-dir="-1" aria-label="Previous theme">‹</button>
+              <div class="sc-carousel-track" id="scThemeCarouselTrack">
+                ${HARDWARE_SKINS.map(
+                  (sk) => `
+                  <button class="sc-theme-card ${sk.id === this.skinId ? 'is-active' : ''}" data-action="select-skin" data-skin-id="${sk.id}">
+                    <div class="sc-theme-shell-preview" style="background:${sk.swatchBg}">
+                      <div class="sc-theme-shell-bar">
+                        <span class="sc-theme-shell-pill" style="background:${sk.swatchAccentA}"></span>
+                        <span class="sc-theme-shell-pill" style="background:${sk.swatchAccentB}"></span>
+                      </div>
+                      <div class="sc-theme-shell-wave">
+                        <span style="height:40%;background:${sk.swatchAccentA};opacity:0.7"></span>
+                        <span style="height:85%;background:${sk.swatchAccentA}"></span>
+                        <span style="height:60%;background:${sk.swatchAccentA};opacity:0.8"></span>
+                        <span style="height:35%;background:${sk.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.16)'}"></span>
+                        <span style="height:75%;background:${sk.swatchAccentB}"></span>
+                        <span style="height:55%;background:${sk.swatchAccentB};opacity:0.8"></span>
+                        <span style="height:90%;background:${sk.swatchAccentB}"></span>
+                      </div>
+                    </div>
+                    <div class="sc-theme-card-meta">
+                      <span class="sc-theme-card-name">${sk.name}</span>
+                      <span class="sc-theme-card-badge" style="color:${sk.swatchAccentA}">${sk.badge}</span>
+                    </div>
+                  </button>`
+                ).join('')}
+              </div>
+              <button class="sc-carousel-nav" data-action="carousel-step" data-track="scThemeCarouselTrack" data-dir="1" aria-label="Next theme">›</button>
             </div>
           </div>
           <div class="sc-drawer-section">
@@ -4298,6 +4450,24 @@ export class DjReleaseUI {
     }
 
     this.jogSkinManager.updateAutoMixWindow(s.mixAuto.fsmState);
+
+    if (this.nativeJogBridge.isAvailable) {
+      this.syncNativeJogLayout(false);
+      this.nativeJogBridge.syncPlayback(
+        'A',
+        dA.isPlaying,
+        dA.vuLevel,
+        this.lastSentRimBend.A,
+        dA.beatPhase
+      );
+      this.nativeJogBridge.syncPlayback(
+        'B',
+        dB.isPlaying,
+        dB.vuLevel,
+        this.lastSentRimBend.B,
+        dB.beatPhase
+      );
+    }
 
     const mixPhase = !s.mixAuto.active
       ? 'idle'
@@ -5511,12 +5681,17 @@ export class DjReleaseUI {
     const tgt = this.jogSkinTarget;
     const inspectDeck: DeckId = tgt === 'B' ? 'B' : 'A';
     const dState = this.jogSkinManager.getDeckSkinState(inspectDeck);
+    const activeGid = this.activeGallerySkinId[inspectDeck];
     const cacheKb = Math.round(diag.cacheBytes / 1024);
+    const filteredSkins =
+      this.galleryFilter === 'ALL'
+        ? JOG_GALLERY_SKINS
+        : JOG_GALLERY_SKINS.filter((s) => s.category === this.galleryFilter);
 
     const activeFeel = this.engineState.jogFeel;
     return `
       <div class="sc-drawer-section" id="scJogSkinSection">
-        <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
+        <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${JOG_GALLERY_SKINS.length} DISCS · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
         <div class="sc-jog-skin-panel">
           <div class="sc-sound-grid" role="group" aria-label="${this.tr('skinTargetLabel')}">
             ${(['A', 'B', 'BOTH'] as const)
@@ -5528,10 +5703,30 @@ export class DjReleaseUI {
               )
               .join('')}
           </div>
+          <div class="sc-jog-carousel-filter" role="group" aria-label="Jog gallery category">
+            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'ALL' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="ALL">ALL · ${JOG_GALLERY_SKINS.length}</button>
+            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'VINYL' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="VINYL">VINYL · 9</button>
+            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'MINIDISC' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="MINIDISC">MINIDISC · 17</button>
+          </div>
+          <div class="sc-carousel-wrap">
+            <button class="sc-carousel-nav" data-action="carousel-step" data-track="scJogGalleryTrack" data-dir="-1" aria-label="Previous disc">‹</button>
+            <div class="sc-carousel-track" id="scJogGalleryTrack">
+              ${filteredSkins
+                .map(
+                  (skin) => `
+                <button class="sc-jog-carousel-item ${activeGid === skin.id ? 'is-active' : ''}" data-action="jog-skin-gallery" data-gallery-id="${skin.id}" title="${skin.label}">
+                  <img class="sc-jog-carousel-disc" src="${skin.assetUrl}" alt="${skin.label}" width="60" height="60" loading="lazy" decoding="async" />
+                  <span class="sc-jog-carousel-label">${skin.label}</span>
+                </button>`
+                )
+                .join('')}
+            </div>
+            <button class="sc-carousel-nav" data-action="carousel-step" data-track="scJogGalleryTrack" data-dir="1" aria-label="Next disc">›</button>
+          </div>
           <div class="sc-sound-grid is-presets">
             ${SKIN_PRESET_IDS.map(
               (pid) => `
-              <button class="sc-sound-card sc-jog-skin-btn ${dState.sourceType === 'preset' && dState.presetId === pid ? 'is-active' : ''}" data-action="jog-skin-preset" data-preset="${pid}">
+              <button class="sc-sound-card sc-jog-skin-btn ${activeGid === null && dState.sourceType === 'preset' && dState.presetId === pid ? 'is-active' : ''}" data-action="jog-skin-preset" data-preset="${pid}">
                 <span class="sc-sound-label">${this.localizedSkinPresetLabel(pid)}</span>
               </button>`
             ).join('')}
@@ -5689,6 +5884,7 @@ export class DjReleaseUI {
     this.engine.registerGpuProfileDiagnosticsProvider(null);
     this.engine.registerNativeBridgeDiagnosticsProvider(null);
     this.nativeBridge.dispose();
+    this.nativeJogBridge.detach();
     this.proMotionBoost.dispose();
     this.haptics.dispose();
     this.jogTouchController.dispose();

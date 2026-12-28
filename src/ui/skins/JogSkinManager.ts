@@ -662,6 +662,21 @@ export class JogSkinManager {
     savePrefsToStorage(this.prefs);
   }
 
+  public async applyGallerySkin(target: JogSkinTarget, assetUrl: string): Promise<boolean> {
+    if (this.disposed) return false;
+    try {
+      const resp = await fetchLocalAssetResponse(assetUrl);
+      if (!resp || !resp.ok) return false;
+      const buf = await resp.arrayBuffer();
+      if (!buf || buf.byteLength < 16) return false;
+      const blob = new Blob([buf], { type: SKIN_JPEG_MIME });
+      await this.applyCustomImage(target, blob);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public async setArtworkMode(target: JogSkinTarget): Promise<void> {
     if (this.disposed) return;
     const decks = targetDecks(target);
