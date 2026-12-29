@@ -191,9 +191,17 @@ open class MainViewController: CAPBridgeViewController {
 
         if let hostA = jogHostA {
             if visibleA, let r = rectA, r.width >= 40, r.height >= 40 {
-                let target = CGRect(x: origin.x + r.origin.x, y: origin.y + r.origin.y, width: r.width, height: r.height)
+                let side = floor(min(r.width, r.height))
+                let dx = floor((r.width - side) * 0.5)
+                let dy = floor((r.height - side) * 0.5)
+                let target = CGRect(x: origin.x + r.origin.x + dx, y: origin.y + r.origin.y + dy, width: side, height: side)
                 if hostA.frame != target {
                     hostA.frame = target
+                }
+                let radius = side * 0.5
+                if hostA.layer.cornerRadius != radius {
+                    hostA.layer.cornerRadius = radius
+                    hostA.layer.masksToBounds = true
                 }
                 if hostA.isHidden {
                     hostA.isHidden = false
@@ -205,9 +213,17 @@ open class MainViewController: CAPBridgeViewController {
 
         if let hostB = jogHostB {
             if visibleB, let r = rectB, r.width >= 40, r.height >= 40 {
-                let target = CGRect(x: origin.x + r.origin.x, y: origin.y + r.origin.y, width: r.width, height: r.height)
+                let side = floor(min(r.width, r.height))
+                let dx = floor((r.width - side) * 0.5)
+                let dy = floor((r.height - side) * 0.5)
+                let target = CGRect(x: origin.x + r.origin.x + dx, y: origin.y + r.origin.y + dy, width: side, height: side)
                 if hostB.frame != target {
                     hostB.frame = target
+                }
+                let radius = side * 0.5
+                if hostB.layer.cornerRadius != radius {
+                    hostB.layer.cornerRadius = radius
+                    hostB.layer.masksToBounds = true
                 }
                 if hostB.isHidden {
                     hostB.isHidden = false

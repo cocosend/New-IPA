@@ -72,7 +72,8 @@ static inline float sqr(float x) {
 static inline half3 jogExteriorColor(constant JogFrameUniforms& u) {
     const half3 pureWhite = half3(1.0h, 1.0h, 1.0h);
     const bool isDark = (u.flags & kJogFlagDarkObsidianSurface) != 0u;
-    return isDark ? half3(0.0392h, 0.0392h, 0.0471h) : pureWhite;
+    // Linear Display P3 for sRGB #0A0A0C (10/255 / 12.92 ≈ 0.00303, 12/255 EOTF ≈ 0.00368)
+    return isDark ? half3(0.0030h, 0.0030h, 0.0037h) : pureWhite;
 }
 
 static inline float2 centeredJogCoords(float2 uv, float2 viewportSize) {
