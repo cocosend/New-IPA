@@ -7,4 +7,17 @@ coverage/
 .env*
 !.env.example
 release/
+releases/vercel/dist/
+releases/vercel/RELEASE_INFO.json
+releases/vercel/vercel.json
+releases/aistudio/src/
+releases/aistudio/public/
+releases/aistudio/dist/
+releases/aistudio/node_modules/
+releases/aistudio/index.html
+releases/aistudio/package.json
+releases/aistudio/tsconfig.json
+releases/aistudio/types.d.ts
+releases/aistudio/vite.config.ts
+releases/aistudio/RELEASE_INFO.json
 android/

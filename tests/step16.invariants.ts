@@ -74,11 +74,16 @@ async function runStaticIosProjectChecks(): Promise<void> {
     `ios.backgroundColor must be pure white (#FFFFFF), got ${String(bgHex)}`
   );
 
-  // 2. SceneDelegate.swift (Pure White Studio Light Mode root)
+  // 2. SceneDelegate.swift (Hybrid Option A MainViewController on Pure White opaque window)
   const sceneDelegate = stripComments(readText('ios/App/App/SceneDelegate.swift'));
   assert.ok(
-    sceneDelegate.includes('PureWhiteShellHostingController()'),
-    'SceneDelegate must mount PureWhiteShellHostingController()'
+    sceneDelegate.includes('MainViewController()'),
+    'SceneDelegate must mount MainViewController()'
+  );
+  const studioShell = stripComments(readText('ios/App/App/DesignSystem/StudioShellRootView.swift'));
+  assert.ok(
+    studioShell.includes('PureWhiteShellHostingController'),
+    'StudioShellRootView must preserve PureWhiteShellHostingController for AppTests'
   );
   assert.ok(
     sceneDelegate.includes('overrideUserInterfaceStyle = .light'),
@@ -655,7 +660,7 @@ async function runStaticIosProjectChecks(): Promise<void> {
     );
   }
 
-  // Cold-start iPhone entry point guarantees: PureWhiteShellHostingController mounted directly, 0 WebView override
+  // Cold-start iPhone entry point guarantees: Hybrid Option A MainViewController mounted directly on Pure White window
   const appPlist = readText('ios/App/App/Info.plist');
   assert.ok(appPlist.includes('<string>$(CURRENT_PROJECT_VERSION)</string>'), 'Info.plist CFBundleVersion must use $(CURRENT_PROJECT_VERSION)');
   assert.ok(appPlist.includes('<string>$(APP_BUILD_FINGERPRINT)</string>'), 'Info.plist AppBuildFingerprint must use $(APP_BUILD_FINGERPRINT)');
@@ -665,12 +670,13 @@ async function runStaticIosProjectChecks(): Promise<void> {
 
   const sceneDelegateSrc = stripComments(readText('ios/App/App/SceneDelegate.swift'));
   assert.ok(
-    sceneDelegateSrc.includes('win.rootViewController = PureWhiteShellHostingController()'),
-    'SceneDelegate must mount PureWhiteShellHostingController() as window rootViewController on cold start'
+    sceneDelegateSrc.includes('win.rootViewController = MainViewController()'),
+    'SceneDelegate must mount MainViewController() as window rootViewController on cold start'
   );
+  const mainVcHybrid = stripComments(readText('ios/App/App/MainViewController.swift'));
   assert.ok(
-    !/\b(MainViewController|CapacitorView|WKWebView)\b/.test(sceneDelegateSrc),
-    'SceneDelegate must never mount legacy WebView/Capacitor controllers'
+    mainVcHybrid.includes('MetalJogHostView') && mainVcHybrid.includes('ArtssNativeJogPlugin'),
+    'MainViewController must host native MetalJogHostView overlays and ArtssNativeJogPlugin'
   );
 
   // Ensure zero read-only SwiftUI EnvironmentValues.backgroundMaterial writes remain anywhere in ios/App/App
