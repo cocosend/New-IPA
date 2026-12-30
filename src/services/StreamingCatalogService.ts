@@ -169,6 +169,33 @@ function isSafeHttpsUrl(raw: string): boolean {
   }
 }
 
+function isSafeStreamUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/api/youtube-audio?')) return true;
+  return isSafeHttpsUrl(trimmed);
+}
+
+function extractYouTubeVideoId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('yt:')) {
+    const candidate = trimmed.slice(3).trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(candidate)) return candidate;
+  }
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    const v = u.searchParams.get('v')?.trim() ?? '';
+    if (/^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+    const parts = u.pathname.split('/').filter(Boolean);
+    const last = parts[parts.length - 1] ?? '';
+    if (/^[A-Za-z0-9_-]{11}$/.test(last)) return last;
+  } catch {
+    // ignore malformed url
+  }
+  return null;
+}
+
 function decodeBase64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);
   const len = bin.length;
@@ -799,7 +826,7 @@ export class StreamingCatalogService {
     track: StreamingTrackItem,
     signal?: AbortSignal
   ): Promise<StreamingTrackItem> {
-    if (track.streamUrl && isSafeHttpsUrl(track.streamUrl)) {
+    if (track.streamUrl && isSafeStreamUrl(track.streamUrl)) {
       return track;
     }
 
@@ -814,6 +841,7 @@ export class StreamingCatalogService {
       };
     }
 
+    // 1. Custom YouTube audio endpoint if configured
     const customEp = this.connections.youtubeStreamEndpoint.trim();
     if (track.provider === 'youtube_music' && customEp && track.externalUrl) {
       const resolvedUrl = customEp.includes('{url}')
@@ -824,16 +852,34 @@ export class StreamingCatalogService {
           ...track,
           streamUrl: resolvedUrl,
           isPreview: false,
-          format: 'STREAM',
+          format: 'FULL',
         };
         this.resolvedStreamCache.set(track.id, {
           streamUrl: resolvedUrl,
           isPreview: false,
-          format: 'STREAM',
+          format: 'FULL',
           durationSec: track.durationSec,
         });
         return next;
       }
+    }
+
+    // 2. Full-length Vercel YouTube Audio endpoint (/api/youtube-audio?v=<videoId>) — ZERO 30s cap!
+    const ytVid = extractYouTubeVideoId(track.id) ?? extractYouTubeVideoId(track.externalUrl);
+    if (ytVid && canUseVercelStreamProxy() && !getNativeProxy()) {
+      const fullUrl = `/api/youtube-audio?v=${encodeURIComponent(ytVid)}`;
+      this.resolvedStreamCache.set(track.id, {
+        streamUrl: fullUrl,
+        isPreview: false,
+        format: 'FULL',
+        durationSec: track.durationSec,
+      });
+      return {
+        ...track,
+        streamUrl: fullUrl,
+        isPreview: false,
+        format: 'FULL',
+      };
     }
 
     const searchPhrase = `${track.artist} ${track.title}`
@@ -842,6 +888,51 @@ export class StreamingCatalogService {
       .replace(/\s+/g, ' ')
       .trim();
 
+    // 3. Full-length YouTube Music search match on Vercel/PWA (returns full 3-8 min track)
+    if (canUseVercelStreamProxy() && !getNativeProxy() && searchPhrase) {
+      const ytMatches = await this.searchYouTubeFullCatalog(searchPhrase, signal);
+      const ytBest = ytMatches.find((m) => m.streamUrl && isSafeStreamUrl(m.streamUrl));
+      if (ytBest?.streamUrl) {
+        this.resolvedStreamCache.set(track.id, {
+          streamUrl: ytBest.streamUrl,
+          isPreview: false,
+          format: 'FULL',
+          durationSec: ytBest.durationSec,
+        });
+        return {
+          ...track,
+          streamUrl: ytBest.streamUrl,
+          isPreview: false,
+          format: 'FULL',
+          durationSec: track.durationSec || ytBest.durationSec,
+          artworkUrl: track.artworkUrl ?? ytBest.artworkUrl,
+        };
+      }
+    }
+
+    // 4. Full-length Audius open DJ catalog match (zero 30s limit!)
+    if (searchPhrase) {
+      const audiusMatches = await this.searchAudiusFullCatalog(searchPhrase, track.provider, signal);
+      const audiusBest = audiusMatches.find((m) => m.streamUrl && isSafeStreamUrl(m.streamUrl));
+      if (audiusBest?.streamUrl) {
+        this.resolvedStreamCache.set(track.id, {
+          streamUrl: audiusBest.streamUrl,
+          isPreview: false,
+          format: 'FULL',
+          durationSec: audiusBest.durationSec,
+        });
+        return {
+          ...track,
+          streamUrl: audiusBest.streamUrl,
+          isPreview: false,
+          format: 'FULL',
+          durationSec: track.durationSec || audiusBest.durationSec,
+          artworkUrl: track.artworkUrl ?? audiusBest.artworkUrl,
+        };
+      }
+    }
+
+    // 5. Last-resort fallback: Apple/iTunes catalog preview
     let matches = await this.searchAppleCatalog(searchPhrase, track.provider, 5, signal);
     if (matches.length === 0 && track.title.trim()) {
       matches = await this.searchAppleCatalog(track.title.trim(), track.provider, 5, signal);
@@ -901,7 +992,23 @@ export class StreamingCatalogService {
       results = await this.searchSoundCloudApi(query, signal);
     }
 
-    // Primary / cross-matched catalog search via Apple Music / iTunes API (works out-of-the-box with playable AAC)
+    // Prioritize FULL-LENGTH tracks (YouTube Music full search on Vercel + Audius full-length catalog)
+    if (results.length === 0 && canUseVercelStreamProxy() && !getNativeProxy()) {
+      const ytFull = await this.searchYouTubeFullCatalog(query, signal);
+      if (ytFull.length > 0) {
+        results = ytFull;
+      }
+    }
+
+    if (results.length === 0) {
+      const providerTag: StreamingProviderId = filter === 'all' ? 'soundcloud' : filter;
+      const audiusFull = await this.searchAudiusFullCatalog(query, providerTag, signal);
+      if (audiusFull.length > 0) {
+        results = audiusFull;
+      }
+    }
+
+    // Last-resort catalog fallback (30s previews) only if full-length sources returned empty
     if (results.length === 0) {
       const providerTag: StreamingProviderId = filter === 'all' ? 'apple_music' : filter;
       results = await this.searchAppleCatalog(query, providerTag, 20, signal);
@@ -1041,8 +1148,34 @@ export class StreamingCatalogService {
         };
       }
 
+      if (videoIdMatch && canUseVercelStreamProxy() && !getNativeProxy()) {
+        return {
+          id: `yt:${videoIdMatch[1]}`,
+          provider: 'youtube_music',
+          title: titleText || `YouTube Music (${videoIdMatch[1]})`,
+          artist: authorText || 'YouTube Music',
+          album: 'YouTube Music',
+          durationSec: 0,
+          artworkUrl: thumb ?? `https://i.ytimg.com/vi/${videoIdMatch[1]}/hqdefault.jpg`,
+          streamUrl: `/api/youtube-audio?v=${encodeURIComponent(videoIdMatch[1])}`,
+          externalUrl: trimmed,
+          genre: null,
+          isPreview: false,
+          format: 'FULL',
+        };
+      }
+
       const searchStr = `${titleText} ${authorText}`.trim();
       if (!searchStr) return null;
+      const audiusMatched = await this.searchAudiusFullCatalog(searchStr, 'youtube_music', signal);
+      if (audiusMatched[0]) {
+        return {
+          ...audiusMatched[0],
+          provider: 'youtube_music',
+          artworkUrl: thumb ?? audiusMatched[0].artworkUrl,
+          externalUrl: trimmed,
+        };
+      }
       const matched = await this.searchAppleCatalog(searchStr, 'youtube_music', 5, signal);
       if (matched[0]) {
         return {
@@ -1063,19 +1196,19 @@ export class StreamingCatalogService {
     signal?: AbortSignal
   ): Promise<{ file: File; artworkUrl: string | null }> {
     const track =
-      rawTrack.streamUrl && isSafeHttpsUrl(rawTrack.streamUrl)
+      rawTrack.streamUrl && isSafeStreamUrl(rawTrack.streamUrl)
         ? rawTrack
         : await this.resolvePlayableStream(rawTrack, signal);
-    const streamUrl = track.streamUrl?.trim() ?? '';
-    if (!streamUrl || !isSafeHttpsUrl(streamUrl)) {
-      throw new Error('Playable HTTPS audio stream unavailable for this track');
+    let streamUrl = track.streamUrl?.trim() ?? '';
+    if (!streamUrl || !isSafeStreamUrl(streamUrl)) {
+      throw new Error('Playable audio stream unavailable for this track');
     }
 
     const maxBytes = isIosRuntime() ? MAX_IOS_AUDIO_BYTES : MAX_DESKTOP_AUDIO_BYTES;
     const baseName = sanitizeFilename(`${track.artist} - ${track.title}`);
     const nativeProxy = getNativeProxy();
 
-    if (nativeProxy) {
+    if (nativeProxy && isSafeHttpsUrl(streamUrl)) {
       const res = await nativeProxy.fetchAudioBase64({
         url: streamUrl,
         maxBytes,
@@ -1092,7 +1225,7 @@ export class StreamingCatalogService {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), 24000);
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
@@ -1103,12 +1236,31 @@ export class StreamingCatalogService {
           throw new Error(`Stream download failed (HTTP ${res.status})`);
         }
       } catch (directErr) {
-        if (!canUseVercelStreamProxy() || controller.signal.aborted) {
+        if (controller.signal.aborted) {
           throw directErr;
         }
-        res = await fetch(buildVercelProxyUrl(streamUrl), { signal: controller.signal });
-        if (!res.ok) {
-          throw new Error(`Stream download failed (HTTP ${res.status})`);
+        // If /api/youtube-audio failed (e.g. DRM/age-restricted video), try Audius full-length match by title+artist!
+        if (streamUrl.startsWith('/api/youtube-audio?')) {
+          const phrase = `${track.artist} ${track.title}`.trim();
+          const audius = phrase ? await this.searchAudiusFullCatalog(phrase, track.provider, controller.signal) : [];
+          const fallbackTrack = audius.find((a) => a.streamUrl && isSafeHttpsUrl(a.streamUrl));
+          if (fallbackTrack?.streamUrl) {
+            streamUrl = fallbackTrack.streamUrl;
+            res = await fetch(streamUrl, { signal: controller.signal });
+            if (!res.ok && canUseVercelStreamProxy()) {
+              res = await fetch(buildVercelProxyUrl(streamUrl), { signal: controller.signal });
+            }
+            if (!res.ok) throw directErr;
+          } else {
+            throw directErr;
+          }
+        } else if (canUseVercelStreamProxy() && isSafeHttpsUrl(streamUrl)) {
+          res = await fetch(buildVercelProxyUrl(streamUrl), { signal: controller.signal });
+          if (!res.ok) {
+            throw new Error(`Stream download failed (HTTP ${res.status})`);
+          }
+        } else {
+          throw directErr;
         }
       }
       const contentLen = Number.parseInt(res.headers.get('content-length') ?? '0', 10);
@@ -1116,8 +1268,12 @@ export class StreamingCatalogService {
         throw new Error(`Stream exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MB mobile memory safety cap`);
       }
       const arr = await res.arrayBuffer();
-      if (arr.byteLength > maxBytes) {
-        throw new Error(`Stream exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MB mobile memory safety cap`);
+      if (arr.byteLength === 0 || arr.byteLength > maxBytes) {
+        throw new Error(
+          arr.byteLength === 0
+            ? 'Empty audio stream received'
+            : `Stream exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MB mobile memory safety cap`
+        );
       }
       const mime = res.headers.get('content-type') || 'audio/mp4';
       const ext = extFromMimeOrUrl(mime, streamUrl);
@@ -1127,6 +1283,71 @@ export class StreamingCatalogService {
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  private async searchYouTubeFullCatalog(
+    query: string,
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem[]> {
+    try {
+      const res = await fetch(
+        `/api/youtube-playlist?mode=search&q=${encodeURIComponent(query)}`,
+        { method: 'GET', signal }
+      );
+      if (!res.ok) return [];
+      const data = (await res.json()) as YoutubePlaylistApiResponse;
+      return (data.tracks ?? []).map((row) => this.mapYoutubeDtoToTrack(row));
+    } catch {
+      return [];
+    }
+  }
+
+  private async searchAudiusFullCatalog(
+    query: string,
+    providerTag: StreamingProviderId,
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem[]> {
+    const url =
+      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=artss_dj`;
+    try {
+      const data = (await fetchJsonCrossPlatform(url, undefined, signal)) as {
+        data?: Array<{
+          id?: string;
+          title?: string;
+          duration?: number;
+          genre?: string;
+          permalink?: string;
+          is_streamable?: boolean;
+          user?: { name?: string };
+          artwork?: { '480x480'?: string; '150x150'?: string };
+        }>;
+      };
+      const out: StreamingTrackItem[] = [];
+      for (const row of data.data ?? []) {
+        const id = (row.id ?? '').trim();
+        const title = (row.title ?? '').trim();
+        const dur = row.duration ?? 0;
+        if (!id || !title || row.is_streamable === false || dur < 35 || dur > 1080) continue;
+        out.push({
+          id: `audius:${id}`,
+          provider: providerTag,
+          title,
+          artist: (row.user?.name ?? 'Artist').trim() || 'Artist',
+          album: 'Full Track',
+          durationSec: dur,
+          artworkUrl: row.artwork?.['480x480'] ?? row.artwork?.['150x150'] ?? null,
+          streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=artss_dj`,
+          externalUrl: row.permalink ? `https://audius.co${row.permalink}` : null,
+          genre: row.genre ?? null,
+          isPreview: false,
+          format: 'MP3',
+        });
+        if (out.length >= 16) break;
+      }
+      return out;
+    } catch {
+      return [];
     }
   }
 
@@ -1236,6 +1457,10 @@ export class StreamingCatalogService {
   }
 
   private mapYoutubeDtoToTrack(row: YoutubePlaylistTrackDto): StreamingTrackItem {
+    const fullUrl =
+      canUseVercelStreamProxy() && !getNativeProxy() && row.videoId
+        ? `/api/youtube-audio?v=${encodeURIComponent(row.videoId)}`
+        : null;
     return {
       id: `yt:${row.videoId}`,
       provider: 'youtube_music',
@@ -1244,11 +1469,11 @@ export class StreamingCatalogService {
       album: 'YouTube Music',
       durationSec: row.durationSec || 0,
       artworkUrl: row.artworkUrl || `https://i.ytimg.com/vi/${row.videoId}/hqdefault.jpg`,
-      streamUrl: null,
+      streamUrl: fullUrl,
       externalUrl: row.watchUrl || `https://music.youtube.com/watch?v=${row.videoId}`,
       genre: null,
-      isPreview: true,
-      format: 'YT',
+      isPreview: false,
+      format: 'FULL',
     };
   }
 

@@ -496,6 +496,81 @@ async function fetchPlaylistViaOAuth(
   };
 }
 
+function collectSearchTracksFromYtJson(root: unknown, out: PlaylistTrackDto[], seen: Set<string>): void {
+  if (!root || typeof root !== 'object' || out.length >= 20) return;
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      collectSearchTracksFromYtJson(item, out, seen);
+      if (out.length >= 20) return;
+    }
+    return;
+  }
+
+  const obj = root as Record<string, unknown>;
+  const vr = obj.videoRenderer as Record<string, unknown> | undefined;
+  if (vr && typeof vr === 'object') {
+    const videoId = typeof vr.videoId === 'string' ? vr.videoId.trim() : '';
+    const rawTitle = readTextField(vr.title);
+    const durSec = parseClockDuration(readTextField(vr.lengthText));
+    // Skip livestreams (0s) and >18m long DJ mixes so tracks fit cleanly inside 32 MB mobile decode cap
+    if (videoId && rawTitle && durSec >= 45 && durSec <= 1080 && !seen.has(videoId)) {
+      seen.add(videoId);
+      const channel = readTextField(vr.ownerText) || readTextField(vr.longBylineText);
+      const parsed = splitArtistAndTitle(rawTitle, channel);
+      out.push({
+        videoId,
+        title: parsed.title,
+        artist: parsed.artist,
+        durationSec: durSec,
+        artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        watchUrl: `https://music.youtube.com/watch?v=${videoId}`,
+      });
+      if (out.length >= 20) return;
+    }
+  }
+
+  for (const key of Object.keys(obj)) {
+    if (key === 'videoRenderer') continue;
+    const child = obj[key];
+    if (child && typeof child === 'object') {
+      collectSearchTracksFromYtJson(child, out, seen);
+      if (out.length >= 20) return;
+    }
+  }
+}
+
+async function searchYouTubeViaInnertube(
+  query: string,
+  signal: AbortSignal
+): Promise<PlaylistTrackDto[]> {
+  const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent':
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'Accept-Language': 'en-US,en;q=0.9',
+    },
+    body: JSON.stringify({
+      query,
+      context: {
+        client: {
+          clientName: 'WEB',
+          clientVersion: '2.20250101.00.00',
+          hl: 'en',
+          gl: 'US',
+        },
+      },
+    }),
+    signal,
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as unknown;
+  const tracks: PlaylistTrackDto[] = [];
+  collectSearchTracksFromYtJson(json, tracks, new Set<string>());
+  return tracks;
+}
+
 export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
@@ -519,6 +594,18 @@ export default async function handler(
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
+    if (mode === 'search') {
+      const q = readQueryString(req, 'q');
+      if (!q) {
+        res.status(400).json({ error: 'Missing query parameter q' });
+        return;
+      }
+      const tracks = await searchYouTubeViaInnertube(q, controller.signal);
+      res.setHeader('Cache-Control', 'public, max-age=180');
+      res.status(200).json({ tracks });
+      return;
+    }
+
     if (mode === 'liked') {
       if (!token) {
         res.status(401).json({ error: 'YouTube OAuth token required for Liked Music' });

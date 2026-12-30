@@ -1015,19 +1015,56 @@ export class DeckAudioChannel {
 
   public updateLoopBounds(loopEnabled: boolean, loopStartSec: number, loopEndSec: number): void {
     const dur = this.buffer?.duration ?? 0;
-    this.loopEnabled = loopEnabled && loopEndSec > loopStartSec + 0.02;
-    this.loopStartSec = this.loopEnabled ? Math.max(0, loopStartSec) : 0;
-    this.loopEndSec = this.loopEnabled ? Math.min(dur, loopEndSec) : dur;
+    const now = this.ctx.currentTime;
+    const wasLooping = this.loopEnabled;
+    const livePos = this.isPlaying ? this.getPlayheadTime(now) : this.anchorTrackSec;
+    const liveRate = this.getInstantPlaybackRate(now);
 
-    if (!this.loopEnabled && this.safetyLoopActive) {
+    const nextEnabled = loopEnabled && loopEndSec > loopStartSec + 0.02;
+    const nextStart = nextEnabled ? Math.max(0, loopStartSec) : 0;
+    const nextEnd = nextEnabled ? Math.min(dur, loopEndSec) : dur;
+
+    if (!nextEnabled && this.safetyLoopActive) {
       this.releaseSeamlessSafetyLoop();
       return;
     }
 
-    if (this.activeSource && this.buffer && !this.safetyLoopActive) {
+    this.loopEnabled = nextEnabled;
+    this.loopStartSec = nextStart;
+    this.loopEndSec = nextEnd;
+
+    if (!this.isPlaying || !this.buffer || this.safetyLoopActive) {
+      return;
+    }
+
+    if (nextEnabled) {
+      const loopLen = Math.max(0.02, nextEnd - nextStart);
+      const outsideBounds = livePos < nextStart - 0.002 || livePos >= nextEnd - 0.012;
+      if (outsideBounds || !this.activeSource) {
+        const rel = livePos >= nextStart ? (livePos - nextStart) % loopLen : 0;
+        const clampedPos = Math.max(nextStart, Math.min(nextEnd - 0.005, nextStart + rel));
+        this.startPlayback(clampedPos, liveRate, true, nextStart, nextEnd, now);
+      } else {
+        this.anchorTrackSec = livePos;
+        this.anchorCtxTime = now;
+        this.rampStartCtxTime = 0;
+        this.rampEndCtxTime = 0;
+        this.currentPlaybackRate = liveRate;
+        this.activeSource.loop = true;
+        this.activeSource.loopStart = nextStart;
+        this.activeSource.loopEnd = nextEnd;
+      }
+      return;
+    }
+
+    if (wasLooping) {
+      // Crossfade-continue from exact live loop position so WebKit/Safari never jumps or rolls back on loop exit
+      const resumePos = Math.max(0, Math.min(Math.max(0, dur - 0.02), livePos));
+      this.startPlayback(resumePos, liveRate, false, 0, dur, now);
+    } else if (this.activeSource) {
       this.activeSource.loop = true;
-      this.activeSource.loopStart = this.loopStartSec;
-      this.activeSource.loopEnd = this.loopEndSec;
+      this.activeSource.loopStart = 0;
+      this.activeSource.loopEnd = dur;
     }
   }
 
@@ -1096,6 +1133,11 @@ export class DeckAudioChannel {
       );
     }
 
+    const now = this.ctx.currentTime;
+    const switchAt = Math.max(now, exactSwitchAudioTime ?? now);
+    const liveTrackPos = this.isPlaying ? this.getPlayheadTime(switchAt) : this.anchorTrackSec;
+    const liveRate = this.getInstantPlaybackRate(switchAt);
+
     this.safetyLoopBuf = loopBuf;
     this.safetyLoopActive = true;
     this.loopEnabled = true;
@@ -1105,11 +1147,6 @@ export class DeckAudioChannel {
     if (!this.isPlaying) {
       return true;
     }
-
-    const now = this.ctx.currentTime;
-    const switchAt = Math.max(now, exactSwitchAudioTime ?? now);
-    const liveTrackPos = this.getPlayheadTime(switchAt);
-    const liveRate = this.getInstantPlaybackRate(switchAt);
 
     // Phase-match entry offset inside the baked crossfaded loop slice (or jump directly to Bar 1 when requested)
     const rawRel = forceStartFromZero ? 0 : liveTrackPos - safeStart;
@@ -1151,6 +1188,11 @@ export class DeckAudioChannel {
    */
   public releaseSeamlessSafetyLoop(): void {
     const wasActive = this.safetyLoopActive;
+    const now = this.ctx.currentTime;
+    // Capture wrapped loop playhead BEFORE clearing loopEnabled/loopStartSec/loopEndSec
+    const resumePos = wasActive && this.isPlaying && this.buffer ? this.getPlayheadTime(now) : this.anchorTrackSec;
+    const rate = this.getInstantPlaybackRate(now);
+
     this.safetyLoopActive = false;
     this.safetyLoopBuf = null;
     this.loopEnabled = false;
@@ -1158,9 +1200,6 @@ export class DeckAudioChannel {
     this.loopEndSec = this.buffer ? this.buffer.duration : 0;
 
     if (wasActive && this.isPlaying && this.buffer) {
-      const now = this.ctx.currentTime;
-      const resumePos = this.getPlayheadTime(now);
-      const rate = this.getInstantPlaybackRate(now);
       this.startPlayback(resumePos, rate, false, 0, this.buffer.duration, now);
     }
   }

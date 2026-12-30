@@ -1198,18 +1198,27 @@ export class DjReleaseEngine {
     this.notify();
   }
 
-  private quantizeLoopOrigin(deckId: DeckId, rawTime: number): number {
+  private quantizeLoopOrigin(deckId: DeckId, rawTime: number, beats = 4): number {
     const deck = this._state.decks[deckId];
     const safeDur = Math.max(0.2, deck.duration || 1);
     const bpm = deck.originalBpm || deck.bpm;
     if (!bpm || bpm < 60) return clamp(rawTime, 0, safeDur - 0.1);
     const beatSec = 60 / bpm;
+    const loopLen = Math.max(0.06, beatSec * Math.max(0.25, beats));
+    const gridStep = beats < 1 ? loopLen : beatSec;
     const origin = deck.beatGridOffsetSec || 0;
-    const snapped = origin + Math.round((rawTime - origin) / beatSec) * beatSec;
-    if (snapped >= 0 && snapped < safeDur - 0.1 && Math.abs(snapped - rawTime) <= beatSec * 0.35) {
-      return snapped;
+    // Floor to nearest grid boundary <= rawTime so loopEnd NEVER falls behind the live playhead
+    const floored = origin + Math.floor((rawTime - origin) / gridStep) * gridStep;
+    const maxSnapBack = Math.min(gridStep * 0.45, loopLen * 0.45);
+    if (
+      floored >= 0 &&
+      floored < safeDur - 0.08 &&
+      rawTime - floored >= 0 &&
+      rawTime - floored <= maxSnapBack
+    ) {
+      return floored;
     }
-    return clamp(rawTime, 0, safeDur - 0.1);
+    return clamp(rawTime, 0, Math.max(0, safeDur - Math.min(loopLen, 0.1)));
   }
 
   private getLoopBoundsSec(deckId: DeckId): { loopStart: number; loopEnd: number; loopLen: number } {
@@ -1231,26 +1240,47 @@ export class DjReleaseEngine {
       deck.loopStartSec = loopStart;
       deck.loopEndSec = loopEnd;
       ch?.updateLoopBounds(true, loopStart, loopEnd);
+      if (deck.isPlaying && ch) {
+        deck.currentTime = ch.getPlayheadTime();
+      }
     } else {
       deck.loopStartSec = 0;
       deck.loopEndSec = 0;
       ch?.updateLoopBounds(false, 0, deck.duration);
+      if (deck.isPlaying && ch) {
+        deck.currentTime = ch.getPlayheadTime();
+      }
     }
   }
 
   public toggleLoop(deckId: DeckId, beats: number): boolean {
     const deck = this._state.decks[deckId];
     if (!deck.hasTrack) return false;
+    const ch = this.core.getDeckChannel(deckId);
+    const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
+    deck.currentTime = livePos;
+
     if (deck.loopBeats === beats || beats <= 0) {
       deck.loopBeats = 0;
       if (deck.slipMode && deck.isPlaying) {
         deck.currentTime = clamp(deck.slipAnchorTime, 0, Math.max(0, deck.duration - 0.05));
+        deck.loopStartSec = 0;
+        deck.loopEndSec = 0;
         this.respawnDeckSource(deckId);
+        this.notify();
+        return true;
       }
     } else {
       if (deck.loopBeats === 0) {
-        this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, deck.currentTime);
-        if (deck.slipMode) deck.slipAnchorTime = deck.currentTime;
+        this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, livePos, beats);
+        if (deck.slipMode) deck.slipAnchorTime = livePos;
+      } else {
+        // Switching loop fraction while active: if current playhead is past the new loopEnd, re-anchor origin cleanly
+        const baseBpm = Math.max(60, deck.originalBpm || deck.bpm || 124);
+        const nextLen = Math.max(0.06, (60 / baseBpm) * Math.max(0.25, beats));
+        if (livePos < this.loopOriginSec[deckId] || livePos >= this.loopOriginSec[deckId] + nextLen - 0.012) {
+          this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, livePos, beats);
+        }
       }
       deck.loopBeats = beats;
     }
@@ -1265,6 +1295,9 @@ export class DjReleaseEngine {
     if (deck.loopBeats === 0) {
       return this.toggleLoop(deckId, 4);
     }
+    const ch = this.core.getDeckChannel(deckId);
+    const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
+    deck.currentTime = livePos;
     deck.loopBeats = Math.max(0.25, deck.loopBeats / 2);
     this.syncLoopBoundsToCore(deckId);
     this.notify();
@@ -1277,6 +1310,9 @@ export class DjReleaseEngine {
     if (deck.loopBeats === 0) {
       return this.toggleLoop(deckId, 4);
     }
+    const ch = this.core.getDeckChannel(deckId);
+    const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
+    deck.currentTime = livePos;
     deck.loopBeats = Math.min(32, deck.loopBeats * 2);
     this.syncLoopBoundsToCore(deckId);
     this.notify();

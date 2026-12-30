@@ -21,6 +21,8 @@ const ALLOWED_HOST_PATTERNS: readonly RegExp[] = [
   /^www\.googleapis\.com$/i,
   /^i\.ytimg\.com$/i,
   /^lh3\.googleusercontent\.com$/i,
+  /^(?:api|[a-z0-9-]+)\.audius\.co$/i,
+  /^[a-z0-9-]+\.audius\.org$/i,
 ];
 
 const MAX_PROXY_BYTES = 32 * 1024 * 1024;
