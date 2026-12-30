@@ -898,8 +898,13 @@ export class DjReleaseUI {
     return { x: 0, y: 0, width: 0, height: 0, visible: false };
   }
 
+  private lastNativeLayoutMeasureMs = 0;
+
   private syncNativeJogLayout(force = false): void {
     if (!this.nativeJogBridge.isAvailable) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - this.lastNativeLayoutMeasureMs < 500) return;
+    this.lastNativeLayoutMeasureMs = now;
     const rectA = this.measureNativeJogRect('A');
     const rectB = this.measureNativeJogRect('B');
     this.nativeJogBridge.updateLayout(rectA, rectB, this.skin.isDark, force);

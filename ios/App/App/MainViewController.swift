@@ -165,6 +165,7 @@ open class MainViewController: CAPBridgeViewController {
             deckSide: .deckA,
             initialSelection: selectionA,
             physicsEngine: deckAPhysics,
+            audioEngine: nil,
             coverTextureStore: .shared
         )
         hostA.isHidden = true
@@ -179,6 +180,7 @@ open class MainViewController: CAPBridgeViewController {
             deckSide: .deckB,
             initialSelection: selectionB,
             physicsEngine: deckBPhysics,
+            audioEngine: nil,
             coverTextureStore: .shared
         )
         hostB.isHidden = true

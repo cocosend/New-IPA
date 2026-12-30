@@ -1967,7 +1967,7 @@ export class DjReleaseEngine {
     const isMobile =
       typeof navigator !== 'undefined' &&
       (navigator.maxTouchPoints > 0 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent));
-    const maxLookahead = isMobile ? 6 : 18;
+    const maxLookahead = isMobile ? 2 : 18;
     const targetIds = this.liveQueueFiles
       .slice(this.liveQueueCursor, Math.min(this.liveQueueFiles.length, this.liveQueueCursor + maxLookahead))
       .map((e) => e.id);
@@ -1976,6 +1976,10 @@ export class DjReleaseEngine {
       if (seq !== this.autoSetCurateSeq || !this._state.autoSet.active) return;
       const entry = this.liveQueueFiles.find((e) => e.id === id);
       if (!entry || (entry.bpm !== undefined && entry.camelotKey !== undefined)) continue;
+      // On mobile iOS, never decode huge >18 MB compressed tracks in background while Decks A+B are pinned in RAM
+      if (isMobile && entry.file.size > 18 * 1024 * 1024 && !/\.wav$/i.test(entry.file.name)) {
+        continue;
+      }
 
       try {
         // Streams 2 MB WAV slices into compact <=24 kHz mono PCM (~9–19 MB) + IndexedDB cache hit!
@@ -2003,8 +2007,8 @@ export class DjReleaseEngine {
         // Ignore unreadable metadata silently
       }
 
-      // Brief yield between tracks lets JS/Worker GC reclaim each compact buffer before the next scan
-      await new Promise<void>((resolve) => setTimeout(resolve, isMobile ? 80 : 25));
+      // Yield between tracks so WebKit JSC GC reclaims each transient decode buffer before the next scan
+      await new Promise<void>((resolve) => setTimeout(resolve, isMobile ? 350 : 25));
     }
   }
 

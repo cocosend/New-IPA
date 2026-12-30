@@ -15,6 +15,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
         deckSide: JogDeckSide,
         initialSelection: JogSkinSelection,
         physicsEngine: JogPhysicsEngine = JogPhysicsEngine(),
+        audioEngine: LockFreeScratchAudioEngine? = .shared,
         coverTextureStore: DeckCoverTextureStore = .shared
     ) {
         self.deckSide = deckSide
@@ -28,6 +29,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
             hostView: self,
             initialSelection: initialSelection,
             physicsEngine: physicsEngine,
+            audioEngine: audioEngine,
             coverTextureStore: coverTextureStore
         )
         #endif

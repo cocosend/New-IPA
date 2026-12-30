@@ -101,6 +101,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     private var notificationObservers: [NSObjectProtocol] = []
     private var isInterrupted: Bool = false
     private var isTornDown: Bool = false
+    private var hasEverStarted: Bool = false
     private var _routeChangeReconfigurationCount: Int = 0
     private var crossfaderGainA: Float = 1.0
     private var crossfaderGainB: Float = 1.0
@@ -144,7 +145,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
             NotificationCenter.default.removeObserver(observer)
         }
         notificationObservers.removeAll()
-        if !Self.isRunningUnderXCTest {
+        if !Self.isRunningUnderXCTest && hasEverStarted {
             audioEngine.stop()
         }
         artss_deck_destroy(deckAPtr)
@@ -157,14 +158,16 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
     public func start() {
         controlQueue.async { [weak self] in
-            self?.configureSessionAndStartInternal()
+            guard let self = self else { return }
+            self.hasEverStarted = true
+            self.configureSessionAndStartInternal()
         }
     }
 
     public func stop() {
         controlQueue.async { [weak self] in
             guard let self = self else { return }
-            if !Self.isRunningUnderXCTest {
+            if !Self.isRunningUnderXCTest && self.hasEverStarted {
                 self.audioEngine.stop()
             }
             DispatchQueue.main.async {
@@ -179,6 +182,10 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         controlQueue.async { [weak self] in
             guard let self = self, !self.isTornDown else { return }
             self._routeChangeReconfigurationCount += 1
+            // On physical hardware, never hijack AVAudioSession or spin up AVAudioEngine if start() was never invoked.
+            if !Self.isRunningUnderXCTest && !self.hasEverStarted {
+                return
+            }
             if let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw),
                reason == .oldDeviceUnavailable {
@@ -192,7 +199,11 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
     public func reconfigureAndRestartEngine() {
         controlQueue.async { [weak self] in
-            self?.reconfigureAndRestartEngineInternal()
+            guard let self = self, !self.isTornDown else { return }
+            if !Self.isRunningUnderXCTest && !self.hasEverStarted {
+                return
+            }
+            self.reconfigureAndRestartEngineInternal()
         }
     }
 
@@ -726,6 +737,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
             case .ended:
                 self.isInterrupted = false
+                if !Self.isRunningUnderXCTest && !self.hasEverStarted {
+                    return
+                }
                 self.reconfigureAndRestartEngineInternal()
 
             @unknown default:

@@ -5108,7 +5108,7 @@ select {
   }
 
   .sc-brand-ver {
-    display: none;
+    display: none !important;
   }
 
   .sc-brand-title {

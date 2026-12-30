@@ -104,6 +104,7 @@ export class NativeJogBridge {
   private readonly plugin: ArtssNativeJogPluginLike | null;
   private lastLayoutSig = '';
   private lastSyncTime: Record<'A' | 'B', number> = { A: 0, B: 0 };
+  private lastSyncSig: Record<'A' | 'B', string> = { A: '', B: '' };
   private listener: ((e: Event) => void) | null = null;
 
   constructor() {
@@ -190,9 +191,17 @@ export class NativeJogBridge {
     beatPhase: number
   ): void {
     if (!this.plugin) return;
+    const eQ = Math.round(Math.max(0, Math.min(1, audioEnergy)) * 20);
+    const pQ = Math.round(pitchDelta * 200);
+    const bQ = isPlaying ? Math.round(beatPhase * 16) : 0;
+    const sig = `${isPlaying ? 1 : 0}:${eQ}:${pQ}:${bQ}`;
+    if (sig === this.lastSyncSig[deck]) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - this.lastSyncTime[deck] < 33) return;
+    // Always forward play/pause state transitions immediately; throttle continuous playing telemetry to ~8 Hz
+    const prevPlaying = this.lastSyncSig[deck].startsWith('1:');
+    if (isPlaying === prevPlaying && now - this.lastSyncTime[deck] < 125) return;
     this.lastSyncTime[deck] = now;
+    this.lastSyncSig[deck] = sig;
     void this.plugin.syncPlayback({
       deck,
       isPlaying,
