@@ -734,15 +734,32 @@ export class DeckAudioChannel {
   }
 
   /**
-   * Lazily allocates and fills a compact 2.0s reversed AudioBuffer window (~768 KB max)
-   * centered with backward runway around targetSec so reverse scratching never duplicates 60 MB WAVs.
+   * Pre-warms the compact reversed scratch window on jog touch-down so immediate backward
+   * scratch strokes never pay a main-thread buffer fill stall mid-gesture.
+   */
+  public prewarmReverseScratchWindow(targetSec: number): void {
+    const buf = this.buffer;
+    if (!buf || buf.length < 64) return;
+    const inside =
+      this.revScratchBuf !== null &&
+      targetSec > this.revWindowStartSec + 0.65 &&
+      targetSec < this.revWindowStartSec + this.revWindowLenSec - 0.25;
+    if (!inside) {
+      this.fillReverseScratchWindow(targetSec);
+    }
+  }
+
+  /**
+   * Lazily allocates and fills a compact 4.0s reversed AudioBuffer window (~1.5 MB max)
+   * centered with 80% (~3.2s) backward runway around targetSec so reverse scratching
+   * stays continuous and stutter-free without duplicating 60 MB WAVs.
    */
   private fillReverseScratchWindow(targetSec: number): boolean {
     const buf = this.buffer;
     if (!buf || buf.length < 64) return false;
     const sr = buf.sampleRate;
     const chCount = Math.min(2, buf.numberOfChannels);
-    const maxWinSamples = Math.min(buf.length, Math.floor(sr * 2.0));
+    const maxWinSamples = Math.min(buf.length, Math.floor(sr * 4.0));
     if (maxWinSamples < 64) return false;
 
     if (
@@ -756,8 +773,8 @@ export class DeckAudioChannel {
 
     const dur = buf.duration;
     const winDur = maxWinSamples / sr;
-    // Give ~1.55s of backward runway and ~0.45s of forward margin around targetSec
-    const desiredStart = targetSec - winDur * 0.78;
+    // Give ~80% (~3.2s) of backward runway and ~20% (~0.8s) of forward margin around targetSec
+    const desiredStart = targetSec - winDur * 0.8;
     const winStartSec = Math.max(0, Math.min(Math.max(0, dur - winDur), desiredStart));
     const startSample = Math.max(0, Math.min(buf.length - maxWinSamples, Math.floor(winStartSec * sr)));
 
@@ -821,7 +838,7 @@ export class DeckAudioChannel {
       (velocityRatio >= 0 && this.scratchVelSmooth >= 0) ||
       (velocityRatio < 0 && this.scratchVelSmooth < 0);
     this.scratchVelSmooth = sameSign
-      ? this.scratchVelSmooth * 0.32 + velocityRatio * 0.68
+      ? this.scratchVelSmooth * 0.25 + velocityRatio * 0.75
       : velocityRatio;
 
     const effVel = this.scratchVelSmooth;
@@ -843,7 +860,7 @@ export class DeckAudioChannel {
       return;
     }
 
-    const speed = Math.max(0.22, Math.min(3.8, absVel));
+    const speed = Math.max(0.18, Math.min(4.8, absVel));
     const targetGain = Math.min(1.05, 0.78 + Math.min(1, absVel * 0.45) * 0.27);
     this.scratchLastMotionAudioTime = audioNow;
     this.scratchActive = true;
@@ -859,35 +876,39 @@ export class DeckAudioChannel {
     const auditionComp = this.isPlaying ? 0 : Math.max(0, 0.65 - livePathGain);
     rampParamTarget(this.scratchAuditionGain.gain, auditionComp, now, audioNow, 0.008);
 
-    // Check if existing scratch voice can smoothly track velocity without re-spawning
+    // Check if existing scratch voice can smoothly track velocity & phase without re-spawning
     if (this.scratchSource && this.scratchGain && this.scratchDir === dir) {
       const curTrackPos = this.getCurrentScratchTrackSec(audioNow);
-      const driftSec = Math.abs(curTrackPos - clampedTarget);
+      const signedDrift = (clampedTarget - curTrackPos) * dir;
+      const driftSec = Math.abs(signedDrift);
       const revSafe =
         dir === 1 ||
-        (clampedTarget > this.revWindowStartSec + 0.09 &&
-          clampedTarget < this.revWindowStartSec + this.revWindowLenSec - 0.06);
+        (clampedTarget > this.revWindowStartSec + 0.12 &&
+          clampedTarget < this.revWindowStartSec + this.revWindowLenSec - 0.08);
 
-      if (driftSec < 0.11 && revSafe) {
+      if (driftSec < 0.18 && revSafe) {
         const elapsedBuf = Math.max(0, audioNow - this.scratchAnchorCtxTime) * this.scratchRate;
         this.scratchAnchorBufOffset += elapsedBuf;
         this.scratchAnchorCtxTime = audioNow;
-        this.scratchRate = speed;
-        rampParamTarget(this.scratchSource.playbackRate, speed, now, audioNow, 0.011);
-        rampParamTarget(this.scratchGain.gain, targetGain, now, audioNow, 0.008);
+        // Proportional phase-lock rate nudge keeps voice locked to finger with zero voice respawn clicks
+        const driftScale = Math.max(0.72, Math.min(1.36, 1.0 + signedDrift * 1.45));
+        const trackedSpeed = Math.max(0.16, Math.min(5.0, speed * driftScale));
+        this.scratchRate = trackedSpeed;
+        rampParamTarget(this.scratchSource.playbackRate, trackedSpeed, now, audioNow, 0.008);
+        rampParamTarget(this.scratchGain.gain, targetGain, now, audioNow, 0.007);
         return;
       }
     }
 
-    // Spawn a smoothly crossfaded scratch voice (forward = direct buffer, reverse = 2.0s reusable reverse window)
+    // Spawn a smoothly crossfaded scratch voice (forward = direct buffer, reverse = 4.0s reusable reverse window)
     let playBuf: AudioBuffer = buf;
     let startOffset = clampedTarget;
 
     if (dir === -1) {
       const insideWindow =
         this.revScratchBuf !== null &&
-        clampedTarget > this.revWindowStartSec + 0.14 &&
-        clampedTarget < this.revWindowStartSec + this.revWindowLenSec - 0.05;
+        clampedTarget > this.revWindowStartSec + 0.18 &&
+        clampedTarget < this.revWindowStartSec + this.revWindowLenSec - 0.08;
       if (!insideWindow) {
         if (!this.fillReverseScratchWindow(clampedTarget)) return;
       }

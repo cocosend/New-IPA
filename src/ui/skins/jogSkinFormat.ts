@@ -104,6 +104,8 @@ export const JOG_GALLERY_SKINS: readonly JogGallerySkinSpec[] = [
   { id: 'gallery-24', label: '24 MD Emerald', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-24.jpg', accentRgb: { r: 58, g: 188, b: 136 } },
   { id: 'gallery-25', label: '25 MD Indigo Wave', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-25.jpg', accentRgb: { r: 88, g: 116, b: 224 } },
   { id: 'gallery-26', label: '26 MD Burgundy', category: 'MINIDISC', assetUrl: 'skins/gallery/skin-26.jpg', accentRgb: { r: 176, g: 64, b: 88 } },
+  { id: 'gallery-27', label: '27 Chrome Spiral', category: 'VINYL', assetUrl: 'skins/gallery/skin-27.jpg', accentRgb: { r: 214, g: 220, b: 228 } },
+  { id: 'gallery-28', label: '28 Crosshair Prism', category: 'VINYL', assetUrl: 'skins/gallery/skin-28.jpg', accentRgb: { r: 138, g: 158, b: 232 } },
 ];
 
 export function getGallerySkinById(id: string): JogGallerySkinSpec | undefined {

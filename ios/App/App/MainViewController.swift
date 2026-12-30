@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import Metal
+import Combine
 import Capacitor
 
 /// Proxy delegate wrapping Capacitor's `bridge.webViewDelegationHandler` so all
@@ -45,7 +46,7 @@ public final class ArtssWebNavigationProxy: NSObject, WKNavigationDelegate {
 /// Renders the full PWA DJ console (`DjReleaseUI`) in an opaque `WKWebView`
 /// and mounts real native `MetalJogHostView` (Metal 4 / Metal 3 + 240 Hz `JogPhysicsEngine` + Haptics)
 /// directly over the Deck A & Deck B jog slots with adaptive Pure White / Dark Obsidian exterior surfaces
-/// and live 26-skin custom artwork loading via `DeckCoverTextureStore`.
+/// and live 28-skin custom artwork loading via `DeckCoverTextureStore`.
 open class MainViewController: CAPBridgeViewController {
     private static let obsidianColor = UIColor(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
     private static let pureWhiteColor = UIColor.white
@@ -61,6 +62,7 @@ open class MainViewController: CAPBridgeViewController {
     private let deckBPhysics = JogPhysicsEngine(initialPlaying: false)
     private var jogHostA: MetalJogHostView?
     private var jogHostB: MetalJogHostView?
+    private var coverRevisionCancellable: AnyCancellable?
     private var selectionA = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCyan)
     private var selectionB = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCrimson)
     private var lastTouchStateA: Bool = false
@@ -175,6 +177,13 @@ open class MainViewController: CAPBridgeViewController {
         view.addSubview(hostB)
         jogHostA = hostA
         jogHostB = hostB
+
+        coverRevisionCancellable = DeckCoverTextureStore.shared.$coverRevision
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.jogHostA?.notifyCoverChanged()
+                self?.jogHostB?.notifyCoverChanged()
+            }
     }
 
     public func updateNativeJogLayout(
@@ -205,6 +214,7 @@ open class MainViewController: CAPBridgeViewController {
                 }
                 if hostA.isHidden {
                     hostA.isHidden = false
+                    hostA.notifyCoverChanged()
                 }
             } else {
                 hostA.isHidden = true
@@ -227,6 +237,7 @@ open class MainViewController: CAPBridgeViewController {
                 }
                 if hostB.isHidden {
                     hostB.isHidden = false
+                    hostB.notifyCoverChanged()
                 }
             } else {
                 hostB.isHidden = true
@@ -287,11 +298,11 @@ open class MainViewController: CAPBridgeViewController {
         }
     }
 
-    /// Loads a bundled gallery jog skin (e.g. `skins/gallery/skin-01.jpg`) into `DeckCoverTextureStore`
-    /// so the native Metal 4/3 platter renders the exact selected artwork, or clears it when empty.
+    /// Loads a bundled gallery jog skin (e.g. `skins/gallery/skin-01.jpg`) or a custom `data:image/...`
+    /// base64 photo into `DeckCoverTextureStore` so the native Metal 4/3 platter renders the exact selected
+    /// artwork, or clears it when empty.
     public func applyNativeJogCustomAsset(deck: String, assetPath: String) {
         let trimmed = assetPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanPath = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
 
         let targets: [JogDeckSide]
         if deck == "A" {
@@ -302,7 +313,7 @@ open class MainViewController: CAPBridgeViewController {
             targets = [.deckA, .deckB]
         }
 
-        if cleanPath.isEmpty {
+        if trimmed.isEmpty {
             for side in targets {
                 DeckCoverTextureStore.shared.clearCover(for: side)
             }
@@ -311,12 +322,29 @@ open class MainViewController: CAPBridgeViewController {
             return
         }
 
-        guard let publicRoot = Bundle.main.resourceURL?.appendingPathComponent("public", isDirectory: true) else {
-            return
+        let resolvedImage: UIImage?
+        if trimmed.hasPrefix("data:image/"), let commaIndex = trimmed.firstIndex(of: ",") {
+            let b64 = String(trimmed[trimmed.index(after: commaIndex)...])
+            if let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) {
+                resolvedImage = UIImage(data: data)
+            } else {
+                resolvedImage = nil
+            }
+        } else {
+            let cleanPath = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+            if let publicRoot = Bundle.main.resourceURL?.appendingPathComponent("public", isDirectory: true) {
+                let candidateURL = publicRoot.appendingPathComponent(cleanPath, isDirectory: false)
+                if FileManager.default.fileExists(atPath: candidateURL.path) {
+                    resolvedImage = UIImage(contentsOfFile: candidateURL.path)
+                } else {
+                    resolvedImage = nil
+                }
+            } else {
+                resolvedImage = nil
+            }
         }
-        let candidateURL = publicRoot.appendingPathComponent(cleanPath, isDirectory: false)
-        guard FileManager.default.fileExists(atPath: candidateURL.path),
-              let image = UIImage(contentsOfFile: candidateURL.path) else {
+
+        guard let image = resolvedImage else {
             return
         }
 
@@ -325,10 +353,6 @@ open class MainViewController: CAPBridgeViewController {
         }
         jogHostA?.notifyCoverChanged()
         jogHostB?.notifyCoverChanged()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
-            self?.jogHostA?.notifyCoverChanged()
-            self?.jogHostB?.notifyCoverChanged()
-        }
     }
 
     public func nativeJogStatusPayload() -> [String: Any] {
@@ -358,10 +382,12 @@ open class MainViewController: CAPBridgeViewController {
             if isDeckB { lastRenderAngleB = snapshot.renderAngle } else { lastRenderAngleA = snapshot.renderAngle }
             return
         }
-        if !touchChanged && (now - prevTime) < 0.016 {
+        // Allow up to 120 Hz updates (~7 ms) during active scratch/touch/bend for zero-lag reverse scratch
+        if !touchChanged && (now - prevTime) < 0.007 {
             return
         }
 
+        let dt = prevTime > 0 ? min(max(now - prevTime, 0.004), 0.1) : 0.016
         let deltaAngle = snapshot.renderAngle - prevAngle
         if isDeckB {
             lastTouchStateB = touchingNow
@@ -381,14 +407,15 @@ open class MainViewController: CAPBridgeViewController {
         }
 
         let payload = String(
-            format: "{\"deck\":\"%@\",\"isTouching\":%@,\"isScratching\":%@,\"zone\":\"%@\",\"angularVelocity\":%.5f,\"pitchDelta\":%.5f,\"deltaAngle\":%.6f}",
+            format: "{\"deck\":\"%@\",\"isTouching\":%@,\"isScratching\":%@,\"zone\":\"%@\",\"angularVelocity\":%.5f,\"pitchDelta\":%.5f,\"deltaAngle\":%.6f,\"dt\":%.5f}",
             deck,
             snapshot.isTouching ? "true" : "false",
             snapshot.isScratching ? "true" : "false",
             zoneStr,
             snapshot.angularVelocity,
             snapshot.pitchDelta,
-            deltaAngle
+            deltaAngle,
+            dt
         )
         DispatchQueue.main.async { [weak self] in
             self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)

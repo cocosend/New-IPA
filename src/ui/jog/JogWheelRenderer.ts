@@ -420,6 +420,8 @@ export interface JogRenderParams {
   beatPhase01?: number;
   loopActive?: boolean;
   autoMixActive?: boolean;
+  /** Keep cartridge artwork (e.g. MiniDisc shells with horizontal labels/shutters) upright while spinning cue needle. */
+  keepSkinUpright?: boolean;
 }
 
 /**
@@ -456,6 +458,7 @@ export function createJogRenderParams(): JogRenderParams {
     beatPhase01: 0,
     loopActive: false,
     autoMixActive: false,
+    keepSkinUpright: false,
   };
 }
 
@@ -603,37 +606,53 @@ export class JogWheelRenderer {
     }
 
     // ------------------------------------------------------------------
-    // PASS 2 — Layer 2 (ONLY Rotating Layer: ImageBitmap or Minimal Vector)
+    // PASS 2 — Layer 2 (Platter Artwork + Rotating Needle & Sheen)
     // ------------------------------------------------------------------
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, discR, 0, TWO_PI);
     ctx.clip();
     ctx.translate(cx, cy);
-    ctx.rotate(p.angleRad);
 
-    if (p.skinBitmap && !isEco) {
-      const d = discR * 2;
-      ctx.drawImage(p.skinBitmap, -discR, -discR, d, d);
-    } else {
-      // Pure vector minimal_ring / eco fallback with precision vinyl micro-grooves (0 raster allocs)
+    if (p.skinBitmap && !isEco && p.keepSkinUpright) {
+      // Keep rectangular MiniDisc cartridge artwork upright so shutter typography is never upside-down or clipped
       ctx.fillStyle = '#0b0d10';
       ctx.fillRect(-discR, -discR, discR * 2, discR * 2);
+      const fitR = discR * 0.94;
+      ctx.drawImage(p.skinBitmap, -fitR, -fitR, fitR * 2, fitR * 2);
+      ctx.rotate(p.angleRad);
+      // Rotating optical diffraction sheen arc so spin & scratch motion read clearly on upright MiniDisc skins
       ctx.beginPath();
-      ctx.arc(0, 0, discR * 0.86, 0, TWO_PI);
-      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-      ctx.lineWidth = 0.9;
+      ctx.arc(0, 0, discR * 0.78, -HALF_PI - 0.34, -HALF_PI + 0.34);
+      ctx.strokeStyle = this.cachedAccentSoft;
+      ctx.lineWidth = Math.max(4, discR * 0.14);
+      ctx.lineCap = 'round';
       ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, discR * 0.72, 0, TWO_PI);
-      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, discR * 0.56, 0, TWO_PI);
-      ctx.strokeStyle = this.cachedAccentGlow;
-      ctx.lineWidth = 1.35;
-      ctx.stroke();
+    } else {
+      ctx.rotate(p.angleRad);
+      if (p.skinBitmap && !isEco) {
+        const d = discR * 2;
+        ctx.drawImage(p.skinBitmap, -discR, -discR, d, d);
+      } else {
+        // Pure vector minimal_ring / eco fallback with precision vinyl micro-grooves (0 raster allocs)
+        ctx.fillStyle = '#0b0d10';
+        ctx.fillRect(-discR, -discR, discR * 2, discR * 2);
+        ctx.beginPath();
+        ctx.arc(0, 0, discR * 0.86, 0, TWO_PI);
+        ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, discR * 0.72, 0, TWO_PI);
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, discR * 0.56, 0, TWO_PI);
+        ctx.strokeStyle = this.cachedAccentGlow;
+        ctx.lineWidth = 1.35;
+        ctx.stroke();
+      }
     }
 
     // Dynamic velocity motion-blur arc trail behind optical needle when spinning/scratching

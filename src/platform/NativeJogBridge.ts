@@ -32,6 +32,7 @@ export interface NativeJogTelemetryEvent {
   readonly angularVelocity: number;
   readonly pitchDelta: number;
   readonly deltaAngle: number;
+  readonly dt: number;
 }
 
 interface ArtssNativeJogPluginLike {
@@ -131,6 +132,7 @@ export class NativeJogBridge {
       if (!parsed || typeof parsed !== 'object') return;
       const obj = parsed as Partial<NativeJogTelemetryEvent>;
       if (obj.deck !== 'A' && obj.deck !== 'B') return;
+      const rawDt = Number(obj.dt);
       handler({
         deck: obj.deck,
         isTouching: Boolean(obj.isTouching),
@@ -139,6 +141,7 @@ export class NativeJogBridge {
         angularVelocity: Number(obj.angularVelocity) || 0,
         pitchDelta: Number(obj.pitchDelta) || 0,
         deltaAngle: Number(obj.deltaAngle) || 0,
+        dt: Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0.016,
       });
     };
     window.addEventListener('artssNativeJog', this.listener);

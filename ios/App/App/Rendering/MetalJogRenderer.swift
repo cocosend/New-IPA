@@ -660,10 +660,12 @@ public final class MetalJogRenderer {
         let now = CACurrentMediaTime()
         updatePreferredFrameRateRange(now: now, snapshot: snapshot)
 
-        // Emit lightweight throttled telemetry (~20 Hz or immediate on touch/play state transition).
+        // Emit full frame-rate telemetry during active scratch/touch/bend (60/120 Hz);
+        // throttle to ~20 Hz only while untouched and steady.
         if let sink = onTelemetrySnapshot {
             let stateChanged = (snapshot.activeZone != lastTelemetryZone) || (snapshot.isPlaying != lastTelemetryPlaying)
-            if stateChanged || (now - lastTelemetryEmitTimestamp) >= 0.05 {
+            let activeInteraction = snapshot.isTouching || snapshot.isScratching || abs(snapshot.pitchDelta) > 0.0005
+            if stateChanged || activeInteraction || (now - lastTelemetryEmitTimestamp) >= 0.05 {
                 lastTelemetryZone = snapshot.activeZone
                 lastTelemetryPlaying = snapshot.isPlaying
                 lastTelemetryEmitTimestamp = now

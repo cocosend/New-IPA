@@ -565,7 +565,7 @@ export class DjReleaseUI {
     this.fileInput = document.createElement('input');
     this.fileInput.type = 'file';
     this.fileInput.accept = 'audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aac';
-    this.fileInput.style.display = 'none';
+    this.fileInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0.001;pointer-events:none;';
     document.body.appendChild(this.fileInput);
     this.fileInput.addEventListener(
       'change',
@@ -583,7 +583,7 @@ export class DjReleaseUI {
     this.batchFileInput.type = 'file';
     this.batchFileInput.multiple = true;
     this.batchFileInput.accept = 'audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aac';
-    this.batchFileInput.style.display = 'none';
+    this.batchFileInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0.001;pointer-events:none;';
     document.body.appendChild(this.batchFileInput);
     this.batchFileInput.addEventListener(
       'change',
@@ -736,18 +736,31 @@ export class DjReleaseUI {
     this.skinImageInput = document.createElement('input');
     this.skinImageInput.type = 'file';
     this.skinImageInput.accept = 'image/*,.heic,.heif,.jpg,.jpeg,.png';
-    this.skinImageInput.style.display = 'none';
+    this.skinImageInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0.001;pointer-events:none;';
     document.body.appendChild(this.skinImageInput);
     this.skinImageInput.addEventListener(
       'change',
       () => {
         const file = this.skinImageInput.files?.[0];
         if (file) {
-          void this.jogSkinManager.applyCustomImage(this.jogSkinTarget, file).then(() => {
+          const target = this.jogSkinTarget;
+          if (target === 'A' || target === 'BOTH') this.activeGallerySkinId.A = null;
+          if (target === 'B' || target === 'BOTH') this.activeGallerySkinId.B = null;
+          if (this.nativeJogBridge.isAvailable && typeof FileReader !== 'undefined') {
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
+                this.nativeJogBridge.setSkin(target, 'silkFlow', target === 'B' ? 1 : 0);
+                this.nativeJogBridge.setCustomAsset(target, reader.result);
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+          void this.jogSkinManager.applyCustomImage(target, file).then(() => {
             if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
               this.renderDrawerBody();
             }
-            this.showToast(`Jog skin: Photo (${this.jogSkinTarget})`);
+            this.showToast(`Jog skin: Photo (${target})`);
           });
         }
         this.skinImageInput.value = '';
@@ -906,14 +919,15 @@ export class DjReleaseUI {
       }
     }
 
+    const dt = Math.max(0.004, Math.min(0.05, ev.dt || 0.016));
     if (ev.zone === 'vinyl' && Math.abs(ev.deltaAngle) > 0.0001) {
       const deltaDeg = (ev.deltaAngle * 180) / Math.PI;
-      this.engine.rotateJog(deckId, deltaDeg, 0.016);
+      this.engine.rotateJog(deckId, deltaDeg, dt);
     } else if (ev.zone === 'rim') {
       if (this.engineState.decks[deckId].isPlaying) {
         this.engine.setJogRimBend(deckId, ev.pitchDelta);
       } else if (Math.abs(ev.deltaAngle) > 0.0001) {
-        this.engine.rotateJog(deckId, (ev.deltaAngle * 180) / Math.PI, 0.016);
+        this.engine.rotateJog(deckId, (ev.deltaAngle * 180) / Math.PI, dt);
       }
     }
 
@@ -2260,6 +2274,10 @@ export class DjReleaseUI {
       case 'sync': {
         if (deck) {
           const d = this.engineState.decks[deck];
+          if (!d.hasTrack) {
+            this.promptLoadDeck(deck);
+            break;
+          }
           if (shiftKey) {
             if (this.engine.alignDownbeatHere(deck)) {
               this.showLiveHud(`GRID ${deck} · DOWNBEAT LOCKED`, deck);
@@ -2270,7 +2288,7 @@ export class DjReleaseUI {
             break;
           }
           const other = this.engineState.decks[deck === 'A' ? 'B' : 'A'];
-          if (!d.hasTrack || !other.hasTrack) {
+          if (!other.hasTrack) {
             this.showToast('Load tracks on both decks to sync');
             break;
           }
@@ -2725,6 +2743,14 @@ export class DjReleaseUI {
         ) {
           if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
           if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+          const nativeFamily =
+            pid === 'CREATOR_PRINT'
+              ? 'silkFlow'
+              : pid === 'OBSIDIAN_VINYL'
+                ? 'miniDiscObsidian'
+                : 'silverCarbon';
+          const nativeVariant = this.jogSkinTarget === 'B' ? 1 : 0;
+          this.nativeJogBridge.setSkin(this.jogSkinTarget, nativeFamily, nativeVariant);
           this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
           void this.jogSkinManager.setPreset(this.jogSkinTarget, pid).then(() => {
             this.haptics.impact('soft');
@@ -2744,6 +2770,8 @@ export class DjReleaseUI {
         if (spec) {
           if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = spec.id;
           if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = spec.id;
+          // Use silkFlow full-aperture cover framing (r = 0.832) so custom 28-disc artwork fills the native Metal platter cleanly
+          this.nativeJogBridge.setSkin(this.jogSkinTarget, 'silkFlow', this.jogSkinTarget === 'B' ? 1 : 0);
           this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, spec.assetUrl);
           void this.jogSkinManager.applyGallerySkin(this.jogSkinTarget, spec.assetUrl).then((ok) => {
             this.haptics.impact('soft');
@@ -2799,6 +2827,7 @@ export class DjReleaseUI {
       case 'jog-skin-minimal': {
         if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
         if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+        this.nativeJogBridge.setSkin(this.jogSkinTarget, 'miniDiscObsidian', 0);
         this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
         this.jogSkinManager.setMinimalRing(this.jogSkinTarget);
         this.haptics.impact('soft');
@@ -2813,6 +2842,7 @@ export class DjReleaseUI {
       case 'jog-skin-reset': {
         if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.A = null;
         if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') this.activeGallerySkinId.B = null;
+        this.nativeJogBridge.setSkin(this.jogSkinTarget, 'silverCarbon', this.jogSkinTarget === 'B' ? 1 : 0);
         this.nativeJogBridge.setCustomAsset(this.jogSkinTarget, '');
         void this.jogSkinManager.resetSkin(this.jogSkinTarget).then(() => {
           this.haptics.impact('soft');
@@ -2960,17 +2990,46 @@ export class DjReleaseUI {
     }
   }
 
-  private async downloadCrateItem(id: string): Promise<void> {
-    const file = await this.crate.getFile(id);
-    if (!file) return;
-    const url = URL.createObjectURL(file);
+  private async exportAudioFile(file: File | Blob, filename: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
+    // Materialize a detached in-memory File BEFORE OPFS cleanup so iOS WebKit never hits WebKitBlobResource error 1
+    const ab = await file.arrayBuffer();
+    const mime = file.type || (filename.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'application/octet-stream');
+    const detached = new File([ab], filename, { type: mime });
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function'
+    ) {
+      try {
+        if (navigator.canShare({ files: [detached] })) {
+          await navigator.share({ files: [detached], title: filename });
+          return 'shared';
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return 'cancelled';
+        }
+      }
+    }
+
+    const url = URL.createObjectURL(detached);
     const a = document.createElement('a');
     a.href = url;
-    a.download = file.name;
+    a.download = filename;
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    // Keep detached blob URL alive for 60s so iOS Safari / WKWebView finishes streaming large WAV files
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return 'downloaded';
+  }
+
+  private async downloadCrateItem(id: string): Promise<void> {
+    const file = await this.crate.getFile(id);
+    if (!file) return;
+    await this.exportAudioFile(file, file.name);
   }
 
   private async handleRecordToggle(): Promise<void> {
@@ -3004,21 +3063,20 @@ export class DjReleaseUI {
       this.showToast('No recording ready');
       return;
     }
-    const url = URL.createObjectURL(exp.file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exp.filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-    // Immediately remove temp OPFS file after export to keep WKWebView quota clean
-    this.engine.discardPendingRecording();
-    if (this.activeDrawer === 'setup') {
-      this.renderDrawerBody();
+    try {
+      const outcome = await this.exportAudioFile(exp.file, exp.filename);
+      if (outcome === 'cancelled') {
+        return;
+      }
+      // Safe to remove temp OPFS file now because exportAudioFile copied bytes into a detached File
+      this.engine.discardPendingRecording();
+      if (this.activeDrawer === 'setup') {
+        this.renderDrawerBody();
+      }
+      this.showToast(`Saved ${exp.filename}`);
+    } catch {
+      this.showToast('WAV export failed — try again');
     }
-    this.showToast(`Saved ${exp.filename}`);
   }
 
   // ---- Interactive Hardware Controls ----
@@ -4213,9 +4271,11 @@ export class DjReleaseUI {
             wavesA[i].draw(dA, specA, s.mixAuto, fA.currentTime);
           }
         }
-        if (drawRingsThisFrame) {
+        const nativeCoversJog = this.nativeJogBridge.isAvailable && this.activeDrawer === null;
+        if (drawRingsThisFrame && !nativeCoversJog) {
           const skA = this.jogSkinManager.getDeckSkinState('A');
           const mixA = s.mixAuto.active ? 0.35 : 0;
+          const gallerySpecA = this.activeGallerySkinId.A ? getGallerySkinById(this.activeGallerySkinId.A) : undefined;
           rp.tier = perfTier;
           rp.isMobile = isMobile;
           rp.angleRad = jpA.angleRad;
@@ -4229,6 +4289,7 @@ export class DjReleaseUI {
           rp.accentG = skA.accentRgb.g * (1 - mixA) + physOut.accentG * mixA;
           rp.accentB = skA.accentRgb.b * (1 - mixA) + physOut.accentB * mixA;
           rp.skinBitmap = skA.bitmap;
+          rp.keepSkinUpright = gallerySpecA?.category === 'MINIDISC';
           rp.activeZone = jpA.zone;
           rp.isVinylTouched = jpA.isVinylTouched;
           rp.isRimTouched = jpA.isRimTouched;
@@ -4269,9 +4330,11 @@ export class DjReleaseUI {
             wavesB[i].draw(dB, specB, s.mixAuto, fB.currentTime);
           }
         }
-        if (drawRingsThisFrame) {
+        const nativeCoversJogB = this.nativeJogBridge.isAvailable && this.activeDrawer === null;
+        if (drawRingsThisFrame && !nativeCoversJogB) {
           const skB = this.jogSkinManager.getDeckSkinState('B');
           const mixB = s.mixAuto.active ? 0.35 : 0;
+          const gallerySpecB = this.activeGallerySkinId.B ? getGallerySkinById(this.activeGallerySkinId.B) : undefined;
           rp.tier = perfTier;
           rp.isMobile = isMobile;
           rp.angleRad = jpB.angleRad;
@@ -4285,6 +4348,7 @@ export class DjReleaseUI {
           rp.accentG = skB.accentRgb.g * (1 - mixB) + physOut.accentG * mixB;
           rp.accentB = skB.accentRgb.b * (1 - mixB) + physOut.accentB * mixB;
           rp.skinBitmap = skB.bitmap;
+          rp.keepSkinUpright = gallerySpecB?.category === 'MINIDISC';
           rp.activeZone = jpB.zone;
           rp.isVinylTouched = jpB.isVinylTouched;
           rp.isRimTouched = jpB.isRimTouched;
@@ -5687,6 +5751,8 @@ export class DjReleaseUI {
       this.galleryFilter === 'ALL'
         ? JOG_GALLERY_SKINS
         : JOG_GALLERY_SKINS.filter((s) => s.category === this.galleryFilter);
+    const vinylCount = JOG_GALLERY_SKINS.filter((s) => s.category === 'VINYL').length;
+    const minidiscCount = JOG_GALLERY_SKINS.filter((s) => s.category === 'MINIDISC').length;
 
     const activeFeel = this.engineState.jogFeel;
     return `
@@ -5705,8 +5771,8 @@ export class DjReleaseUI {
           </div>
           <div class="sc-jog-carousel-filter" role="group" aria-label="Jog gallery category">
             <button class="sc-jog-carousel-pill ${this.galleryFilter === 'ALL' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="ALL">ALL · ${JOG_GALLERY_SKINS.length}</button>
-            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'VINYL' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="VINYL">VINYL · 9</button>
-            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'MINIDISC' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="MINIDISC">MINIDISC · 17</button>
+            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'VINYL' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="VINYL">VINYL · ${vinylCount}</button>
+            <button class="sc-jog-carousel-pill ${this.galleryFilter === 'MINIDISC' ? 'is-active' : ''}" data-action="jog-gallery-filter" data-filter="MINIDISC">MINIDISC · ${minidiscCount}</button>
           </div>
           <div class="sc-carousel-wrap">
             <button class="sc-carousel-nav" data-action="carousel-step" data-track="scJogGalleryTrack" data-dir="-1" aria-label="Previous disc">‹</button>

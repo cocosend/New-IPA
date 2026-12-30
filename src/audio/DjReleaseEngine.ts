@@ -975,12 +975,13 @@ export class DjReleaseEngine {
       ch?.stopScratch();
       ch?.setWsolaScratchBypass(true, 0.012);
     }
+    ch?.prewarmReverseScratchWindow(deck.currentTime);
   }
 
   public rotateJog(deckId: DeckId, deltaDeg: number, dtSec = 0.016): void {
     const deck = this._state.decks[deckId];
     if (!deck.hasTrack || deck.duration <= 0) return;
-    const safeDt = Math.max(0.008, Math.min(0.12, dtSec));
+    const safeDt = Math.max(0.004, Math.min(0.12, dtSec));
     const deltaSec = (deltaDeg / 360) * 1.8;
     const nextTime = clamp(deck.currentTime + deltaSec, 0, Math.max(0, deck.duration - 0.02));
     deck.currentTime = nextTime;

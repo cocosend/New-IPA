@@ -5078,8 +5078,8 @@ select {
   color: var(--text-main);
 }
 
-/* ================= iPHONE 12 PRO (390x844) & ABOVE FIT GUARD ================= */
-@media (max-width: 480px) {
+/* ================= iPHONE 12 PRO (390x844) & MOBILE FIT GUARD ================= */
+@media (max-width: 560px) {
   html,
   body,
   #app,
@@ -5089,14 +5089,22 @@ select {
   }
 
   .sc-topbar {
-    grid-template-columns: auto auto 1fr;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     padding-inline: 8px;
     gap: 6px;
   }
 
+  /* Prevent НА ЭКРАН / INSTALL pill from crushing ARTSS + BPM on mobile Safari/PWA; install stays inside Settings drawer */
+  .sc-topbar .sc-pwa-install-btn {
+    display: none !important;
+  }
+
   .sc-brand {
     gap: 5px;
-    flex-shrink: 0;
+    flex: 0 0 auto;
+    min-width: 0;
   }
 
   .sc-brand-ver {
@@ -5106,6 +5114,12 @@ select {
   .sc-brand-title {
     font-size: 11px;
     letter-spacing: 0.14em;
+  }
+
+  .sc-top-center {
+    flex: 0 0 auto;
+    margin-right: auto;
+    min-width: 0;
   }
 
   .sc-mob-bpm-readout {
@@ -5123,25 +5137,27 @@ select {
   }
 
   .sc-top-actions {
-    gap: 2px;
+    flex: 0 0 auto;
+    gap: 3px;
+    margin-left: 0;
   }
 
   .sc-icon-btn {
     min-width: 30px;
     min-height: 34px;
     height: 34px;
-    padding: 0 5px;
+    padding: 0 6px;
     font-size: 9.5px;
     letter-spacing: 0.04em;
   }
 
   .sc-theme-btn {
-    min-width: 28px;
-    padding: 0 4px;
+    min-width: 30px;
+    padding: 0 5px;
   }
 
   .sc-surface-auto {
-    padding: 8px 12px 10px;
+    padding: 8px 10px 14px;
     gap: 6px;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -5149,7 +5165,7 @@ select {
   }
 
   .sc-surface-auto .sc-mode-btn {
-    min-height: 38px;
+    min-height: 36px;
     padding: 4px 4px;
   }
 
@@ -5158,31 +5174,72 @@ select {
   }
 
   .sc-surface-auto .sc-hud-cell {
-    padding: 5px 8px;
+    padding: 5px 7px;
   }
 
   .sc-surface-auto .sc-automix-v3-strip {
     padding: 5px 8px;
   }
 
+  /* Wrap AutoSet bar into 2 crisp rows so СЕТ + Track Info and all 4 buttons fit 100% inside 375–430px */
   .sc-surface-auto .sc-autoset-bar {
-    padding: 5px 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .sc-surface-auto .sc-autoset-info {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .sc-surface-auto .sc-autoset-next {
+    -webkit-line-clamp: 1;
+    font-size: 9.5px;
+  }
+
+  .sc-surface-auto .sc-autoset-actions {
+    width: 100%;
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .sc-surface-auto .sc-autoset-bar.is-live .sc-autoset-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .sc-surface-auto .sc-autoset-micro-btn,
+  .sc-surface-auto .sc-autoset-load-btn {
+    min-width: 0;
+    height: 30px;
+    padding: 0 5px;
+    font-size: 8.5px;
+    letter-spacing: 0.04em;
+    flex: 1 1 auto;
   }
 
   .sc-surface-auto .sc-auto-canvas-wrap {
-    flex: 1 1 88px;
-    min-height: 82px;
-    max-height: 120px;
+    flex: 1 1 76px;
+    min-height: 74px;
+    max-height: 112px;
+  }
+
+  .sc-surface-auto .sc-auto-cta-row {
+    flex-shrink: 0;
+    padding-bottom: 2px;
   }
 
   .sc-surface-auto .sc-auto-primary-btn,
   .sc-surface-auto .sc-auto-sec-btn {
-    height: 42px;
+    height: 40px;
   }
 
   .sc-surface-auto .sc-auto-meta-line {
     font-size: 9.5px;
-    padding-bottom: 2px;
+    padding-bottom: 4px;
   }
 
   .sc-drawer-panel {
