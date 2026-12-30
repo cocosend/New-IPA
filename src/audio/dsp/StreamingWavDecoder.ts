@@ -257,13 +257,37 @@ export function downsampleAudioBufferTo11kMono(buffer: AudioBuffer): {
   sampleRate: number;
 } {
   const srcSr = Math.max(8000, buffer.sampleRate || 48000);
-  const src0 = buffer.getChannelData(0);
-  const ds = new Mono11kDownsampler(src0.length, srcSr);
-  if (buffer.numberOfChannels > 1) {
-    ds.pushStereoBlock(src0, buffer.getChannelData(1), src0.length);
+  const totalFrames = buffer.length;
+  const ds = new Mono11kDownsampler(totalFrames, srcSr);
+  const isStereo = buffer.numberOfChannels > 1;
+
+  // Use bounded 32,768-frame copyFromChannel() chunks (256 KB peak) instead of getChannelData(),
+  // which materializes full-length Float32Array shadow copies in iOS WebKit JSC heap and doubles RAM.
+  if (typeof buffer.copyFromChannel === 'function' && totalFrames > 0) {
+    const CHUNK = Math.min(32768, totalFrames);
+    const scratch0 = new Float32Array(CHUNK);
+    const scratch1 = isStereo ? new Float32Array(CHUNK) : null;
+    for (let offset = 0; offset < totalFrames; offset += CHUNK) {
+      const count = Math.min(CHUNK, totalFrames - offset);
+      const view0 = count === CHUNK ? scratch0 : scratch0.subarray(0, count);
+      buffer.copyFromChannel(view0, 0, offset);
+      if (scratch1) {
+        const view1 = count === CHUNK ? scratch1 : scratch1.subarray(0, count);
+        buffer.copyFromChannel(view1, 1, offset);
+        ds.pushStereoBlock(view0, view1, count);
+      } else {
+        ds.pushMonoBlock(view0, count);
+      }
+    }
   } else {
-    ds.pushMonoBlock(src0, src0.length);
+    const src0 = buffer.getChannelData(0);
+    if (isStereo) {
+      ds.pushStereoBlock(src0, buffer.getChannelData(1), src0.length);
+    } else {
+      ds.pushMonoBlock(src0, src0.length);
+    }
   }
+
   return {
     ch0: ds.finalize(),
     sampleRate: ds.targetSampleRate,

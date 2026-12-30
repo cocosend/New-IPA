@@ -178,6 +178,7 @@ export class DeckAudioChannel {
   private scratchActive = false;
   private scratchAudible = false;
   private revScratchBuf: AudioBuffer | null = null;
+  private revScratchChunk: Float32Array<ArrayBuffer> | null = null;
   private revWindowStartSec = 0;
   private revWindowLenSec = 0;
 
@@ -400,6 +401,9 @@ export class DeckAudioChannel {
     this.stopScratch();
     this.buffer = buffer;
     this.revScratchBuf = null;
+    if (!buffer) {
+      this.revScratchChunk = null;
+    }
     this.revWindowStartSec = 0;
     this.revWindowLenSec = 0;
     this.isPlaying = false;
@@ -778,12 +782,35 @@ export class DeckAudioChannel {
     const winStartSec = Math.max(0, Math.min(Math.max(0, dur - winDur), desiredStart));
     const startSample = Math.max(0, Math.min(buf.length - maxWinSamples, Math.floor(winStartSec * sr)));
 
-    for (let c = 0; c < chCount; c++) {
-      const srcData = buf.getChannelData(c);
-      const dstData = this.revScratchBuf.getChannelData(c);
-      const endSample = startSample + maxWinSamples - 1;
-      for (let i = 0; i < maxWinSamples; i++) {
-        dstData[i] = srcData[endSample - i];
+    const canUseBoundedCopy =
+      typeof buf.copyFromChannel === 'function' &&
+      typeof this.revScratchBuf.copyToChannel === 'function';
+
+    if (canUseBoundedCopy) {
+      if (!this.revScratchChunk || this.revScratchChunk.length < maxWinSamples) {
+        this.revScratchChunk = new Float32Array(new ArrayBuffer(maxWinSamples * 4));
+      }
+      const chunk =
+        this.revScratchChunk.length === maxWinSamples
+          ? this.revScratchChunk
+          : this.revScratchChunk.subarray(0, maxWinSamples);
+      for (let c = 0; c < chCount; c++) {
+        buf.copyFromChannel(chunk, c, startSample);
+        for (let l = 0, r = maxWinSamples - 1; l < r; l++, r--) {
+          const tmp = chunk[l];
+          chunk[l] = chunk[r];
+          chunk[r] = tmp;
+        }
+        this.revScratchBuf.copyToChannel(chunk, c, 0);
+      }
+    } else {
+      for (let c = 0; c < chCount; c++) {
+        const srcData = buf.getChannelData(c);
+        const dstData = this.revScratchBuf.getChannelData(c);
+        const endSample = startSample + maxWinSamples - 1;
+        for (let i = 0; i < maxWinSamples; i++) {
+          dstData[i] = srcData[endSample - i];
+        }
       }
     }
 
@@ -1029,16 +1056,32 @@ export class DeckAudioChannel {
     if (loopLen < 0.4) return false;
 
     const chCount = Math.min(2, buf.numberOfChannels);
+    const sr = buf.sampleRate;
     const srcChannels: Float32Array[] = [];
-    for (let c = 0; c < chCount; c++) {
-      srcChannels.push(buf.getChannelData(c));
+    let sliceStartSec = 0;
+
+    if (typeof buf.copyFromChannel === 'function') {
+      const marginSamples = Math.ceil((Math.min(35, Math.max(8, crossfadeMs)) / 1000) * sr) + 16;
+      const sliceStart = Math.max(0, Math.round(safeStart * sr) - marginSamples);
+      const sliceEnd = Math.min(buf.length, Math.round(safeEnd * sr) + marginSamples);
+      const sliceLen = Math.max(64, sliceEnd - sliceStart);
+      sliceStartSec = sliceStart / sr;
+      for (let c = 0; c < chCount; c++) {
+        const slice = new Float32Array(sliceLen);
+        buf.copyFromChannel(slice, c, sliceStart);
+        srcChannels.push(slice);
+      }
+    } else {
+      for (let c = 0; c < chCount; c++) {
+        srcChannels.push(buf.getChannelData(c));
+      }
     }
 
     const baked = buildCrossfadedLoopBuffer(
       srcChannels,
-      buf.sampleRate,
-      safeStart,
-      safeEnd,
+      sr,
+      Math.max(0, safeStart - sliceStartSec),
+      Math.max(0.4, safeEnd - sliceStartSec),
       crossfadeMs
     );
     const frameCount = baked.channels[0]?.length ?? 0;
@@ -1751,6 +1794,7 @@ export class DeckAudioChannel {
     }
     this.buffer = null;
     this.revScratchBuf = null;
+    this.revScratchChunk = null;
     this.safetyLoopBuf = null;
     this.safetyLoopActive = false;
     this.isPlaying = false;

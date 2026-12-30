@@ -22,7 +22,8 @@ public final class JogPipelineLibrary {
 
     private let cacheLock = NSLock()
     private var pipelineCache: [PipelineKey: MTLRenderPipelineState] = [:]
-    private let prewarmQueue = DispatchQueue(label: "com.artss.metal.jogPipelinePrewarm", qos: .userInitiated)
+    private var cachedMetal4Compiler: AnyObject?
+    private let prewarmQueue = DispatchQueue(label: "com.artss.metal.jogPipelinePrewarm", qos: .utility)
     private var didStartPrewarm = false
 
     public static func shared(for device: MTLDevice) -> JogPipelineLibrary {
@@ -48,7 +49,8 @@ public final class JogPipelineLibrary {
         self.binaryArchive = Self.openOrCreateBinaryArchive(device: device, url: archiveURL)
     }
 
-    /// Starts background precompilation of all 4 dynamic PSOs and all 4 static-bake PSOs.
+    /// Starts background precompilation of the 4 active dynamic PSOs and 4 static-bake PSOs
+    /// (thermal fallback formats compile lazily on demand to minimize launch RAM pressure).
     public func prewarmAllFamiliesInBackground() {
         cacheLock.lock()
         if didStartPrewarm {
@@ -61,19 +63,10 @@ public final class JogPipelineLibrary {
         prewarmQueue.async { [weak self] in
             guard let self = self else { return }
             let primarySamples = self.resolvedSampleCount(requested: 4)
-            let throttledSamples = self.resolvedSampleCount(requested: 2)
-
-            var dynamicConfigs: [(MTLPixelFormat, Int)] = [
+            let dynamicConfigs: [(MTLPixelFormat, Int)] = [
                 (.rgba16Float, primarySamples)
             ]
-            if throttledSamples != primarySamples {
-                dynamicConfigs.append((.rgba16Float, throttledSamples))
-            }
-            var bakeFormats: [MTLPixelFormat] = [.rgba16Float]
-            #if !targetEnvironment(simulator)
-            dynamicConfigs.append((.bgr10_xr, throttledSamples))
-            bakeFormats.append(.bgr10_xr)
-            #endif
+            let bakeFormats: [MTLPixelFormat] = [.rgba16Float]
 
             var addedAnyToArchive = false
             for (format, samples) in dynamicConfigs {
@@ -269,15 +262,38 @@ public final class JogPipelineLibrary {
 
     #if ARTSS_METAL4_SDK_AVAILABLE && !targetEnvironment(simulator)
     @available(iOS 26.0, *)
+    private func obtainMetal4Compiler() -> (any MTL4Compiler)? {
+        cacheLock.lock()
+        if let existing = cachedMetal4Compiler as? any MTL4Compiler {
+            cacheLock.unlock()
+            return existing
+        }
+        cacheLock.unlock()
+
+        let compilerDescriptor = MTL4CompilerDescriptor()
+        compilerDescriptor.label = "ARTSS.Metal4.JogPipelineCompiler"
+        guard let created = try? device.makeCompiler(descriptor: compilerDescriptor) else {
+            return nil
+        }
+
+        cacheLock.lock()
+        if let existing = cachedMetal4Compiler as? any MTL4Compiler {
+            cacheLock.unlock()
+            return existing
+        }
+        cachedMetal4Compiler = created
+        cacheLock.unlock()
+        return created
+    }
+
+    @available(iOS 26.0, *)
     private func compileWithMetal4Compiler(
         library: MTLLibrary,
         fragmentName: String,
         pixelFormat: MTLPixelFormat,
         sampleCount: Int
     ) -> MTLRenderPipelineState? {
-        let compilerDescriptor = MTL4CompilerDescriptor()
-        compilerDescriptor.label = "ARTSS.Metal4.JogPipelineCompiler"
-        guard let compiler = try? device.makeCompiler(descriptor: compilerDescriptor) else {
+        guard let compiler = obtainMetal4Compiler() else {
             return nil
         }
 

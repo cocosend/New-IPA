@@ -58,9 +58,6 @@ public final class JogHapticsController: ObservableObject, @unchecked Sendable {
         self.supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
         installLifecycleObserver()
-        if supportsHaptics && isEnabled && !LockFreeScratchAudioEngine.isRunningUnderXCTest {
-            createAndStartEngine()
-        }
     }
 
     deinit {
@@ -217,7 +214,8 @@ public final class JogHapticsController: ObservableObject, @unchecked Sendable {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.restartEngineIfNeeded()
+            guard let self = self, self.engine != nil else { return }
+            self.restartEngineIfNeeded()
         }
     }
 }

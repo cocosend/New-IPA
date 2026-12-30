@@ -56,7 +56,7 @@ public final class StaticSkinBaker {
         self.memoryWarningObserver = notificationCenter.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
-            queue: nil
+            queue: .main
         ) { [weak self] _ in
             self?.invalidate()
         }

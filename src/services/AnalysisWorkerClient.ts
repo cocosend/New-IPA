@@ -72,15 +72,52 @@ function decodeAudioNative(ctx: AudioContext, arr: ArrayBuffer): Promise<AudioBu
   });
 }
 
+function isMobileMemoryConstrained(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
+  return isIos || /Android|Mobile/i.test(ua);
+}
+
+const MOBILE_IDLE_WORKER_TERMINATE_MS = 2000;
+
 export class AnalysisWorkerClient {
   public readonly cache = new AnalysisCacheDB();
 
   private worker: Worker | null = null;
   private workerFailed = false;
+  private idleTerminateTimer: ReturnType<typeof setTimeout> | null = null;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingJob>();
 
+  private clearIdleTerminateTimer(): void {
+    if (this.idleTerminateTimer !== null) {
+      clearTimeout(this.idleTerminateTimer);
+      this.idleTerminateTimer = null;
+    }
+  }
+
+  private scheduleIdleWorkerReclaim(): void {
+    if (!isMobileMemoryConstrained()) return;
+    if (!this.worker || this.pending.size > 0) return;
+    this.clearIdleTerminateTimer();
+    this.idleTerminateTimer = setTimeout(() => {
+      this.idleTerminateTimer = null;
+      if (this.pending.size === 0 && this.worker) {
+        try {
+          this.worker.terminate();
+        } catch {
+          // ignore
+        }
+        this.worker = null;
+      }
+    }, MOBILE_IDLE_WORKER_TERMINATE_MS);
+  }
+
   private ensureWorker(): Worker | null {
+    this.clearIdleTerminateTimer();
     if (this.worker) return this.worker;
     if (this.workerFailed || typeof Worker === 'undefined') return null;
     try {
@@ -94,8 +131,12 @@ export class AnalysisWorkerClient {
         if (!job) return;
         this.pending.delete(res.requestId);
         job.resolve(res);
+        if (this.pending.size === 0) {
+          this.scheduleIdleWorkerReclaim();
+        }
       };
       w.onerror = () => {
+        this.clearIdleTerminateTimer();
         this.workerFailed = true;
         this.rejectAll(new Error('AnalysisWorker terminated unexpectedly'));
         try {
@@ -124,6 +165,7 @@ export class AnalysisWorkerClient {
     req: AnalysisWorkerRequest,
     transfers: Transferable[]
   ): Promise<T> {
+    this.clearIdleTerminateTimer();
     const w = this.ensureWorker();
     if (!w) {
       return Promise.reject(new Error('AnalysisWorker unavailable'));
@@ -433,6 +475,7 @@ export class AnalysisWorkerClient {
   }
 
   public dispose(): void {
+    this.clearIdleTerminateTimer();
     if (this.worker) {
       try {
         this.worker.terminate();

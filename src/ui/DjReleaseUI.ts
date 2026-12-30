@@ -2922,10 +2922,11 @@ export class DjReleaseUI {
         duration: st.duration,
       };
       setTimeout(() => {
-        if (!this.windowAbort.signal.aborted && file.size <= 32 * 1024 * 1024) {
+        const maxSingleBytes = this.platformProfile.isIos ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
+        if (!this.windowAbort.signal.aborted && file.size <= maxSingleBytes) {
           void this.crate.saveTrack(file, meta);
         }
-      }, 450);
+      }, this.platformProfile.isIos ? 3500 : 450);
     } else {
       this.showToast('Could not decode audio file');
     }
@@ -2961,8 +2962,10 @@ export class DjReleaseUI {
         : null;
       setTimeout(() => {
         void (async () => {
-          const maxPersistBytes = this.platformProfile.isIos ? 20 * 1024 * 1024 : 48 * 1024 * 1024;
-          for (let i = 0; i < audioFiles.length; i++) {
+          const maxPersistBytes = this.platformProfile.isIos ? 8 * 1024 * 1024 : 48 * 1024 * 1024;
+          const maxPersistCount = this.platformProfile.isIos ? 2 : audioFiles.length;
+          let persisted = 0;
+          for (let i = 0; i < audioFiles.length && persisted < maxPersistCount; i++) {
             if (this.windowAbort.signal.aborted) return;
             const f = audioFiles[i];
             if (f.size > maxPersistBytes) continue;
@@ -2974,10 +2977,11 @@ export class DjReleaseUI {
               key: deckMeta?.key ?? '--',
               duration: deckMeta?.duration ?? 0,
             });
-            await new Promise((r) => setTimeout(r, 450));
+            persisted++;
+            await new Promise((r) => setTimeout(r, this.platformProfile.isIos ? 1200 : 450));
           }
         })();
-      }, 1800);
+      }, this.platformProfile.isIos ? 4500 : 1800);
     } else {
       this.showToast('Could not start Live Set');
     }
@@ -2989,11 +2993,14 @@ export class DjReleaseUI {
       this.batchFileInput.click();
       return;
     }
+    this.engine.unlockAudioForMobileGesture();
     this.showToast(`Loading ${trackItems.length} Crate tracks...`);
     this.closeDrawer();
+    await this.nativeBridge.audioSession.beginIosAudioPlaybackPrep();
+    const maxItems = this.platformProfile.isIos ? Math.min(trackItems.length, 8) : trackItems.length;
     const loaded: File[] = [];
-    for (const item of trackItems) {
-      const file = await this.crate.getFile(item.id);
+    for (let i = 0; i < maxItems; i++) {
+      const file = await this.crate.getFile(trackItems[i].id);
       if (file) loaded.push(file);
     }
     if (loaded.length >= 2) {
@@ -4689,7 +4696,11 @@ export class DjReleaseUI {
       queueTrackIds: this.engineState.autoSet.items.map((it) => it.id),
       activeDeck: activeDeckId,
       activeTrackId: focusDeck ? focusDeck.title : null,
-      activeTrackPosSec: focusDeck ? focusDeck.currentTime : 0,
+      activeTrackPosSec: focusDeck
+        ? focusDeck.isPlaying
+          ? Math.floor(focusDeck.currentTime / 15) * 15
+          : focusDeck.currentTime
+        : 0,
     });
   }
 

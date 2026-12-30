@@ -33,6 +33,10 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
     private let completionEventListener: MTLSharedEventListener
     private let completionQueue: DispatchQueue
     private var nextEventValue: UInt64 = 0
+    private var lastSubmittedEventValue: UInt64 = 0
+    private var slotEventValues: [UInt64] = Array(repeating: 0, count: ringSlotCount)
+    private var slotRetainedResources: [[AnyObject]] = Array(repeating: [], count: ringSlotCount)
+    private var residentRetainedResources: [AnyObject] = []
 
     private let residencyLock = NSLock()
     private var lastResidencySignature: [ObjectIdentifier] = []
@@ -146,12 +150,31 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
         shutdown()
     }
 
-    // MARK: - Explicit Residency Management (Mutated Only on Resource Composition Change)
+    // MARK: - Bounded GPU Completion Synchronization
+
+    private func waitForEventValue(_ targetValue: UInt64, timeoutMilliseconds: Int) {
+        guard targetValue > 0 else { return }
+        if completionEvent.signaledValue >= targetValue {
+            return
+        }
+        let sem = DispatchSemaphore(value: 0)
+        completionEvent.notify(completionEventListener, atValue: targetValue) { _, _ in
+            sem.signal()
+        }
+        if completionEvent.signaledValue >= targetValue {
+            return
+        }
+        _ = sem.wait(timeout: .now() + .milliseconds(timeoutMilliseconds))
+    }
+
+    // MARK: - Explicit Residency Management (Mutated Only After In-Flight GPU Drain)
 
     public func updateResidency(textures: [MTLTexture], buffers: [MTLBuffer]) {
         residencyLock.lock()
-        defer { residencyLock.unlock() }
-        guard !isShutDown else { return }
+        guard !isShutDown else {
+            residencyLock.unlock()
+            return
+        }
 
         var signature: [ObjectIdentifier] = []
         signature.reserveCapacity(textures.count + buffers.count)
@@ -164,16 +187,32 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
 
         // Skip commit when the exact same allocations are already resident.
         if signature == lastResidencySignature {
+            residencyLock.unlock()
             return
         }
 
+        let pendingEvent = lastSubmittedEventValue
+        residencyLock.unlock()
+
+        // Drain any in-flight GPU work before mutating MTLResidencySet so active Metal 4
+        // command buffers never hit a GPU page fault on evicted textures or buffers.
+        waitForEventValue(pendingEvent, timeoutMilliseconds: 150)
+
+        residencyLock.lock()
+        defer { residencyLock.unlock() }
+        guard !isShutDown else { return }
+
         var allocations: [any MTLAllocation] = []
         allocations.reserveCapacity(textures.count + buffers.count)
+        var retained: [AnyObject] = []
+        retained.reserveCapacity(textures.count + buffers.count)
         for tex in textures {
             allocations.append(tex)
+            retained.append(tex as AnyObject)
         }
         for buf in buffers {
             allocations.append(buf)
+            retained.append(buf as AnyObject)
         }
 
         residencySet.removeAllAllocations()
@@ -181,6 +220,7 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
             residencySet.addAllocations(allocations)
         }
         residencySet.commit()
+        residentRetainedResources = retained
         lastResidencySignature = signature
     }
 
@@ -214,6 +254,28 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
         let allocator = commandAllocators[slot]
         let argTable = argumentTables[slot]
         let bakeArgTable = bakeArgumentTables[slot]
+
+        // Guarantee GPU retirement of this exact slot before resetting its MTL4CommandAllocator
+        // and releasing the resources retained for the previous submission on this slot.
+        let previousSlotEvent = slotEventValues[slot]
+        waitForEventValue(previousSlotEvent, timeoutMilliseconds: 80)
+
+        // Retain every GPU resource referenced by this slot's MTL4ArgumentTable & render pass
+        // because Metal 4 command buffers/argument tables do not strongly retain bindings.
+        var slotRetained: [AnyObject] = [
+            packet.uniformBuffer as AnyObject,
+            packet.waveformBuffer as AnyObject,
+            packet.bakedStaticTexture as AnyObject,
+            packet.coverTexture as AnyObject,
+            packet.linearSampler as AnyObject,
+        ]
+        if let msaa = packet.msaaTexture {
+            slotRetained.append(msaa as AnyObject)
+        }
+        if let bakeTarget = packet.staticBakeTarget {
+            slotRetained.append(bakeTarget as AnyObject)
+        }
+        slotRetainedResources[slot] = slotRetained
 
         // Zero per-frame command allocations: recycle the slot's MTL4CommandAllocator & MTL4CommandBuffer.
         allocator.reset()
@@ -291,6 +353,11 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
 
         nextEventValue &+= 1
         let signalValue = nextEventValue
+        slotEventValues[slot] = signalValue
+        residencyLock.lock()
+        lastSubmittedEventValue = signalValue
+        residencyLock.unlock()
+
         completionEvent.notify(completionEventListener, atValue: signalValue) { _, _ in
             onCompleted()
         }
@@ -326,6 +393,11 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
         }
 
         // Ensure all offscreen pass resources + targetTexture are explicitly resident before GPU execution.
+        residencyLock.lock()
+        let pendingEvent = lastSubmittedEventValue
+        residencyLock.unlock()
+        waitForEventValue(pendingEvent, timeoutMilliseconds: 150)
+
         residencyLock.lock()
         var offscreenAllocations: [any MTLAllocation] = [
             targetTexture,
@@ -412,6 +484,11 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
         let doneSemaphore = DispatchSemaphore(value: 0)
         nextEventValue &+= 1
         let signalValue = nextEventValue
+        slotEventValues[slot] = signalValue
+        residencyLock.lock()
+        lastSubmittedEventValue = signalValue
+        residencyLock.unlock()
+
         completionEvent.notify(completionEventListener, atValue: signalValue) { _, _ in
             doneSemaphore.signal()
         }
@@ -438,11 +515,19 @@ public final class Metal4JogBackend: JogRenderBackend, @unchecked Sendable {
             return
         }
         isShutDown = true
+        let pendingEvent = lastSubmittedEventValue
+        residencyLock.unlock()
+
+        waitForEventValue(pendingEvent, timeoutMilliseconds: 200)
+
+        residencyLock.lock()
         residencySet.removeAllAllocations()
         residencySet.commit()
         offscreenResidencySet.removeAllAllocations()
         offscreenResidencySet.commit()
         lastResidencySignature.removeAll()
+        residentRetainedResources.removeAll()
+        slotRetainedResources = Array(repeating: [], count: Self.ringSlotCount)
         residencyLock.unlock()
 
         for pass in dynamicPassDescriptors {
