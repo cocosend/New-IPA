@@ -252,6 +252,21 @@ export interface TranslationDict {
   readonly streamPreviewTag: string;
   readonly streamFullTag: string;
   readonly streamSaveKeys: string;
+  readonly streamSubSearch: string;
+  readonly streamSubLiked: string;
+  readonly streamSubPlaylists: string;
+  readonly streamYtLoginBtn: string;
+  readonly streamYtConnected: string;
+  readonly streamYtSyncLiked: string;
+  readonly streamYtLogoutBtn: string;
+  readonly streamPlaylistPlaceholder: string;
+  readonly streamPlaylistImportBtn: string;
+  readonly streamPlaylistLoadAll: string;
+  readonly streamLikedEmpty: string;
+  readonly streamPlaylistsEmpty: string;
+  readonly streamLikedAdded: string;
+  readonly streamLikedRemoved: string;
+  readonly streamYtNeedClientId: string;
 }
 
 export type TranslationKey = keyof TranslationDict;
@@ -502,6 +517,21 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     streamPreviewTag: '30S',
     streamFullTag: 'FULL',
     streamSaveKeys: 'SAVE CONNECTIONS',
+    streamSubSearch: 'SEARCH',
+    streamSubLiked: 'LIKED',
+    streamSubPlaylists: 'PLAYLISTS',
+    streamYtLoginBtn: 'SIGN IN WITH YOUTUBE',
+    streamYtConnected: 'YOUTUBE CONNECTED',
+    streamYtSyncLiked: 'SYNC YT LIKED',
+    streamYtLogoutBtn: 'SIGN OUT',
+    streamPlaylistPlaceholder: 'Paste YouTube Music playlist link (music.youtube.com/playlist?list=…)',
+    streamPlaylistImportBtn: 'IMPORT',
+    streamPlaylistLoadAll: '+ ALL TO SET',
+    streamLikedEmpty: 'Tap ♥ on any track or sign in to YouTube to sync your Liked Music here.',
+    streamPlaylistsEmpty: 'Paste any YouTube Music playlist link above to import all tracks in 1 tap.',
+    streamLikedAdded: 'Added to Liked',
+    streamLikedRemoved: 'Removed from Liked',
+    streamYtNeedClientId: 'Add Google OAuth Client ID in ACCOUNTS (or paste YouTube access token)',
   },
   ru: {
     langLabel: 'Язык',
@@ -748,6 +778,21 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     streamPreviewTag: '30С',
     streamFullTag: 'ПОЛН',
     streamSaveKeys: 'СОХРАНИТЬ ПОДКЛЮЧЕНИЯ',
+    streamSubSearch: 'ПОИСК',
+    streamSubLiked: 'ЛАЙКИ',
+    streamSubPlaylists: 'ПЛЕЙЛИСТЫ',
+    streamYtLoginBtn: 'ВОЙТИ В YOUTUBE',
+    streamYtConnected: 'YOUTUBE ПОДКЛЮЧЁН',
+    streamYtSyncLiked: 'ОБНОВИТЬ YT ЛАЙКИ',
+    streamYtLogoutBtn: 'ВЫЙТИ',
+    streamPlaylistPlaceholder: 'Вставьте ссылку на плейлист YouTube Music (music.youtube.com/playlist?list=…)',
+    streamPlaylistImportBtn: 'ИМПОРТ',
+    streamPlaylistLoadAll: '+ ВСЁ В SET',
+    streamLikedEmpty: 'Нажмите ♥ на любом треке или войдите в YouTube, чтобы загрузить сюда ваши лайкнутые треки.',
+    streamPlaylistsEmpty: 'Вставьте ссылку на плейлист YouTube Music выше — все треки добавятся за 1 клик.',
+    streamLikedAdded: 'Добавлено в Лайки',
+    streamLikedRemoved: 'Удалено из Лайков',
+    streamYtNeedClientId: 'Укажите Google Client ID в АККАУНТЫ (или вставьте YouTube OAuth-токен)',
   },
 };
 

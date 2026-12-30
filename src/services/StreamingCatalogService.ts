@@ -38,6 +38,22 @@ export interface StreamingConnectionsConfig {
   spotifyAccessToken: string;
   soundcloudClientId: string;
   youtubeStreamEndpoint: string;
+  googleClientId: string;
+  youtubeAccessToken: string;
+}
+
+export interface StreamingPlaylistSummary {
+  readonly id: string;
+  readonly provider: StreamingProviderId;
+  readonly title: string;
+  readonly author: string;
+  readonly url: string;
+  readonly trackCount: number;
+  readonly artworkUrl: string | null;
+}
+
+export interface StreamingPlaylistPayload extends StreamingPlaylistSummary {
+  readonly tracks: StreamingTrackItem[];
 }
 
 export interface StreamingProviderMeta {
@@ -79,8 +95,8 @@ export const STREAMING_PROVIDERS: readonly StreamingProviderMeta[] = [
     label: 'YouTube Music',
     shortLabel: 'YT MUSIC',
     accentHex: '#FF0033',
-    hintRu: 'Ссылки music.youtube.com / youtu.be и поиск треков',
-    hintEn: 'music.youtube.com / youtu.be links & instant track search',
+    hintRu: 'Вставьте ссылку на трек или плейлист music.youtube.com/playlist?list=… либо войдите в YouTube для Лайков',
+    hintEn: 'Paste any music.youtube.com track or playlist URL, or sign in to YouTube for Liked Music',
   },
 ];
 
@@ -116,7 +132,11 @@ interface CapacitorWindowLike {
 
 const CONNECTIONS_STORAGE_KEY = 'artss_streaming_connections_v1';
 const RECENT_STORAGE_KEY = 'artss_streaming_recent_v1';
+const LIKED_STORAGE_KEY = 'artss_streaming_liked_v1';
+const PLAYLISTS_STORAGE_KEY = 'artss_streaming_playlists_v1';
 const MAX_RECENT_ITEMS = 16;
+const MAX_LIKED_ITEMS = 120;
+const MAX_SAVED_PLAYLISTS = 24;
 const MAX_IOS_AUDIO_BYTES = 32 * 1024 * 1024;
 const MAX_DESKTOP_AUDIO_BYTES = 64 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 14000;
@@ -334,6 +354,26 @@ function mapItunesRow(
   };
 }
 
+export function extractYouTubePlaylistId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(?:PL|OLAK5uy_|RDCLAK5uy_|UU|FL|LL|LM)[A-Za-z0-9_-]{0,120}$/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    if (!host.includes('youtube.com') && !host.includes('youtu.be')) return null;
+    const listParam = u.searchParams.get('list')?.trim() ?? '';
+    if (listParam && /^[A-Za-z0-9_-]{2,128}$/.test(listParam)) {
+      return listParam;
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return null;
+}
+
 export function detectProviderFromUrl(raw: string): StreamingProviderId | 'direct_audio' | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -353,18 +393,65 @@ export function detectProviderFromUrl(raw: string): StreamingProviderId | 'direc
   return null;
 }
 
+interface YoutubePlaylistTrackDto {
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSec: number;
+  artworkUrl: string;
+  watchUrl: string;
+}
+
+interface YoutubePlaylistApiResponse {
+  playlistId?: string;
+  title?: string;
+  author?: string;
+  trackCount?: number;
+  tracks?: YoutubePlaylistTrackDto[];
+  error?: string;
+}
+
+interface YoutubeUserPlaylistsApiResponse {
+  playlists?: Array<{
+    id?: string;
+    title?: string;
+    itemCount?: number;
+    artworkUrl?: string | null;
+  }>;
+  error?: string;
+}
+
+function getEnvGoogleClientId(): string {
+  const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return (metaEnv?.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+}
+
 export class StreamingCatalogService {
   private connections: StreamingConnectionsConfig;
   private recentTracks: StreamingTrackItem[] = [];
+  private likedTracks: StreamingTrackItem[] = [];
+  private savedPlaylists: StreamingPlaylistSummary[] = [];
   private searchCache = new Map<string, StreamingTrackItem[]>();
+  private resolvedStreamCache = new Map<string, { streamUrl: string; isPreview: boolean; format: string; durationSec: number }>();
 
   constructor() {
     this.connections = this.loadConnections();
+    this.captureOAuthTokenFromHash();
     this.recentTracks = this.loadRecent();
+    this.likedTracks = this.loadLiked();
+    this.savedPlaylists = this.loadSavedPlaylists();
   }
 
   public getConnections(): Readonly<StreamingConnectionsConfig> {
     return { ...this.connections };
+  }
+
+  public getEffectiveGoogleClientId(): string {
+    return this.connections.googleClientId.trim() || getEnvGoogleClientId();
+  }
+
+  public isYouTubeConnected(): boolean {
+    return this.connections.youtubeAccessToken.trim().length > 16;
   }
 
   public isProviderConnected(provider: StreamingProviderId): boolean {
@@ -376,7 +463,10 @@ export class StreamingCatalogService {
       case 'soundcloud':
         return this.connections.soundcloudClientId.trim().length > 6;
       case 'youtube_music':
-        return this.connections.youtubeStreamEndpoint.trim().length > 8;
+        return (
+          this.connections.youtubeAccessToken.trim().length > 16 ||
+          this.connections.youtubeStreamEndpoint.trim().length > 8
+        );
     }
   }
 
@@ -386,6 +476,8 @@ export class StreamingCatalogService {
       spotifyAccessToken: (next.spotifyAccessToken ?? this.connections.spotifyAccessToken).trim(),
       soundcloudClientId: (next.soundcloudClientId ?? this.connections.soundcloudClientId).trim(),
       youtubeStreamEndpoint: (next.youtubeStreamEndpoint ?? this.connections.youtubeStreamEndpoint).trim(),
+      googleClientId: (next.googleClientId ?? this.connections.googleClientId).trim(),
+      youtubeAccessToken: (next.youtubeAccessToken ?? this.connections.youtubeAccessToken).trim(),
     };
     this.searchCache.clear();
     try {
@@ -393,6 +485,35 @@ export class StreamingCatalogService {
     } catch {
       // ignore storage quota errors
     }
+  }
+
+  public disconnectYouTubeAccount(): void {
+    this.saveConnections({ youtubeAccessToken: '' });
+  }
+
+  public startYouTubeOAuthLogin(): { ok: boolean; error?: string } {
+    if (typeof window === 'undefined') {
+      return { ok: false, error: 'Browser window unavailable' };
+    }
+    const clientId = this.getEffectiveGoogleClientId();
+    if (!clientId) {
+      return {
+        ok: false,
+        error: 'MISSING_CLIENT_ID',
+      };
+    }
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'token',
+      scope: 'https://www.googleapis.com/auth/youtube.readonly',
+      include_granted_scopes: 'true',
+      state: 'artss_yt_oauth',
+      prompt: 'select_account',
+    });
+    window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+    return { ok: true };
   }
 
   public getRecentTracks(): readonly StreamingTrackItem[] {
@@ -410,6 +531,342 @@ export class StreamingCatalogService {
     }
   }
 
+  public getLikedTracks(): readonly StreamingTrackItem[] {
+    return this.likedTracks;
+  }
+
+  public isTrackLiked(id: string): boolean {
+    return this.likedTracks.some((t) => t.id === id);
+  }
+
+  public toggleLikeTrack(track: StreamingTrackItem): boolean {
+    const exists = this.likedTracks.some((t) => t.id === track.id);
+    if (exists) {
+      this.likedTracks = this.likedTracks.filter((t) => t.id !== track.id);
+    } else {
+      this.likedTracks = [track, ...this.likedTracks].slice(0, MAX_LIKED_ITEMS);
+    }
+    try {
+      localStorage.setItem(LIKED_STORAGE_KEY, JSON.stringify(this.likedTracks));
+    } catch {
+      // ignore storage errors
+    }
+    return !exists;
+  }
+
+  public getSavedPlaylists(): readonly StreamingPlaylistSummary[] {
+    return this.savedPlaylists;
+  }
+
+  public savePlaylist(summary: StreamingPlaylistSummary): void {
+    const filtered = this.savedPlaylists.filter((p) => p.id !== summary.id);
+    filtered.unshift(summary);
+    this.savedPlaylists = filtered.slice(0, MAX_SAVED_PLAYLISTS);
+    try {
+      localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(this.savedPlaylists));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  public removeSavedPlaylist(id: string): void {
+    this.savedPlaylists = this.savedPlaylists.filter((p) => p.id !== id);
+    try {
+      localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(this.savedPlaylists));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  public async fetchYouTubePlaylist(
+    urlOrId: string,
+    signal?: AbortSignal
+  ): Promise<StreamingPlaylistPayload> {
+    const playlistId = extractYouTubePlaylistId(urlOrId);
+    if (!playlistId) {
+      throw new Error('Некорректная ссылка на плейлист YouTube Music');
+    }
+
+    const token = this.connections.youtubeAccessToken.trim();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['X-Stream-Auth'] = `Bearer ${token}`;
+    }
+
+    let data: YoutubePlaylistApiResponse | null = null;
+    if (canUseVercelStreamProxy() && !getNativeProxy()) {
+      const apiUrl = `/api/youtube-playlist?list=${encodeURIComponent(playlistId)}`;
+      const res = await fetch(apiUrl, { method: 'GET', headers, signal });
+      const parsed = (await res.json().catch(() => ({}))) as YoutubePlaylistApiResponse;
+      if (!res.ok) {
+        throw new Error(parsed.error || `Playlist HTTP ${res.status}`);
+      }
+      data = parsed;
+    } else if (token) {
+      const apiUrl =
+        `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails` +
+        `&playlistId=${encodeURIComponent(playlistId)}&maxResults=50`;
+      const raw = (await fetchJsonCrossPlatform(apiUrl, { Authorization: `Bearer ${token}` }, signal)) as {
+        items?: Array<{
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            videoOwnerChannelTitle?: string;
+            resourceId?: { videoId?: string };
+            thumbnails?: { medium?: { url?: string }; high?: { url?: string } };
+          };
+          contentDetails?: { videoId?: string };
+        }>;
+      };
+      const tracks: YoutubePlaylistTrackDto[] = [];
+      for (const item of raw.items ?? []) {
+        const vid = (item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? '').trim();
+        const title = (item.snippet?.title ?? '').trim();
+        if (!vid || !title || title === 'Deleted video' || title === 'Private video') continue;
+        tracks.push({
+          videoId: vid,
+          title,
+          artist: (item.snippet?.videoOwnerChannelTitle ?? item.snippet?.channelTitle ?? 'YouTube Music').replace(/\s*-\s*Topic$/i, ''),
+          durationSec: 0,
+          artworkUrl:
+            item.snippet?.thumbnails?.medium?.url ??
+            item.snippet?.thumbnails?.high?.url ??
+            `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          watchUrl: `https://music.youtube.com/watch?v=${vid}`,
+        });
+      }
+      data = {
+        playlistId,
+        title: `YouTube Playlist (${playlistId.slice(0, 10)})`,
+        author: 'YouTube Music',
+        trackCount: tracks.length,
+        tracks,
+      };
+    } else {
+      const nativeProxy = getNativeProxy();
+      if (nativeProxy) {
+        const rssUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`;
+        const rssRes = await nativeProxy.fetchJson({ url: rssUrl });
+        if (rssRes.status >= 200 && rssRes.status < 300 && rssRes.body) {
+          const xml = rssRes.body;
+          const titleMatch = /<feed[\s\S]*?<title>([\s\S]*?)<\/title>/i.exec(xml);
+          const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
+          const tracks: YoutubePlaylistTrackDto[] = [];
+          let m: RegExpExecArray | null;
+          while ((m = entryRe.exec(xml)) !== null && tracks.length < 100) {
+            const blk = m[1];
+            const vid = /<yt:videoId>([^<]+)<\/yt:videoId>/i.exec(blk)?.[1]?.trim() ?? '';
+            const t = /<title>([\s\S]*?)<\/title>/i.exec(blk)?.[1]?.trim() ?? '';
+            const a = /<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/i.exec(blk)?.[1]?.trim() ?? '';
+            if (!vid || !t) continue;
+            tracks.push({
+              videoId: vid,
+              title: t,
+              artist: a.replace(/\s*-\s*Topic$/i, '') || 'YouTube Music',
+              durationSec: 0,
+              artworkUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+              watchUrl: `https://music.youtube.com/watch?v=${vid}`,
+            });
+          }
+          data = {
+            playlistId,
+            title: titleMatch?.[1]?.trim() || `YouTube Playlist (${playlistId.slice(0, 10)})`,
+            author: 'YouTube Music',
+            trackCount: tracks.length,
+            tracks,
+          };
+        }
+      }
+    }
+
+    const dtoTracks = data?.tracks ?? [];
+    if (dtoTracks.length === 0) {
+      throw new Error(
+        data?.error ||
+          'Плейлист пустой или приватный. Откройте доступ «По ссылке / Открытый» в YouTube Music или войдите в аккаунт YouTube.'
+      );
+    }
+
+    const mappedTracks = dtoTracks.map((row) => this.mapYoutubeDtoToTrack(row));
+    const payload: StreamingPlaylistPayload = {
+      id: playlistId,
+      provider: 'youtube_music',
+      title: data?.title || `YouTube Playlist (${playlistId.slice(0, 10)})`,
+      author: data?.author || 'YouTube Music',
+      url: `https://music.youtube.com/playlist?list=${playlistId}`,
+      trackCount: mappedTracks.length,
+      artworkUrl: mappedTracks[0]?.artworkUrl ?? null,
+      tracks: mappedTracks,
+    };
+
+    this.savePlaylist({
+      id: payload.id,
+      provider: payload.provider,
+      title: payload.title,
+      author: payload.author,
+      url: payload.url,
+      trackCount: payload.trackCount,
+      artworkUrl: payload.artworkUrl,
+    });
+    return payload;
+  }
+
+  public async fetchYouTubeLikedTracks(signal?: AbortSignal): Promise<StreamingTrackItem[]> {
+    const token = this.connections.youtubeAccessToken.trim();
+    if (!token) {
+      throw new Error('Войдите в аккаунт YouTube, чтобы синхронизировать лайкнутые треки');
+    }
+
+    let dtoTracks: YoutubePlaylistTrackDto[] = [];
+    if (canUseVercelStreamProxy() && !getNativeProxy()) {
+      const res = await fetch('/api/youtube-playlist?mode=liked', {
+        method: 'GET',
+        headers: { 'X-Stream-Auth': `Bearer ${token}` },
+        signal,
+      });
+      const parsed = (await res.json().catch(() => ({}))) as YoutubePlaylistApiResponse;
+      if (res.status === 401) {
+        this.disconnectYouTubeAccount();
+        throw new Error('Сессия YouTube истекла — войдите снова');
+      }
+      if (!res.ok) {
+        throw new Error(parsed.error || `YouTube Liked HTTP ${res.status}`);
+      }
+      dtoTracks = parsed.tracks ?? [];
+    } else {
+      const apiUrl =
+        'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50';
+      const raw = (await fetchJsonCrossPlatform(apiUrl, { Authorization: `Bearer ${token}` }, signal)) as {
+        items?: Array<{
+          id?: string;
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            thumbnails?: { medium?: { url?: string }; high?: { url?: string } };
+          };
+        }>;
+      };
+      for (const item of raw.items ?? []) {
+        const vid = (item.id ?? '').trim();
+        const title = (item.snippet?.title ?? '').trim();
+        if (!vid || !title) continue;
+        dtoTracks.push({
+          videoId: vid,
+          title,
+          artist: (item.snippet?.channelTitle ?? 'YouTube Music').replace(/\s*-\s*Topic$/i, ''),
+          durationSec: 0,
+          artworkUrl:
+            item.snippet?.thumbnails?.medium?.url ??
+            item.snippet?.thumbnails?.high?.url ??
+            `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          watchUrl: `https://music.youtube.com/watch?v=${vid}`,
+        });
+      }
+    }
+
+    return dtoTracks.map((row) => this.mapYoutubeDtoToTrack(row));
+  }
+
+  public async fetchYouTubeUserPlaylists(signal?: AbortSignal): Promise<StreamingPlaylistSummary[]> {
+    const token = this.connections.youtubeAccessToken.trim();
+    if (!token) return [];
+    if (canUseVercelStreamProxy() && !getNativeProxy()) {
+      const res = await fetch('/api/youtube-playlist?mode=my-playlists', {
+        method: 'GET',
+        headers: { 'X-Stream-Auth': `Bearer ${token}` },
+        signal,
+      });
+      if (!res.ok) return [];
+      const parsed = (await res.json().catch(() => ({}))) as YoutubeUserPlaylistsApiResponse;
+      return (parsed.playlists ?? [])
+        .filter((p): p is { id: string; title: string; itemCount?: number; artworkUrl?: string | null } =>
+          Boolean(p.id && p.title)
+        )
+        .map((p) => ({
+          id: p.id,
+          provider: 'youtube_music' as const,
+          title: p.title,
+          author: 'YouTube Account',
+          url: `https://music.youtube.com/playlist?list=${p.id}`,
+          trackCount: p.itemCount ?? 0,
+          artworkUrl: p.artworkUrl ?? null,
+        }));
+    }
+    return [];
+  }
+
+  public async resolvePlayableStream(
+    track: StreamingTrackItem,
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem> {
+    if (track.streamUrl && isSafeHttpsUrl(track.streamUrl)) {
+      return track;
+    }
+
+    const cached = this.resolvedStreamCache.get(track.id);
+    if (cached) {
+      return {
+        ...track,
+        streamUrl: cached.streamUrl,
+        isPreview: cached.isPreview,
+        format: cached.format,
+        durationSec: track.durationSec || cached.durationSec,
+      };
+    }
+
+    const customEp = this.connections.youtubeStreamEndpoint.trim();
+    if (track.provider === 'youtube_music' && customEp && track.externalUrl) {
+      const resolvedUrl = customEp.includes('{url}')
+        ? customEp.replace('{url}', encodeURIComponent(track.externalUrl))
+        : `${customEp}${customEp.includes('?') ? '&' : '?'}url=${encodeURIComponent(track.externalUrl)}`;
+      if (isSafeHttpsUrl(resolvedUrl)) {
+        const next: StreamingTrackItem = {
+          ...track,
+          streamUrl: resolvedUrl,
+          isPreview: false,
+          format: 'STREAM',
+        };
+        this.resolvedStreamCache.set(track.id, {
+          streamUrl: resolvedUrl,
+          isPreview: false,
+          format: 'STREAM',
+          durationSec: track.durationSec,
+        });
+        return next;
+      }
+    }
+
+    const searchPhrase = `${track.artist} ${track.title}`
+      .replace(/\([^)]*(?:official|video|audio|lyrics|hd|4k|visualizer)[^)]*\)/gi, '')
+      .replace(/\[[^\]]*(?:official|video|audio|lyrics|hd|4k)[^\]]*\]/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    let matches = await this.searchAppleCatalog(searchPhrase, track.provider, 5, signal);
+    if (matches.length === 0 && track.title.trim()) {
+      matches = await this.searchAppleCatalog(track.title.trim(), track.provider, 5, signal);
+    }
+    const best = matches.find((m) => m.streamUrl && isSafeHttpsUrl(m.streamUrl));
+    if (!best || !best.streamUrl) {
+      throw new Error(`Аудиопоток не найден для «${track.title}»`);
+    }
+
+    this.resolvedStreamCache.set(track.id, {
+      streamUrl: best.streamUrl,
+      isPreview: best.isPreview,
+      format: best.format,
+      durationSec: best.durationSec,
+    });
+    return {
+      ...track,
+      streamUrl: best.streamUrl,
+      isPreview: best.isPreview,
+      format: best.format,
+      durationSec: track.durationSec || best.durationSec,
+      artworkUrl: track.artworkUrl ?? best.artworkUrl,
+    };
+  }
+
   public async search(
     rawQuery: string,
     filter: StreamingFilterId = 'all',
@@ -417,6 +874,13 @@ export class StreamingCatalogService {
   ): Promise<StreamingTrackItem[]> {
     const query = rawQuery.trim();
     if (!query) return [];
+
+    // 0. YouTube / YouTube Music playlist URL -> import entire playlist!
+    const ytPlaylistId = extractYouTubePlaylistId(query);
+    if (ytPlaylistId) {
+      const pl = await this.fetchYouTubePlaylist(ytPlaylistId, signal);
+      return pl.tracks;
+    }
 
     // 1. Direct URL or Spotify URI detection -> resolve exact track immediately
     const detected = detectProviderFromUrl(query);
@@ -595,9 +1059,13 @@ export class StreamingCatalogService {
   }
 
   public async fetchTrackAsAudioFile(
-    track: StreamingTrackItem,
+    rawTrack: StreamingTrackItem,
     signal?: AbortSignal
   ): Promise<{ file: File; artworkUrl: string | null }> {
+    const track =
+      rawTrack.streamUrl && isSafeHttpsUrl(rawTrack.streamUrl)
+        ? rawTrack
+        : await this.resolvePlayableStream(rawTrack, signal);
     const streamUrl = track.streamUrl?.trim() ?? '';
     if (!streamUrl || !isSafeHttpsUrl(streamUrl)) {
       throw new Error('Playable HTTPS audio stream unavailable for this track');
@@ -767,6 +1235,48 @@ export class StreamingCatalogService {
     }
   }
 
+  private mapYoutubeDtoToTrack(row: YoutubePlaylistTrackDto): StreamingTrackItem {
+    return {
+      id: `yt:${row.videoId}`,
+      provider: 'youtube_music',
+      title: row.title,
+      artist: row.artist || 'YouTube Music',
+      album: 'YouTube Music',
+      durationSec: row.durationSec || 0,
+      artworkUrl: row.artworkUrl || `https://i.ytimg.com/vi/${row.videoId}/hqdefault.jpg`,
+      streamUrl: null,
+      externalUrl: row.watchUrl || `https://music.youtube.com/watch?v=${row.videoId}`,
+      genre: null,
+      isPreview: true,
+      format: 'YT',
+    };
+  }
+
+  private captureOAuthTokenFromHash(): void {
+    if (typeof window === 'undefined' || !window.location?.hash) return;
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash.includes('access_token=')) return;
+    const params = new URLSearchParams(rawHash);
+    const state = params.get('state');
+    const accessToken = params.get('access_token')?.trim() ?? '';
+    if (state === 'artss_yt_oauth' && accessToken.length > 16) {
+      this.connections = {
+        ...this.connections,
+        youtubeAccessToken: accessToken,
+      };
+      try {
+        localStorage.setItem(CONNECTIONS_STORAGE_KEY, JSON.stringify(this.connections));
+      } catch {
+        // ignore storage quota errors
+      }
+      try {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      } catch {
+        // ignore history errors
+      }
+    }
+  }
+
   private loadConnections(): StreamingConnectionsConfig {
     try {
       const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
@@ -778,6 +1288,8 @@ export class StreamingCatalogService {
           soundcloudClientId: typeof parsed.soundcloudClientId === 'string' ? parsed.soundcloudClientId : '',
           youtubeStreamEndpoint:
             typeof parsed.youtubeStreamEndpoint === 'string' ? parsed.youtubeStreamEndpoint : '',
+          googleClientId: typeof parsed.googleClientId === 'string' ? parsed.googleClientId : '',
+          youtubeAccessToken: typeof parsed.youtubeAccessToken === 'string' ? parsed.youtubeAccessToken : '',
         };
       }
     } catch {
@@ -788,6 +1300,8 @@ export class StreamingCatalogService {
       spotifyAccessToken: '',
       soundcloudClientId: '',
       youtubeStreamEndpoint: '',
+      googleClientId: '',
+      youtubeAccessToken: '',
     };
   }
 
@@ -798,6 +1312,36 @@ export class StreamingCatalogService {
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed)) {
           return (parsed as StreamingTrackItem[]).slice(0, MAX_RECENT_ITEMS);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  }
+
+  private loadLiked(): StreamingTrackItem[] {
+    try {
+      const raw = localStorage.getItem(LIKED_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          return (parsed as StreamingTrackItem[]).slice(0, MAX_LIKED_ITEMS);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  }
+
+  private loadSavedPlaylists(): StreamingPlaylistSummary[] {
+    try {
+      const raw = localStorage.getItem(PLAYLISTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          return (parsed as StreamingPlaylistSummary[]).slice(0, MAX_SAVED_PLAYLISTS);
         }
       }
     } catch {

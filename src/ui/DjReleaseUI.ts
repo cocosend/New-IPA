@@ -98,7 +98,10 @@ import {
   STREAMING_GENRE_PRESETS,
   STREAMING_PROVIDERS,
   StreamingCatalogService,
+  extractYouTubePlaylistId,
   type StreamingFilterId,
+  type StreamingPlaylistPayload,
+  type StreamingPlaylistSummary,
   type StreamingTrackItem,
 } from '../services/StreamingCatalogService';
 import { wasmDspKernel } from '../audio/wasm/WasmDspKernel';
@@ -266,9 +269,14 @@ export class DjReleaseUI {
   private setupTab: SetupTab = 'skins';
   private readonly streaming = new StreamingCatalogService();
   private crateTab: 'local' | 'streaming' = 'local';
+  private streamSubTab: 'search' | 'liked' | 'playlists' = 'search';
   private streamFilter: StreamingFilterId = 'all';
   private streamQuery = '';
+  private streamPlaylistInput = '';
   private streamResults: StreamingTrackItem[] = [];
+  private streamActivePlaylist: StreamingPlaylistPayload | null = null;
+  private streamYtLikedTracks: StreamingTrackItem[] = [];
+  private streamYtUserPlaylists: StreamingPlaylistSummary[] = [];
   private streamLoading = false;
   private streamError: string | null = null;
   private streamAccountsOpen = false;
@@ -1991,6 +1999,8 @@ export class DjReleaseUI {
         } else if (el?.id === 'scStreamSearch') {
           this.streamQuery = (el as HTMLInputElement).value;
           this.scheduleStreamingSearch(false);
+        } else if (el?.id === 'scStreamPlaylistUrl') {
+          this.streamPlaylistInput = (el as HTMLInputElement).value;
         }
       },
       { signal: sig }
@@ -2004,6 +2014,10 @@ export class DjReleaseUI {
           ev.preventDefault();
           this.streamQuery = (el as HTMLInputElement).value;
           this.scheduleStreamingSearch(true);
+        } else if (el?.id === 'scStreamPlaylistUrl' && ev.key === 'Enter') {
+          ev.preventDefault();
+          this.streamPlaylistInput = (el as HTMLInputElement).value;
+          void this.handleImportPlaylist(this.streamPlaylistInput);
         }
       },
       { signal: sig }
@@ -2987,22 +3001,119 @@ export class DjReleaseUI {
         const spotify = (document.getElementById('scStreamSpotifyToken') as HTMLInputElement | null)?.value ?? '';
         const sc = (document.getElementById('scStreamScClientId') as HTMLInputElement | null)?.value ?? '';
         const yt = (document.getElementById('scStreamYtEndpoint') as HTMLInputElement | null)?.value ?? '';
+        const googleClientId =
+          (document.getElementById('scStreamGoogleClientId') as HTMLInputElement | null)?.value ?? '';
+        const youtubeAccessToken =
+          (document.getElementById('scStreamYtAccessToken') as HTMLInputElement | null)?.value ?? '';
         this.streaming.saveConnections({
           appleMusicToken: apple,
           spotifyAccessToken: spotify,
           soundcloudClientId: sc,
           youtubeStreamEndpoint: yt,
+          googleClientId,
+          youtubeAccessToken,
         });
         this.streamAccountsOpen = false;
         this.haptics.impact('light');
         this.showToast(this.tr('streamAccountsSaved'));
         this.renderDrawerBody();
+        if (this.streaming.isYouTubeConnected()) {
+          void this.handleSyncYouTubeLiked(true);
+          void this.handleSyncYouTubePlaylists();
+        }
+        break;
+      }
+      case 'stream-subtab': {
+        const next = el.dataset.subtab;
+        if (next === 'search' || next === 'liked' || next === 'playlists') {
+          this.streamSubTab = next;
+          this.streamError = null;
+          this.haptics.impact('light');
+          this.renderDrawerBody();
+          if (next === 'liked' && this.streaming.isYouTubeConnected() && this.streamYtLikedTracks.length === 0) {
+            void this.handleSyncYouTubeLiked(false);
+          } else if (
+            next === 'playlists' &&
+            this.streaming.isYouTubeConnected() &&
+            this.streamYtUserPlaylists.length === 0
+          ) {
+            void this.handleSyncYouTubePlaylists();
+          }
+        }
+        break;
+      }
+      case 'stream-like': {
+        const id = el.dataset.trackId ?? '';
+        const item = this.findStreamingTrackById(id);
+        if (item) {
+          const liked = this.streaming.toggleLikeTrack(item);
+          this.haptics.impact('light');
+          this.showToast(liked ? `${this.tr('streamLikedAdded')}: ${item.title}` : this.tr('streamLikedRemoved'));
+          this.renderDrawerBody();
+        }
+        break;
+      }
+      case 'stream-import-playlist': {
+        const input = document.getElementById('scStreamPlaylistUrl') as HTMLInputElement | null;
+        if (input) this.streamPlaylistInput = input.value;
+        void this.handleImportPlaylist(this.streamPlaylistInput);
+        break;
+      }
+      case 'stream-open-playlist': {
+        const urlOrId = el.dataset.playlistId ?? '';
+        if (urlOrId) {
+          void this.handleImportPlaylist(urlOrId);
+        }
+        break;
+      }
+      case 'stream-remove-playlist': {
+        const id = el.dataset.playlistId ?? '';
+        if (id) {
+          this.streaming.removeSavedPlaylist(id);
+          if (this.streamActivePlaylist?.id === id) {
+            this.streamActivePlaylist = null;
+          }
+          this.haptics.impact('light');
+          this.renderDrawerBody();
+        }
+        break;
+      }
+      case 'stream-close-playlist': {
+        this.streamActivePlaylist = null;
+        this.renderDrawerBody();
+        break;
+      }
+      case 'stream-queue-playlist': {
+        if (this.streamActivePlaylist && this.streamActivePlaylist.tracks.length > 0) {
+          void this.handleQueuePlaylistToSet(this.streamActivePlaylist.tracks);
+        }
+        break;
+      }
+      case 'stream-yt-login': {
+        const res = this.streaming.startYouTubeOAuthLogin();
+        if (!res.ok) {
+          this.streamAccountsOpen = true;
+          this.renderDrawerBody();
+          this.showToast(this.tr('streamYtNeedClientId'));
+        }
+        break;
+      }
+      case 'stream-yt-logout': {
+        this.streaming.disconnectYouTubeAccount();
+        this.streamYtLikedTracks = [];
+        this.streamYtUserPlaylists = [];
+        this.haptics.impact('light');
+        this.renderDrawerBody();
+        break;
+      }
+      case 'stream-yt-sync-liked': {
+        void this.handleSyncYouTubeLiked(false);
         break;
       }
       case 'stream-audition': {
         const id = el.dataset.trackId ?? '';
         const item = this.findStreamingTrackById(id);
-        if (item) this.toggleStreamAudition(item);
+        if (item) void this.toggleStreamAudition(item);
         break;
       }
       case 'stream-load': {
@@ -4392,6 +4503,95 @@ export class DjReleaseUI {
 
   private renderStreamingDrawerHtml(): string {
     const conn = this.streaming.getConnections();
+    const ytConnected = this.streaming.isYouTubeConnected();
+    const likedCount = this.getMergedLikedTracks().length;
+    const savedPlaylistsCount =
+      this.streaming.getSavedPlaylists().length + this.streamYtUserPlaylists.length;
+
+    const subTabsHtml = `
+      <div class="sc-stream-subtabs">
+        <button class="sc-stream-subtab ${this.streamSubTab === 'search' ? 'is-active' : ''}" data-action="stream-subtab" data-subtab="search">${this.tr('streamSubSearch')}</button>
+        <button class="sc-stream-subtab ${this.streamSubTab === 'liked' ? 'is-active' : ''}" data-action="stream-subtab" data-subtab="liked">♥ ${this.tr('streamSubLiked')}${likedCount > 0 ? ` (${likedCount})` : ''}</button>
+        <button class="sc-stream-subtab ${this.streamSubTab === 'playlists' ? 'is-active' : ''}" data-action="stream-subtab" data-subtab="playlists">${this.tr('streamSubPlaylists')}${savedPlaylistsCount > 0 ? ` (${savedPlaylistsCount})` : ''}</button>
+      </div>
+    `;
+
+    const ytBarHtml = ytConnected
+      ? `
+        <div class="sc-stream-yt-bar">
+          <div class="sc-stream-yt-status"><span class="sc-stream-dot" style="background:#FF0033"></span>${escapeHtml(this.tr('streamYtConnected'))}</div>
+          <div class="sc-stream-yt-btns">
+            <button class="sc-stream-yt-btn" data-action="stream-yt-sync-liked">${escapeHtml(this.tr('streamYtSyncLiked'))}</button>
+            <button class="sc-stream-yt-btn is-ghost" data-action="stream-yt-logout">${escapeHtml(this.tr('streamYtLogoutBtn'))}</button>
+          </div>
+        </div>`
+      : `
+        <div class="sc-stream-yt-bar">
+          <div class="sc-stream-yt-status"><span class="sc-stream-dot" style="background:#FF0033"></span>YouTube Music</div>
+          <div class="sc-stream-yt-btns">
+            <button class="sc-stream-yt-btn" data-action="stream-yt-login">${escapeHtml(this.tr('streamYtLoginBtn'))}</button>
+            <button class="sc-stream-yt-btn is-ghost ${this.streamAccountsOpen ? 'is-open' : ''}" data-action="stream-toggle-accounts">${escapeHtml(this.tr('streamAccountsBtn'))}</button>
+          </div>
+        </div>`;
+
+    const accountsHtml = this.streamAccountsOpen
+      ? `
+        <div class="sc-stream-accounts-box">
+          <div class="sc-drawer-sec-title">${this.tr('streamAccountsTitle')}</div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamGoogleClientId">Google OAuth Client ID (YouTube Sign-In)</label>
+            <input id="scStreamGoogleClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.googleClientId)}" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamYtAccessToken">YouTube OAuth Access Token (optional)</label>
+            <input id="scStreamYtAccessToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.youtubeAccessToken)}" placeholder="ya29.… (auto-filled after Google sign-in)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamYtEndpoint">YouTube Music Audio Endpoint</label>
+            <input id="scStreamYtEndpoint" class="sc-stream-acc-input" type="url" value="${escapeHtml(conn.youtubeStreamEndpoint)}" placeholder="https://your-resolver/audio?url={url}" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamSpotifyToken">Spotify OAuth Token</label>
+            <input id="scStreamSpotifyToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.spotifyAccessToken)}" placeholder="Bearer token (optional)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamScClientId">SoundCloud Client ID</label>
+            <input id="scStreamScClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.soundcloudClientId)}" placeholder="client_id (optional)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamAppleToken">Apple Music Developer Token</label>
+            <input id="scStreamAppleToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.appleMusicToken)}" placeholder="JWT token (optional)" autocomplete="off" />
+          </div>
+          <button class="sc-auto-sec-btn" data-action="stream-save-accounts">${this.tr('streamSaveKeys')}</button>
+        </div>`
+      : '';
+
+    if (this.streamSubTab === 'liked') {
+      return `
+        <div class="sc-drawer-section">
+          ${subTabsHtml}
+          ${ytBarHtml}
+          ${accountsHtml}
+          <div id="scStreamList" class="sc-stream-list"></div>
+        </div>
+      `;
+    }
+
+    if (this.streamSubTab === 'playlists') {
+      return `
+        <div class="sc-drawer-section">
+          ${subTabsHtml}
+          <div class="sc-stream-search-row">
+            <input type="url" id="scStreamPlaylistUrl" class="sc-crate-search" value="${escapeHtml(this.streamPlaylistInput)}" placeholder="${escapeHtml(this.tr('streamPlaylistPlaceholder'))}" autocomplete="off" />
+            <button class="sc-stream-go-btn" data-action="stream-import-playlist">${escapeHtml(this.tr('streamPlaylistImportBtn'))}</button>
+          </div>
+          ${ytBarHtml}
+          ${accountsHtml}
+          <div id="scStreamList" class="sc-stream-list"></div>
+        </div>
+      `;
+    }
+
     const providerPills = [
       `<button class="sc-stream-pill ${this.streamFilter === 'all' ? 'is-active' : ''}" data-action="stream-filter" data-provider="all">${this.tr('streamAll')}</button>`,
       ...STREAMING_PROVIDERS.map(
@@ -4407,32 +4607,9 @@ export class DjReleaseUI {
         `<button class="sc-stream-genre-chip" data-action="stream-genre" data-query="${escapeHtml(g.query)}">${escapeHtml(g.label)}</button>`
     ).join('');
 
-    const accountsHtml = this.streamAccountsOpen
-      ? `
-        <div class="sc-stream-accounts-box">
-          <div class="sc-drawer-sec-title">${this.tr('streamAccountsTitle')}</div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamSpotifyToken">Spotify OAuth Token</label>
-            <input id="scStreamSpotifyToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.spotifyAccessToken)}" placeholder="Bearer token (optional)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamScClientId">SoundCloud Client ID</label>
-            <input id="scStreamScClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.soundcloudClientId)}" placeholder="client_id (optional)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamAppleToken">Apple Music Developer Token</label>
-            <input id="scStreamAppleToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.appleMusicToken)}" placeholder="JWT token (optional)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamYtEndpoint">YouTube Music Audio Endpoint</label>
-            <input id="scStreamYtEndpoint" class="sc-stream-acc-input" type="url" value="${escapeHtml(conn.youtubeStreamEndpoint)}" placeholder="https://your-resolver/audio?url={url}" autocomplete="off" />
-          </div>
-          <button class="sc-auto-sec-btn" data-action="stream-save-accounts">${this.tr('streamSaveKeys')}</button>
-        </div>`
-      : '';
-
     return `
       <div class="sc-drawer-section">
+        ${subTabsHtml}
         <div class="sc-stream-providers">${providerPills}</div>
         <div class="sc-stream-search-row">
           <input type="search" id="scStreamSearch" class="sc-crate-search" value="${escapeHtml(this.streamQuery)}" placeholder="${escapeHtml(this.tr('streamSearchPlaceholder'))}" autocomplete="off" />
@@ -4450,6 +4627,7 @@ export class DjReleaseUI {
     const providerMeta = STREAMING_PROVIDERS.find((p) => p.id === item.provider) ?? STREAMING_PROVIDERS[0];
     const isAuditioning = this.streamAuditionId === item.id;
     const isLoading = this.streamLoadingTrackId === item.id;
+    const isLiked = this.streaming.isTrackLiked(item.id);
     const durLabel = item.durationSec > 0 ? fmtTime(item.durationSec) : '--:--';
     const modeTag = item.isPreview ? this.tr('streamPreviewTag') : this.tr('streamFullTag');
     const safeId = escapeHtml(item.id);
@@ -4472,10 +4650,57 @@ export class DjReleaseUI {
           </div>
         </div>
         <div class="sc-stream-actions">
+          <button class="sc-stream-like-btn ${isLiked ? 'is-liked' : ''}" data-action="stream-like" data-track-id="${safeId}" aria-label="Like">${isLiked ? '♥' : '♡'}</button>
           <button class="sc-tiny-btn is-a" data-action="stream-load" data-track-id="${safeId}" data-deck="A">A</button>
           <button class="sc-tiny-btn is-b" data-action="stream-load" data-track-id="${safeId}" data-deck="B">B</button>
           <button class="sc-tiny-btn" data-action="stream-queue" data-track-id="${safeId}">+SET</button>
         </div>
+      </div>
+    `;
+  }
+
+  private getMergedLikedTracks(): StreamingTrackItem[] {
+    const localLiked = this.streaming.getLikedTracks();
+    if (this.streamYtLikedTracks.length === 0) return [...localLiked];
+    const seen = new Set<string>();
+    const out: StreamingTrackItem[] = [];
+    for (const t of localLiked) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    for (const t of this.streamYtLikedTracks) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    return out;
+  }
+
+  private renderPlaylistSummaryCardHtml(pl: StreamingPlaylistSummary, removable: boolean): string {
+    const safeId = escapeHtml(pl.id);
+    const artHtml = pl.artworkUrl
+      ? `<img class="sc-stream-art" src="${escapeHtml(pl.artworkUrl)}" alt="" loading="lazy" decoding="async" />`
+      : `<span class="sc-stream-art-fallback">PL</span>`;
+    return `
+      <div class="sc-stream-pl-card">
+        <button class="sc-stream-pl-open-btn" data-action="stream-open-playlist" data-playlist-id="${safeId}">
+          <div class="sc-stream-art-wrap">${artHtml}</div>
+          <div class="sc-stream-info">
+            <div class="sc-stream-title">${escapeHtml(pl.title)}</div>
+            <div class="sc-stream-sub">
+              <span class="sc-stream-tag" style="background:#FF0033">YT MUSIC</span>
+              <span>${escapeHtml(pl.author)}${pl.trackCount > 0 ? ` · ${pl.trackCount}` : ''}</span>
+            </div>
+          </div>
+        </button>
+        ${
+          removable
+            ? `<button class="sc-tiny-btn" data-action="stream-remove-playlist" data-playlist-id="${safeId}" aria-label="Remove">×</button>`
+            : ''
+        }
       </div>
     `;
   }
@@ -4490,6 +4715,50 @@ export class DjReleaseUI {
 
     if (this.streamLoading) {
       listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(this.tr('streamSearching'))}</div>`;
+      return;
+    }
+
+    if (this.streamSubTab === 'liked') {
+      const liked = this.getMergedLikedTracks();
+      if (liked.length === 0) {
+        listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(this.tr('streamLikedEmpty'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = `${errHtml}${liked.map((it) => this.renderStreamTrackRowHtml(it)).join('')}`;
+      return;
+    }
+
+    if (this.streamSubTab === 'playlists') {
+      if (this.streamActivePlaylist) {
+        const pl = this.streamActivePlaylist;
+        listEl.innerHTML = `
+          ${errHtml}
+          <div class="sc-stream-pl-header">
+            <div class="sc-stream-pl-meta">
+              <div class="sc-stream-pl-title">${escapeHtml(pl.title)}</div>
+              <div class="sc-stream-pl-sub">${escapeHtml(pl.author)} · ${pl.tracks.length}</div>
+            </div>
+            <div class="sc-stream-yt-btns">
+              <button class="sc-stream-yt-btn" data-action="stream-queue-playlist">${escapeHtml(this.tr('streamPlaylistLoadAll'))}</button>
+              <button class="sc-stream-yt-btn is-ghost" data-action="stream-close-playlist">←</button>
+            </div>
+          </div>
+          ${pl.tracks.map((it) => this.renderStreamTrackRowHtml(it)).join('')}
+        `;
+        return;
+      }
+
+      const saved = this.streaming.getSavedPlaylists();
+      const ytOwned = this.streamYtUserPlaylists.filter((y) => !saved.some((s) => s.id === y.id));
+      if (saved.length === 0 && ytOwned.length === 0) {
+        listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(this.tr('streamPlaylistsEmpty'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = `
+        ${errHtml}
+        ${saved.map((p) => this.renderPlaylistSummaryCardHtml(p, true)).join('')}
+        ${ytOwned.map((p) => this.renderPlaylistSummaryCardHtml(p, false)).join('')}
+      `;
       return;
     }
 
@@ -4554,6 +4823,12 @@ export class DjReleaseUI {
 
   private async executeStreamingSearch(query: string): Promise<void> {
     if (!query) return;
+    if (extractYouTubePlaylistId(query)) {
+      this.streamPlaylistInput = query;
+      this.streamSubTab = 'playlists';
+      await this.handleImportPlaylist(query);
+      return;
+    }
     this.streamSearchAbort?.abort();
     const abort = new AbortController();
     this.streamSearchAbort = abort;
@@ -4576,10 +4851,117 @@ export class DjReleaseUI {
     }
   }
 
+  private async handleImportPlaylist(urlOrId: string): Promise<void> {
+    const trimmed = urlOrId.trim();
+    if (!trimmed) return;
+    this.streamSearchAbort?.abort();
+    const abort = new AbortController();
+    this.streamSearchAbort = abort;
+    this.streamSubTab = 'playlists';
+    this.streamLoading = true;
+    this.streamError = null;
+    this.renderDrawerBody();
+
+    try {
+      const payload = await this.streaming.fetchYouTubePlaylist(trimmed, abort.signal);
+      if (abort.signal.aborted) return;
+      this.streamActivePlaylist = payload;
+      this.streamPlaylistInput = '';
+      this.streamLoading = false;
+      this.haptics.impact('light');
+      this.showToast(`${payload.title} · ${payload.tracks.length}`);
+      this.renderDrawerBody();
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      this.streamLoading = false;
+      this.streamError = err instanceof Error ? err.message : this.tr('streamErrorFetch');
+      this.renderDrawerBody();
+    }
+  }
+
+  private async handleSyncYouTubeLiked(silent: boolean): Promise<void> {
+    this.streamLoading = true;
+    this.streamError = null;
+    if (!silent) this.updateStreamingListHtml();
+    try {
+      const tracks = await this.streaming.fetchYouTubeLikedTracks();
+      this.streamYtLikedTracks = tracks;
+      this.streamLoading = false;
+      if (!silent) {
+        this.showToast(`YouTube ♥ · ${tracks.length}`);
+      }
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.renderDrawerBody();
+      }
+    } catch (err) {
+      this.streamLoading = false;
+      this.streamError = err instanceof Error ? err.message : this.tr('streamErrorFetch');
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.renderDrawerBody();
+      }
+    }
+  }
+
+  private async handleSyncYouTubePlaylists(): Promise<void> {
+    try {
+      const list = await this.streaming.fetchYouTubeUserPlaylists();
+      this.streamYtUserPlaylists = list;
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.renderDrawerBody();
+      }
+    } catch {
+      // keep existing saved playlists
+    }
+  }
+
+  private async handleQueuePlaylistToSet(tracks: readonly StreamingTrackItem[]): Promise<void> {
+    if (this.streamLoadingTrackId) return;
+    this.stopStreamAudition();
+    this.engine.unlockAudioForMobileGesture();
+    const batch = tracks.slice(0, 8);
+    if (batch.length === 0) return;
+
+    this.streamLoadingTrackId = batch[0].id;
+    this.updateStreamingListHtml();
+    this.showToast(`${this.tr('streamLoadingDeck')} +SET (${batch.length})…`);
+
+    try {
+      await this.nativeBridge.audioSession.beginIosAudioPlaybackPrep();
+      const files: File[] = [];
+      for (const track of batch) {
+        try {
+          const { file } = await this.streaming.fetchTrackAsAudioFile(track);
+          files.push(file);
+        } catch {
+          // skip tracks without resolvable stream
+        }
+      }
+      if (files.length > 0) {
+        this.engine.addFilesToAutoSet(files);
+        this.haptics.impact('soft');
+        this.showToast(`${this.tr('streamAddedQueue')} (${files.length})`);
+        if (this.activeDrawer === 'crate') this.closeDrawer();
+      } else {
+        this.showToast(this.tr('streamErrorFetch'));
+      }
+    } finally {
+      this.streamLoadingTrackId = null;
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.updateStreamingListHtml();
+      }
+    }
+  }
+
   private findStreamingTrackById(id: string): StreamingTrackItem | null {
     if (!id) return null;
     const inResults = this.streamResults.find((t) => t.id === id);
     if (inResults) return inResults;
+    const inPl = this.streamActivePlaylist?.tracks.find((t) => t.id === id);
+    if (inPl) return inPl;
+    const inYtLiked = this.streamYtLikedTracks.find((t) => t.id === id);
+    if (inYtLiked) return inYtLiked;
+    const inLocalLiked = this.streaming.getLikedTracks().find((t) => t.id === id);
+    if (inLocalLiked) return inLocalLiked;
     return this.streaming.getRecentTracks().find((t) => t.id === id) ?? null;
   }
 
@@ -4602,16 +4984,34 @@ export class DjReleaseUI {
     }
   }
 
-  private toggleStreamAudition(track: StreamingTrackItem): void {
-    if (this.streamAuditionId === track.id) {
+  private async toggleStreamAudition(rawTrack: StreamingTrackItem): Promise<void> {
+    if (this.streamAuditionId === rawTrack.id) {
       this.stopStreamAudition();
       return;
     }
     this.stopStreamAudition();
+    this.streamAuditionId = rawTrack.id;
+    this.updateStreamingListHtml();
+
+    let track = rawTrack;
     if (!track.streamUrl) {
+      try {
+        track = await this.streaming.resolvePlayableStream(rawTrack);
+      } catch {
+        if (this.streamAuditionId === rawTrack.id) {
+          this.stopStreamAudition();
+          this.showToast(this.tr('streamErrorFetch'));
+        }
+        return;
+      }
+    }
+    if (this.streamAuditionId !== rawTrack.id) return;
+    if (!track.streamUrl) {
+      this.stopStreamAudition();
       this.showToast(this.tr('streamErrorFetch'));
       return;
     }
+
     const audio = new Audio(track.streamUrl);
     audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
@@ -4619,7 +5019,7 @@ export class DjReleaseUI {
     audio.addEventListener(
       'ended',
       () => {
-        if (this.streamAuditionId === track.id) {
+        if (this.streamAuditionId === rawTrack.id) {
           this.stopStreamAudition();
         }
       },
@@ -4628,7 +5028,7 @@ export class DjReleaseUI {
     audio.addEventListener(
       'error',
       () => {
-        if (this.streamAuditionId === track.id) {
+        if (this.streamAuditionId === rawTrack.id) {
           this.stopStreamAudition();
           this.showToast(this.tr('streamErrorFetch'));
         }
@@ -4636,10 +5036,8 @@ export class DjReleaseUI {
       { once: true }
     );
     this.streamAuditionAudio = audio;
-    this.streamAuditionId = track.id;
-    this.updateStreamingListHtml();
     void audio.play().catch(() => {
-      if (this.streamAuditionId === track.id) {
+      if (this.streamAuditionId === rawTrack.id) {
         this.stopStreamAudition();
         this.showToast(this.tr('streamErrorFetch'));
       }

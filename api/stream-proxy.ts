@@ -17,6 +17,10 @@ const ALLOWED_HOST_PATTERNS: readonly RegExp[] = [
   /^api-v2\.soundcloud\.com$/i,
   /^[a-z0-9-]+\.sndcdn\.com$/i,
   /^noembed\.com$/i,
+  /^(?:www\.|music\.)?youtube\.com$/i,
+  /^www\.googleapis\.com$/i,
+  /^i\.ytimg\.com$/i,
+  /^lh3\.googleusercontent\.com$/i,
 ];
 
 const MAX_PROXY_BYTES = 32 * 1024 * 1024;
