@@ -1765,12 +1765,13 @@ select {
 }
 
 .sc-stem-meter-fill {
-  width: 0%;
+  width: 100%;
   height: 100%;
   border-radius: 3px;
   background: linear-gradient(90deg, color-mix(in srgb, var(--stem-accent) 76%, #fff), var(--stem-accent));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--stem-accent) 45%, transparent);
-  transition: width 0.05s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 
 .sc-stem-controls {
@@ -5252,6 +5253,395 @@ select {
     display: none;
   }
 }
+
+/* ============================================================================
+ * ULTRA-MINIMALISM, 120 FPS GPU COMPOSITING & STREAMING HUB (PWA / VERCEL / iOS)
+ * Pure opaque geometry, crisp 0.5px hairlines & GPU layer isolation.
+ * ============================================================================ */
+
+.sc-deck-column,
+.sc-center-column,
+.sc-deck-wave-wrap,
+.sc-jog-shell,
+.sc-drawer-panel {
+  contain: layout style paint;
+}
+
+.sc-jog-canvas,
+.sc-deck-wave-canvas,
+.sc-xfader-glow,
+.sc-stem-meter-fill {
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Pure architectural minimalism — crisp 0.5px hairlines, zero noisy outer shadows */
+.sc-deck-column,
+.sc-center-column,
+.sc-topbar,
+.sc-dock-nav,
+.sc-drawer-panel,
+.sc-crate-item,
+.sc-sound-card,
+.sc-tune-profile-card {
+  box-shadow: none;
+}
+
+.sc-topbar,
+.sc-dock-nav,
+.sc-deck-wave-wrap,
+.sc-drawer-header,
+.sc-drawer-panel,
+.sc-crate-item {
+  border-width: 0.5px;
+}
+
+[data-skin="pure-white"] .sc-app,
+[data-skin="snow-mono"] .sc-app {
+  background: #ffffff;
+}
+
+[data-skin="pure-white"] .sc-topbar,
+[data-skin="pure-white"] .sc-dock-nav,
+[data-skin="pure-white"] .sc-drawer-panel,
+[data-skin="pure-white"] .sc-deck-column,
+[data-skin="pure-white"] .sc-center-column,
+[data-skin="snow-mono"] .sc-topbar,
+[data-skin="snow-mono"] .sc-dock-nav,
+[data-skin="snow-mono"] .sc-drawer-panel {
+  background: #ffffff;
+  border-color: #e5e5ea;
+}
+
+/* ---- Streaming Hub (Apple Music · Spotify · SoundCloud · YouTube Music) ---- */
+.sc-crate-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-well);
+  border: 0.5px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.sc-crate-tab {
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sc-crate-tab.is-active {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 0.5px solid var(--border);
+}
+
+.sc-stream-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.sc-stream-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-stream-pill.is-active {
+  background: var(--text-primary);
+  color: var(--bg-panel);
+  border-color: var(--text-primary);
+}
+
+.sc-stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sc-stream-search-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.sc-stream-search-row .sc-crate-search {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+}
+
+.sc-stream-go-btn,
+.sc-stream-acc-btn {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-well);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-stream-go-btn {
+  background: var(--accent-a);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.sc-stream-acc-btn.is-open {
+  background: var(--text-primary);
+  color: var(--bg-panel);
+}
+
+.sc-stream-genres {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 5px;
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+  scrollbar-width: none;
+}
+
+.sc-stream-genres::-webkit-scrollbar {
+  display: none;
+}
+
+.sc-stream-genre-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-stream-genre-chip:active {
+  transform: scale(0.97);
+}
+
+.sc-stream-accounts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-well);
+}
+
+.sc-stream-acc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sc-stream-acc-field label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.sc-stream-acc-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  box-sizing: border-box;
+}
+
+.sc-stream-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-stream-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 0.5px solid var(--border);
+  background: var(--bg-panel);
+  contain: layout style;
+}
+
+.sc-stream-item.is-loading {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.sc-stream-art-wrap {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg-well);
+  border: 0.5px solid var(--border);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-stream-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sc-stream-art-fallback {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.sc-stream-audition-btn {
+  position: absolute;
+  inset: 0;
+  border: none;
+  background: rgba(10, 10, 12, 0.42);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.88;
+}
+
+.sc-stream-audition-btn.is-playing {
+  background: rgba(250, 36, 60, 0.82);
+  opacity: 1;
+}
+
+.sc-stream-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sc-stream-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-stream-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-stream-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.sc-stream-format-tag {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 0.5px solid var(--border);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.sc-stream-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sc-stream-actions .sc-tiny-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+}
+
+.sc-stream-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  padding: 10px 4px;
+}
+
+.sc-stream-error {
+  font-size: 11px;
+  color: #ff453a;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 0.5px solid rgba(255, 69, 58, 0.35);
+  background: rgba(255, 69, 58, 0.08);
+  margin-bottom: 8px;
+}
+
 
 
 

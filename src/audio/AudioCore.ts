@@ -49,6 +49,7 @@ import {
 } from './LiveSetRecorder';
 import type { RecorderBitDepth } from './dsp/wavRecorderFormat';
 import { WavBufferPool, type WavPoolStats } from './WavBufferPool';
+import { wasmDspKernel } from './wasm/WasmDspKernel';
 
 type WebkitAudioContextCtor = typeof AudioContext;
 
@@ -556,6 +557,8 @@ export class AudioCore {
       this.bindAudioContextStateHandler(ctx);
 
       await this.buildAudioGraph(ctx);
+
+      void wasmDspKernel.warmUp();
 
       await this.resumeIfSuspended();
       this.fireSilentIosUnlockKick(ctx);

@@ -48,6 +48,7 @@ import {
 } from './dsp/wsolaPitchCore';
 import wsolaWorkletUrl from './worklets/wsolaKeyLock.worklet.ts?worker&url';
 import { buildCrossfadedLoopBuffer } from '../automix/SafetyPhraseLoop';
+import { wasmDspKernel } from './wasm/WasmDspKernel';
 
 const CROSSOVER_LOW_MID_HZ = ISOLATOR_CROSSOVER_LOW_MID_HZ;
 const CROSSOVER_MID_HIGH_HZ = ISOLATOR_CROSSOVER_MID_HIGH_HZ;
@@ -796,11 +797,7 @@ export class DeckAudioChannel {
           : this.revScratchChunk.subarray(0, maxWinSamples);
       for (let c = 0; c < chCount; c++) {
         buf.copyFromChannel(chunk, c, startSample);
-        for (let l = 0, r = maxWinSamples - 1; l < r; l++, r--) {
-          const tmp = chunk[l];
-          chunk[l] = chunk[r];
-          chunk[r] = tmp;
-        }
+        wasmDspKernel.reverseFloat32InPlace(chunk, maxWinSamples);
         this.revScratchBuf.copyToChannel(chunk, c, 0);
       }
     } else {

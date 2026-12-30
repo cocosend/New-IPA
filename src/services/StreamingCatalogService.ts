@@ -1,0 +1,808 @@
+/**
+ * ARTSS DJ CREATOR — Unified Streaming Catalog Service
+ *
+ * Integrates Apple Music, Spotify, SoundCloud, YouTube Music, and Direct HTTPS Audio Streams
+ * directly into the DJ Crate & Live Set pipeline with:
+ * - Zero hardcoded API secrets (user-provided OAuth / Client ID / Custom Endpoint stored locally)
+ * - Out-of-the-box live search + playable AAC/M4A previews via Apple Music / iTunes Search API
+ * - Instant URL resolution for Spotify, Apple Music, SoundCloud, YouTube Music, and Direct Audio links
+ * - Native iOS Capacitor HTTPS proxy (`ArtssStreamingProxy`) eliminating WKWebView CORS failures
+ * - Strict bounded download ceiling (<= 32 MB on iOS) to protect WebKit Jetsam memory budgets
+ */
+
+export type StreamingProviderId =
+  | 'apple_music'
+  | 'spotify'
+  | 'soundcloud'
+  | 'youtube_music';
+
+export type StreamingFilterId = 'all' | StreamingProviderId;
+
+export interface StreamingTrackItem {
+  readonly id: string;
+  readonly provider: StreamingProviderId;
+  readonly title: string;
+  readonly artist: string;
+  readonly album: string;
+  readonly durationSec: number;
+  readonly artworkUrl: string | null;
+  readonly streamUrl: string | null;
+  readonly externalUrl: string | null;
+  readonly genre: string | null;
+  readonly isPreview: boolean;
+  readonly format: string;
+}
+
+export interface StreamingConnectionsConfig {
+  appleMusicToken: string;
+  spotifyAccessToken: string;
+  soundcloudClientId: string;
+  youtubeStreamEndpoint: string;
+}
+
+export interface StreamingProviderMeta {
+  readonly id: StreamingProviderId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly accentHex: string;
+  readonly hintRu: string;
+  readonly hintEn: string;
+}
+
+export const STREAMING_PROVIDERS: readonly StreamingProviderMeta[] = [
+  {
+    id: 'apple_music',
+    label: 'Apple Music',
+    shortLabel: 'APPLE',
+    accentHex: '#FA243C',
+    hintRu: 'Поиск каталога, ссылки music.apple.com и мгновенные AAC-потоки',
+    hintEn: 'Live catalog search, music.apple.com links & instant AAC streams',
+  },
+  {
+    id: 'spotify',
+    label: 'Spotify',
+    shortLabel: 'SPOTIFY',
+    accentHex: '#1DB954',
+    hintRu: 'OAuth-токен или вставка ссылки open.spotify.com/track/...',
+    hintEn: 'OAuth token or paste any open.spotify.com/track/... link',
+  },
+  {
+    id: 'soundcloud',
+    label: 'SoundCloud',
+    shortLabel: 'SC',
+    accentHex: '#FF5500',
+    hintRu: 'Client ID или вставка ссылки soundcloud.com/...',
+    hintEn: 'Client ID or paste any soundcloud.com/... track link',
+  },
+  {
+    id: 'youtube_music',
+    label: 'YouTube Music',
+    shortLabel: 'YT MUSIC',
+    accentHex: '#FF0033',
+    hintRu: 'Ссылки music.youtube.com / youtu.be и поиск треков',
+    hintEn: 'music.youtube.com / youtu.be links & instant track search',
+  },
+];
+
+export const STREAMING_GENRE_PRESETS: readonly { readonly id: string; readonly label: string; readonly query: string }[] = [
+  { id: 'house', label: 'HOUSE', query: 'deep house club mix' },
+  { id: 'techno', label: 'TECHNO', query: 'melodic techno peak time' },
+  { id: 'afro', label: 'AFRO', query: 'afro house keinemusik' },
+  { id: 'dnb', label: 'D&B', query: 'drum and bass liquid' },
+  { id: 'hiphop', label: 'HIP-HOP', query: 'hip hop club instrumental' },
+  { id: 'trance', label: 'TRANCE', query: 'progressive trance club' },
+];
+
+interface NativeStreamingProxyPlugin {
+  fetchJson(opts: {
+    url: string;
+    headers?: Record<string, string>;
+  }): Promise<{ status: number; body: string }>;
+  fetchAudioBase64(opts: {
+    url: string;
+    headers?: Record<string, string>;
+    maxBytes?: number;
+  }): Promise<{ status: number; mimeType: string; dataBase64: string }>;
+}
+
+interface CapacitorWindowLike {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      ArtssStreamingProxy?: NativeStreamingProxyPlugin;
+    };
+  };
+}
+
+const CONNECTIONS_STORAGE_KEY = 'artss_streaming_connections_v1';
+const RECENT_STORAGE_KEY = 'artss_streaming_recent_v1';
+const MAX_RECENT_ITEMS = 16;
+const MAX_IOS_AUDIO_BYTES = 32 * 1024 * 1024;
+const MAX_DESKTOP_AUDIO_BYTES = 64 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 14000;
+
+function getNativeProxy(): NativeStreamingProxyPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as CapacitorWindowLike).Capacitor;
+  const plugin = cap?.Plugins?.ArtssStreamingProxy;
+  if (plugin && typeof plugin.fetchJson === 'function' && typeof plugin.fetchAudioBase64 === 'function') {
+    return plugin;
+  }
+  return null;
+}
+
+function isIosRuntime(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1)
+  );
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(b64);
+  const len = bin.length;
+  const buf = new ArrayBuffer(len);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < len; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function sanitizeFilename(raw: string): string {
+  return raw
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 88) || 'stream-track';
+}
+
+function extFromMimeOrUrl(mime: string, url: string): string {
+  const lowerMime = mime.toLowerCase();
+  if (lowerMime.includes('wav')) return 'wav';
+  if (lowerMime.includes('flac')) return 'flac';
+  if (lowerMime.includes('mpeg') || lowerMime.includes('mp3')) return 'mp3';
+  if (lowerMime.includes('ogg')) return 'ogg';
+  if (lowerMime.includes('mp4') || lowerMime.includes('aac') || lowerMime.includes('m4a')) return 'm4a';
+  const match = /\.(wav|mp3|m4a|aac|flac|ogg)(?:$|\?)/i.exec(url);
+  return match ? match[1].toLowerCase() : 'm4a';
+}
+
+function canUseVercelStreamProxy(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = window.location?.protocol ?? '';
+  return proto === 'https:' || proto === 'http:';
+}
+
+function buildVercelProxyUrl(targetUrl: string): string {
+  return `/api/stream-proxy?url=${encodeURIComponent(targetUrl)}`;
+}
+
+async function fetchJsonCrossPlatform(
+  url: string,
+  headers?: Record<string, string>,
+  signal?: AbortSignal
+): Promise<unknown> {
+  if (!isSafeHttpsUrl(url)) {
+    throw new Error('Only HTTPS streaming URLs are supported');
+  }
+
+  const nativeProxy = getNativeProxy();
+  if (nativeProxy) {
+    const res = await nativeProxy.fetchJson({ url, headers });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return JSON.parse(res.body) as unknown;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return (await res.json()) as unknown;
+    } catch (directErr) {
+      if (!canUseVercelStreamProxy() || controller.signal.aborted) {
+        throw directErr;
+      }
+      const proxyHeaders: Record<string, string> = {};
+      if (headers?.Authorization) {
+        proxyHeaders['X-Stream-Auth'] = headers.Authorization;
+      }
+      const proxyRes = await fetch(buildVercelProxyUrl(url), {
+        method: 'GET',
+        headers: proxyHeaders,
+        signal: controller.signal,
+      });
+      if (!proxyRes.ok) {
+        throw new Error(`HTTP ${proxyRes.status}`);
+      }
+      return (await proxyRes.json()) as unknown;
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+interface ItunesResultRow {
+  trackId?: number;
+  trackName?: string;
+  artistName?: string;
+  collectionName?: string;
+  trackTimeMillis?: number;
+  artworkUrl100?: string;
+  previewUrl?: string;
+  trackViewUrl?: string;
+  primaryGenreName?: string;
+}
+
+interface ItunesResponse {
+  results?: ItunesResultRow[];
+}
+
+interface SpotifyTrackRow {
+  id?: string;
+  name?: string;
+  duration_ms?: number;
+  preview_url?: string | null;
+  external_urls?: { spotify?: string };
+  artists?: Array<{ name?: string }>;
+  album?: {
+    name?: string;
+    images?: Array<{ url?: string }>;
+  };
+}
+
+interface SpotifySearchResponse {
+  tracks?: {
+    items?: SpotifyTrackRow[];
+  };
+}
+
+interface SoundCloudTrackRow {
+  id?: number;
+  title?: string;
+  duration?: number;
+  artwork_url?: string | null;
+  permalink_url?: string;
+  genre?: string | null;
+  user?: { username?: string };
+  media?: {
+    transcodings?: Array<{
+      url?: string;
+      format?: { protocol?: string; mime_type?: string };
+    }>;
+  };
+}
+
+interface SoundCloudSearchResponse {
+  collection?: SoundCloudTrackRow[];
+}
+
+interface OEmbedResponse {
+  title?: string;
+  author_name?: string;
+  thumbnail_url?: string;
+}
+
+function mapItunesRow(
+  row: ItunesResultRow,
+  providerOverride: StreamingProviderId = 'apple_music',
+  externalOverride?: string | null
+): StreamingTrackItem | null {
+  const title = (row.trackName ?? '').trim();
+  const artist = (row.artistName ?? '').trim();
+  const streamUrl = (row.previewUrl ?? '').trim();
+  if (!title || !streamUrl || !isSafeHttpsUrl(streamUrl)) return null;
+  const artRaw = (row.artworkUrl100 ?? '').trim();
+  const artworkUrl = artRaw ? artRaw.replace(/100x100bb/i, '300x300bb') : null;
+  return {
+    id: `${providerOverride}:${row.trackId ?? `${artist}:${title}`}`,
+    provider: providerOverride,
+    title,
+    artist: artist || 'Unknown Artist',
+    album: (row.collectionName ?? '').trim(),
+    durationSec: row.trackTimeMillis ? Math.max(1, Math.round(row.trackTimeMillis / 1000)) : 30,
+    artworkUrl,
+    streamUrl,
+    externalUrl: externalOverride ?? row.trackViewUrl ?? null,
+    genre: row.primaryGenreName ?? null,
+    isPreview: true,
+    format: 'AAC',
+  };
+}
+
+export function detectProviderFromUrl(raw: string): StreamingProviderId | 'direct_audio' | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^spotify:track:/i.test(trimmed)) return 'spotify';
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    if (host.includes('music.apple.com') || host.includes('itunes.apple.com')) return 'apple_music';
+    if (host.includes('spotify.com')) return 'spotify';
+    if (host.includes('soundcloud.com') || host.includes('snd.sc')) return 'soundcloud';
+    if (host.includes('youtube.com') || host.includes('youtu.be')) return 'youtube_music';
+    if (/\.(mp3|m4a|wav|aac|flac|ogg)(?:$|\?)/i.test(u.pathname + u.search)) return 'direct_audio';
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export class StreamingCatalogService {
+  private connections: StreamingConnectionsConfig;
+  private recentTracks: StreamingTrackItem[] = [];
+  private searchCache = new Map<string, StreamingTrackItem[]>();
+
+  constructor() {
+    this.connections = this.loadConnections();
+    this.recentTracks = this.loadRecent();
+  }
+
+  public getConnections(): Readonly<StreamingConnectionsConfig> {
+    return { ...this.connections };
+  }
+
+  public isProviderConnected(provider: StreamingProviderId): boolean {
+    switch (provider) {
+      case 'apple_music':
+        return true; // Apple Music catalog search works out-of-the-box + optional MusicKit token
+      case 'spotify':
+        return this.connections.spotifyAccessToken.trim().length > 10;
+      case 'soundcloud':
+        return this.connections.soundcloudClientId.trim().length > 6;
+      case 'youtube_music':
+        return this.connections.youtubeStreamEndpoint.trim().length > 8;
+    }
+  }
+
+  public saveConnections(next: Partial<StreamingConnectionsConfig>): void {
+    this.connections = {
+      appleMusicToken: (next.appleMusicToken ?? this.connections.appleMusicToken).trim(),
+      spotifyAccessToken: (next.spotifyAccessToken ?? this.connections.spotifyAccessToken).trim(),
+      soundcloudClientId: (next.soundcloudClientId ?? this.connections.soundcloudClientId).trim(),
+      youtubeStreamEndpoint: (next.youtubeStreamEndpoint ?? this.connections.youtubeStreamEndpoint).trim(),
+    };
+    this.searchCache.clear();
+    try {
+      localStorage.setItem(CONNECTIONS_STORAGE_KEY, JSON.stringify(this.connections));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  public getRecentTracks(): readonly StreamingTrackItem[] {
+    return this.recentTracks;
+  }
+
+  public recordRecentTrack(track: StreamingTrackItem): void {
+    const filtered = this.recentTracks.filter((item) => item.id !== track.id);
+    filtered.unshift(track);
+    this.recentTracks = filtered.slice(0, MAX_RECENT_ITEMS);
+    try {
+      localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(this.recentTracks));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  public async search(
+    rawQuery: string,
+    filter: StreamingFilterId = 'all',
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem[]> {
+    const query = rawQuery.trim();
+    if (!query) return [];
+
+    // 1. Direct URL or Spotify URI detection -> resolve exact track immediately
+    const detected = detectProviderFromUrl(query);
+    if (detected) {
+      const resolved = await this.resolveUrl(query, detected, signal);
+      return resolved ? [resolved] : [];
+    }
+
+    const cacheKey = `${filter}:${query.toLowerCase()}`;
+    const cached = this.searchCache.get(cacheKey);
+    if (cached) return cached;
+
+    let results: StreamingTrackItem[] = [];
+
+    if (filter === 'spotify' && this.connections.spotifyAccessToken.length > 10) {
+      results = await this.searchSpotifyApi(query, signal);
+    } else if (filter === 'soundcloud' && this.connections.soundcloudClientId.length > 6) {
+      results = await this.searchSoundCloudApi(query, signal);
+    }
+
+    // Primary / cross-matched catalog search via Apple Music / iTunes API (works out-of-the-box with playable AAC)
+    if (results.length === 0) {
+      const providerTag: StreamingProviderId = filter === 'all' ? 'apple_music' : filter;
+      results = await this.searchAppleCatalog(query, providerTag, 20, signal);
+    }
+
+    if (this.searchCache.size > 24) {
+      const firstKey = this.searchCache.keys().next().value as string | undefined;
+      if (firstKey) this.searchCache.delete(firstKey);
+    }
+    this.searchCache.set(cacheKey, results);
+    return results;
+  }
+
+  public async resolveUrl(
+    rawUrl: string,
+    kind: StreamingProviderId | 'direct_audio',
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem | null> {
+    const trimmed = rawUrl.trim();
+    if (kind === 'direct_audio') {
+      if (!isSafeHttpsUrl(trimmed)) return null;
+      const u = new URL(trimmed);
+      const leaf = decodeURIComponent(u.pathname.split('/').pop() || 'Direct Stream');
+      const title = leaf.replace(/\.[^/.]+$/, '') || 'Direct Stream';
+      return {
+        id: `direct:${trimmed}`,
+        provider: 'apple_music',
+        title,
+        artist: u.hostname,
+        album: 'Direct HTTPS Stream',
+        durationSec: 0,
+        artworkUrl: null,
+        streamUrl: trimmed,
+        externalUrl: trimmed,
+        genre: 'STREAM',
+        isPreview: false,
+        format: extFromMimeOrUrl('', trimmed).toUpperCase(),
+      };
+    }
+
+    if (kind === 'apple_music') {
+      const idMatch = /[?&]i=(\d+)|\/(\d{6,})(?:$|\?)/.exec(trimmed);
+      if (idMatch) {
+        const trackId = idMatch[1] || idMatch[2];
+        const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(trackId)}&entity=song`;
+        try {
+          const data = (await fetchJsonCrossPlatform(lookupUrl, undefined, signal)) as ItunesResponse;
+          const first = (data.results ?? [])
+            .map((r) => mapItunesRow(r, 'apple_music', trimmed))
+            .find((x): x is StreamingTrackItem => x !== null);
+          if (first) return first;
+        } catch {
+          // fall through to slug search
+        }
+      }
+      const slug = trimmed.split('/').filter(Boolean).pop()?.replace(/[-_]+/g, ' ') ?? '';
+      if (slug) {
+        const hits = await this.searchAppleCatalog(slug, 'apple_music', 5, signal);
+        return hits[0] ?? null;
+      }
+      return null;
+    }
+
+    if (kind === 'spotify') {
+      const normalized = /^spotify:track:([A-Za-z0-9]+)/i.test(trimmed)
+        ? `https://open.spotify.com/track/${trimmed.split(':')[2]}`
+        : trimmed;
+      const oembedUrl = `https://open.spotify.com/oembed?url=${encodeURIComponent(normalized)}`;
+      const meta = (await fetchJsonCrossPlatform(oembedUrl, undefined, signal)) as OEmbedResponse;
+      const titleText = (meta.title ?? '').trim();
+      const authorText = (meta.author_name ?? '').trim();
+      const searchStr = `${titleText} ${authorText}`.trim();
+      if (!searchStr) return null;
+      const matched = await this.searchAppleCatalog(searchStr, 'spotify', 5, signal);
+      if (matched[0]) {
+        return {
+          ...matched[0],
+          provider: 'spotify',
+          artworkUrl: meta.thumbnail_url ?? matched[0].artworkUrl,
+          externalUrl: normalized,
+        };
+      }
+      return null;
+    }
+
+    if (kind === 'soundcloud') {
+      const oembedUrl = `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(trimmed)}`;
+      const meta = (await fetchJsonCrossPlatform(oembedUrl, undefined, signal)) as OEmbedResponse;
+      const rawTitle = (meta.title ?? '').replace(/\s+by\s+.+$/i, '').trim();
+      const authorText = (meta.author_name ?? '').trim();
+      const searchStr = `${rawTitle} ${authorText}`.trim();
+      if (!searchStr) return null;
+      const matched = await this.searchAppleCatalog(searchStr, 'soundcloud', 5, signal);
+      if (matched[0]) {
+        return {
+          ...matched[0],
+          provider: 'soundcloud',
+          artworkUrl: meta.thumbnail_url ?? matched[0].artworkUrl,
+          externalUrl: trimmed,
+        };
+      }
+      return null;
+    }
+
+    if (kind === 'youtube_music') {
+      // Optional user-configured audio stream endpoint (e.g. self-hosted Piped/Invidious audio proxy)
+      const videoIdMatch = /(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/.exec(trimmed);
+      const customBase = this.connections.youtubeStreamEndpoint.trim().replace(/\/+$/, '');
+      const oembedUrl = `https://noembed.com/embed?url=${encodeURIComponent(trimmed)}`;
+      let titleText = '';
+      let authorText = '';
+      let thumb: string | null = null;
+      try {
+        const meta = (await fetchJsonCrossPlatform(oembedUrl, undefined, signal)) as OEmbedResponse;
+        titleText = (meta.title ?? '').replace(/\s*[\[(](official|audio|music\s+video|lyrics|hd|4k)[^\])]*[\])]/gi, '').trim();
+        authorText = (meta.author_name ?? '').replace(/\s*-\s*Topic$/i, '').trim();
+        thumb = meta.thumbnail_url ?? null;
+      } catch {
+        // ignore oembed failure
+      }
+
+      if (videoIdMatch && customBase && isSafeHttpsUrl(customBase)) {
+        const directUrl = `${customBase}/streams/${encodeURIComponent(videoIdMatch[1])}`;
+        return {
+          id: `youtube_music:${videoIdMatch[1]}`,
+          provider: 'youtube_music',
+          title: titleText || `YouTube Music (${videoIdMatch[1]})`,
+          artist: authorText || 'YouTube Music',
+          album: 'Custom Stream Endpoint',
+          durationSec: 0,
+          artworkUrl: thumb,
+          streamUrl: directUrl,
+          externalUrl: trimmed,
+          genre: 'STREAM',
+          isPreview: false,
+          format: 'M4A',
+        };
+      }
+
+      const searchStr = `${titleText} ${authorText}`.trim();
+      if (!searchStr) return null;
+      const matched = await this.searchAppleCatalog(searchStr, 'youtube_music', 5, signal);
+      if (matched[0]) {
+        return {
+          ...matched[0],
+          provider: 'youtube_music',
+          artworkUrl: thumb ?? matched[0].artworkUrl,
+          externalUrl: trimmed,
+        };
+      }
+      return null;
+    }
+
+    return null;
+  }
+
+  public async fetchTrackAsAudioFile(
+    track: StreamingTrackItem,
+    signal?: AbortSignal
+  ): Promise<{ file: File; artworkUrl: string | null }> {
+    const streamUrl = track.streamUrl?.trim() ?? '';
+    if (!streamUrl || !isSafeHttpsUrl(streamUrl)) {
+      throw new Error('Playable HTTPS audio stream unavailable for this track');
+    }
+
+    const maxBytes = isIosRuntime() ? MAX_IOS_AUDIO_BYTES : MAX_DESKTOP_AUDIO_BYTES;
+    const baseName = sanitizeFilename(`${track.artist} - ${track.title}`);
+    const nativeProxy = getNativeProxy();
+
+    if (nativeProxy) {
+      const res = await nativeProxy.fetchAudioBase64({
+        url: streamUrl,
+        maxBytes,
+      });
+      if (res.status < 200 || res.status >= 300 || !res.dataBase64) {
+        throw new Error(`Stream download failed (HTTP ${res.status})`);
+      }
+      const bytes = decodeBase64ToBytes(res.dataBase64);
+      const mime = res.mimeType || 'audio/mp4';
+      const ext = extFromMimeOrUrl(mime, streamUrl);
+      const file = new File([bytes], `${baseName}.${ext}`, { type: mime });
+      this.recordRecentTrack(track);
+      return { file, artworkUrl: track.artworkUrl };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      let res: Response;
+      try {
+        res = await fetch(streamUrl, { signal: controller.signal });
+        if (!res.ok) {
+          throw new Error(`Stream download failed (HTTP ${res.status})`);
+        }
+      } catch (directErr) {
+        if (!canUseVercelStreamProxy() || controller.signal.aborted) {
+          throw directErr;
+        }
+        res = await fetch(buildVercelProxyUrl(streamUrl), { signal: controller.signal });
+        if (!res.ok) {
+          throw new Error(`Stream download failed (HTTP ${res.status})`);
+        }
+      }
+      const contentLen = Number.parseInt(res.headers.get('content-length') ?? '0', 10);
+      if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+        throw new Error(`Stream exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MB mobile memory safety cap`);
+      }
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength > maxBytes) {
+        throw new Error(`Stream exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MB mobile memory safety cap`);
+      }
+      const mime = res.headers.get('content-type') || 'audio/mp4';
+      const ext = extFromMimeOrUrl(mime, streamUrl);
+      const file = new File([arr], `${baseName}.${ext}`, { type: mime });
+      this.recordRecentTrack(track);
+      return { file, artworkUrl: track.artworkUrl };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  private async searchAppleCatalog(
+    query: string,
+    providerTag: StreamingProviderId,
+    limit: number,
+    signal?: AbortSignal
+  ): Promise<StreamingTrackItem[]> {
+    const url =
+      `https://itunes.apple.com/search?media=music&entity=song&limit=${Math.min(30, Math.max(1, limit))}` +
+      `&term=${encodeURIComponent(query)}`;
+    const data = (await fetchJsonCrossPlatform(url, undefined, signal)) as ItunesResponse;
+    const out: StreamingTrackItem[] = [];
+    for (const row of data.results ?? []) {
+      const mapped = mapItunesRow(row, providerTag);
+      if (mapped) out.push(mapped);
+    }
+    return out;
+  }
+
+  private async searchSpotifyApi(query: string, signal?: AbortSignal): Promise<StreamingTrackItem[]> {
+    const token = this.connections.spotifyAccessToken.trim();
+    if (!token) return [];
+    const url = `https://api.spotify.com/v1/search?type=track&limit=18&q=${encodeURIComponent(query)}`;
+    try {
+      const data = (await fetchJsonCrossPlatform(
+        url,
+        { Authorization: `Bearer ${token}` },
+        signal
+      )) as SpotifySearchResponse;
+      const items = data.tracks?.items ?? [];
+      const out: StreamingTrackItem[] = [];
+      for (const row of items) {
+        const title = (row.name ?? '').trim();
+        const artist = (row.artists ?? [])
+          .map((a) => a.name ?? '')
+          .filter(Boolean)
+          .join(', ');
+        const preview = (row.preview_url ?? '').trim();
+        if (!title || !preview || !isSafeHttpsUrl(preview)) continue;
+        out.push({
+          id: `spotify:${row.id ?? title}`,
+          provider: 'spotify',
+          title,
+          artist: artist || 'Spotify Artist',
+          album: row.album?.name ?? '',
+          durationSec: row.duration_ms ? Math.max(1, Math.round(row.duration_ms / 1000)) : 30,
+          artworkUrl: row.album?.images?.[1]?.url ?? row.album?.images?.[0]?.url ?? null,
+          streamUrl: preview,
+          externalUrl: row.external_urls?.spotify ?? null,
+          genre: null,
+          isPreview: true,
+          format: 'MP3',
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private async searchSoundCloudApi(query: string, signal?: AbortSignal): Promise<StreamingTrackItem[]> {
+    const clientId = this.connections.soundcloudClientId.trim();
+    if (!clientId) return [];
+    const url =
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&limit=16` +
+      `&client_id=${encodeURIComponent(clientId)}`;
+    try {
+      const data = (await fetchJsonCrossPlatform(url, undefined, signal)) as SoundCloudSearchResponse;
+      const out: StreamingTrackItem[] = [];
+      for (const row of data.collection ?? []) {
+        const title = (row.title ?? '').trim();
+        const progressive = row.media?.transcodings?.find(
+          (t) => t.format?.protocol === 'progressive' && t.url && isSafeHttpsUrl(t.url)
+        );
+        if (!title || !progressive?.url) continue;
+        const streamEndpoint = `${progressive.url}?client_id=${encodeURIComponent(clientId)}`;
+        try {
+          const resolved = (await fetchJsonCrossPlatform(streamEndpoint, undefined, signal)) as {
+            url?: string;
+          };
+          if (!resolved.url || !isSafeHttpsUrl(resolved.url)) continue;
+          out.push({
+            id: `soundcloud:${row.id ?? title}`,
+            provider: 'soundcloud',
+            title,
+            artist: row.user?.username ?? 'SoundCloud Artist',
+            album: 'SoundCloud',
+            durationSec: row.duration ? Math.max(1, Math.round(row.duration / 1000)) : 0,
+            artworkUrl: row.artwork_url ? row.artwork_url.replace('-large', '-t300x300') : null,
+            streamUrl: resolved.url,
+            externalUrl: row.permalink_url ?? null,
+            genre: row.genre ?? null,
+            isPreview: false,
+            format: 'MP3',
+          });
+        } catch {
+          // skip tracks that cannot resolve progressive stream
+        }
+        if (out.length >= 10) break;
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private loadConnections(): StreamingConnectionsConfig {
+    try {
+      const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StreamingConnectionsConfig>;
+        return {
+          appleMusicToken: typeof parsed.appleMusicToken === 'string' ? parsed.appleMusicToken : '',
+          spotifyAccessToken: typeof parsed.spotifyAccessToken === 'string' ? parsed.spotifyAccessToken : '',
+          soundcloudClientId: typeof parsed.soundcloudClientId === 'string' ? parsed.soundcloudClientId : '',
+          youtubeStreamEndpoint:
+            typeof parsed.youtubeStreamEndpoint === 'string' ? parsed.youtubeStreamEndpoint : '',
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      appleMusicToken: '',
+      spotifyAccessToken: '',
+      soundcloudClientId: '',
+      youtubeStreamEndpoint: '',
+    };
+  }
+
+  private loadRecent(): StreamingTrackItem[] {
+    try {
+      const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          return (parsed as StreamingTrackItem[]).slice(0, MAX_RECENT_ITEMS);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  }
+}

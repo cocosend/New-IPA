@@ -57,7 +57,7 @@ export class PerformanceGuard {
 
   /**
    * Step 8 Hard DPR Caps:
-   * - ultra: <= 2.0 (1.75 on mobile/iOS to avoid 3x Retina GPU overdraw)
+   * - ultra: <= 2.0 (crisp 2x Retina across desktop & iPhone ProMotion)
    * - balanced: <= 1.5
    * - eco: <= 1.0
    */
@@ -68,7 +68,7 @@ export class PerformanceGuard {
     if (this.currentTier === 'balanced') {
       return 1.5;
     }
-    return this.isMobileDevice ? 1.75 : 2.0;
+    return 2.0;
   }
 
   public get activeDpr(): number {

@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|skins/|manifest\\.webmanifest|sw\\.js|workbox-|favicon|icon-|apple-touch-icon).*)",
+      "source": "/((?!api/|assets/|skins/|wasm/|manifest\\.webmanifest|sw\\.js|workbox-|favicon|icon-|apple-touch-icon).*)",
       "destination": "/index.html"
     }
   ],
@@ -19,6 +19,13 @@
     {
       "source": "/skins/(.*)",
       "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/wasm/(.*\\.wasm)",
+      "headers": [
+        { "key": "Content-Type", "value": "application/wasm" },
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
     }

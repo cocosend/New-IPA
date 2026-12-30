@@ -629,16 +629,25 @@ export class DeckRgbWaveformRenderer {
       ctx.fillRect(cx - 0.5, 5, 1, h - 5);
     }
 
-    // 5. Razor Playhead Needle
-    if (performanceGuard.enableBloom && deck.isPlaying) {
-      ctx.fillStyle = this.deckId === 'A' ? 'rgba(94, 92, 255, 0.28)' : 'rgba(14, 224, 188, 0.28)';
-      ctx.fillRect(playX - 3, 0, 6, h);
+    // 5. High-Precision Razor Playhead Needle + Subtle Luminous Studio Halo
+    if (performanceGuard.enableBloom) {
+      const haloColor =
+        this.deckId === 'A'
+          ? deck.isPlaying
+            ? 'rgba(0, 180, 255, 0.30)'
+            : 'rgba(0, 180, 255, 0.14)'
+          : deck.isPlaying
+            ? 'rgba(255, 118, 42, 0.30)'
+            : 'rgba(255, 118, 42, 0.14)';
+      ctx.fillStyle = haloColor;
+      ctx.fillRect(playX - 4, 0, 8, h);
     }
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(playX - 0.75, 0, 1.5, h);
-    // Tiny playhead diamond cap
-    ctx.fillStyle = this.deckId === 'A' ? '#FF5247' : '#0EE0BC';
-    ctx.fillRect(playX - 2.5, 0, 5, 2.5);
+    // Crisp top & bottom laser needle caps
+    ctx.fillStyle = this.deckId === 'A' ? '#38BDF8' : '#FF7A2F';
+    ctx.fillRect(playX - 3, 0, 6, 2.5);
+    ctx.fillRect(playX - 2, h - 2, 4, 2);
 
     ctx.restore();
   }

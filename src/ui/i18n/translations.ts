@@ -234,6 +234,24 @@ export interface TranslationDict {
   readonly toastSkinReset: string;
   readonly toastHapticsOn: string;
   readonly toastHapticsOff: string;
+  readonly crateTabLocal: string;
+  readonly crateTabStreaming: string;
+  readonly streamSearchPlaceholder: string;
+  readonly streamAll: string;
+  readonly streamAccountsBtn: string;
+  readonly streamAccountsTitle: string;
+  readonly streamAccountsSaved: string;
+  readonly streamSearching: string;
+  readonly streamEmptyHint: string;
+  readonly streamNoResults: string;
+  readonly streamRecentTitle: string;
+  readonly streamLoadingDeck: string;
+  readonly streamLoadedDeck: string;
+  readonly streamAddedQueue: string;
+  readonly streamErrorFetch: string;
+  readonly streamPreviewTag: string;
+  readonly streamFullTag: string;
+  readonly streamSaveKeys: string;
 }
 
 export type TranslationKey = keyof TranslationDict;
@@ -466,6 +484,24 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     toastSkinReset: 'Skin reset',
     toastHapticsOn: 'Haptics: ON',
     toastHapticsOff: 'Haptics: OFF',
+    crateTabLocal: 'LOCAL',
+    crateTabStreaming: 'STREAMING',
+    streamSearchPlaceholder: 'Search track or paste Spotify / Apple / SC / YT link…',
+    streamAll: 'ALL',
+    streamAccountsBtn: 'ACCOUNTS',
+    streamAccountsTitle: 'STREAMING CONNECTIONS (OPTIONAL)',
+    streamAccountsSaved: 'Streaming credentials saved',
+    streamSearching: 'Searching catalog…',
+    streamEmptyHint: 'Pick a genre, search any track, or paste a Spotify / Apple Music / SoundCloud / YouTube Music URL.',
+    streamNoResults: 'No playable stream found — try another query or paste a direct link.',
+    streamRecentTitle: 'RECENT STREAMS',
+    streamLoadingDeck: 'Streaming → Deck',
+    streamLoadedDeck: 'Loaded from stream → Deck',
+    streamAddedQueue: 'Added stream to Live Set',
+    streamErrorFetch: 'Stream unavailable — try another track',
+    streamPreviewTag: '30S',
+    streamFullTag: 'FULL',
+    streamSaveKeys: 'SAVE CONNECTIONS',
   },
   ru: {
     langLabel: 'Язык',
@@ -694,6 +730,24 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     toastSkinReset: 'Скин сброшен',
     toastHapticsOn: 'Виброотклик: ВКЛ',
     toastHapticsOff: 'Виброотклик: ВЫКЛ',
+    crateTabLocal: 'ФАЙЛЫ',
+    crateTabStreaming: 'СТРИМИНГ',
+    streamSearchPlaceholder: 'Поиск трека или ссылка Spotify / Apple / SC / YT…',
+    streamAll: 'ВСЕ',
+    streamAccountsBtn: 'АККАУНТЫ',
+    streamAccountsTitle: 'ПОДКЛЮЧЕНИЕ СЕРВИСОВ (ОПЦИОНАЛЬНО)',
+    streamAccountsSaved: 'Настройки стриминга сохранены',
+    streamSearching: 'Поиск в каталоге…',
+    streamEmptyHint: 'Выберите жанр, введите название трека или вставьте ссылку из Apple Music, Spotify, SoundCloud, YouTube Music.',
+    streamNoResults: 'Поток не найден — попробуйте другой запрос или прямую ссылку.',
+    streamRecentTitle: 'НЕДАВНИЕ СТРИМЫ',
+    streamLoadingDeck: 'Загрузка стрима → Дека',
+    streamLoadedDeck: 'Стрим загружен → Дека',
+    streamAddedQueue: 'Трек добавлен в Live Set',
+    streamErrorFetch: 'Не удалось загрузить поток — выберите другой трек',
+    streamPreviewTag: '30С',
+    streamFullTag: 'ПОЛН',
+    streamSaveKeys: 'СОХРАНИТЬ ПОДКЛЮЧЕНИЯ',
   },
 };
 

@@ -94,6 +94,14 @@ import {
   type SmartHookPoint,
 } from '../automix/AutoHookSuggester';
 import type { UnifiedTrackAnalysis } from '../audio/dsp/trackAnalysisCore';
+import {
+  STREAMING_GENRE_PRESETS,
+  STREAMING_PROVIDERS,
+  StreamingCatalogService,
+  type StreamingFilterId,
+  type StreamingTrackItem,
+} from '../services/StreamingCatalogService';
+import { wasmDspKernel } from '../audio/wasm/WasmDspKernel';
 
 declare const __BUILD_META__:
   | {
@@ -256,6 +264,19 @@ export class DjReleaseUI {
   private crateTargetDeck: DeckId = 'A';
   private activeDrawer: ActiveDrawer = null;
   private setupTab: SetupTab = 'skins';
+  private readonly streaming = new StreamingCatalogService();
+  private crateTab: 'local' | 'streaming' = 'local';
+  private streamFilter: StreamingFilterId = 'all';
+  private streamQuery = '';
+  private streamResults: StreamingTrackItem[] = [];
+  private streamLoading = false;
+  private streamError: string | null = null;
+  private streamAccountsOpen = false;
+  private streamSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  private streamSearchAbort: AbortController | null = null;
+  private streamAuditionAudio: HTMLAudioElement | null = null;
+  private streamAuditionId: string | null = null;
+  private streamLoadingTrackId: string | null = null;
   private skinId: HardwareSkinId = loadSavedSkin();
   private skin: HardwareSkinSpec = getSkinSpec(this.skinId);
 
@@ -782,7 +803,7 @@ export class DjReleaseUI {
     this.unsubscribers.push(
       this.crate.subscribe((cState) => {
         this.crateState = cState;
-        if (this.activeDrawer === 'crate') {
+        if (this.activeDrawer === 'crate' && this.crateTab === 'local') {
           if ((document.activeElement as HTMLElement | null)?.id === 'scCrateSearch') {
             this.updateCrateListHtml();
           } else {
@@ -1967,6 +1988,22 @@ export class DjReleaseUI {
         if (el?.id === 'scCrateSearch') {
           this.crateSearchQuery = (el as HTMLInputElement).value;
           this.updateCrateListHtml();
+        } else if (el?.id === 'scStreamSearch') {
+          this.streamQuery = (el as HTMLInputElement).value;
+          this.scheduleStreamingSearch(false);
+        }
+      },
+      { signal: sig }
+    );
+
+    this.root.addEventListener(
+      'keydown',
+      (ev) => {
+        const el = ev.target as HTMLElement | null;
+        if (el?.id === 'scStreamSearch' && ev.key === 'Enter') {
+          ev.preventDefault();
+          this.streamQuery = (el as HTMLInputElement).value;
+          this.scheduleStreamingSearch(true);
         }
       },
       { signal: sig }
@@ -2902,6 +2939,89 @@ export class DjReleaseUI {
         this.renderDrawerBody();
         break;
       }
+      case 'crate-tab': {
+        const nextTab = el.dataset.tab === 'streaming' ? 'streaming' : 'local';
+        if (this.crateTab !== nextTab) {
+          this.crateTab = nextTab;
+          if (nextTab === 'local') this.stopStreamAudition();
+          this.haptics.impact('light');
+          this.renderDrawerBody();
+        }
+        break;
+      }
+      case 'stream-filter': {
+        const f = (el.dataset.provider ?? 'all') as StreamingFilterId;
+        this.streamFilter = f;
+        this.haptics.impact('light');
+        this.renderDrawerBody();
+        if (this.streamQuery.trim().length > 0) {
+          this.scheduleStreamingSearch(true);
+        }
+        break;
+      }
+      case 'stream-genre': {
+        const q = el.dataset.query ?? '';
+        if (q) {
+          this.streamQuery = q;
+          this.haptics.impact('light');
+          const input = document.getElementById('scStreamSearch') as HTMLInputElement | null;
+          if (input) input.value = q;
+          this.scheduleStreamingSearch(true);
+        }
+        break;
+      }
+      case 'stream-search-go': {
+        const input = document.getElementById('scStreamSearch') as HTMLInputElement | null;
+        if (input) this.streamQuery = input.value;
+        this.scheduleStreamingSearch(true);
+        break;
+      }
+      case 'stream-toggle-accounts': {
+        this.streamAccountsOpen = !this.streamAccountsOpen;
+        this.haptics.impact('light');
+        this.renderDrawerBody();
+        break;
+      }
+      case 'stream-save-accounts': {
+        const apple = (document.getElementById('scStreamAppleToken') as HTMLInputElement | null)?.value ?? '';
+        const spotify = (document.getElementById('scStreamSpotifyToken') as HTMLInputElement | null)?.value ?? '';
+        const sc = (document.getElementById('scStreamScClientId') as HTMLInputElement | null)?.value ?? '';
+        const yt = (document.getElementById('scStreamYtEndpoint') as HTMLInputElement | null)?.value ?? '';
+        this.streaming.saveConnections({
+          appleMusicToken: apple,
+          spotifyAccessToken: spotify,
+          soundcloudClientId: sc,
+          youtubeStreamEndpoint: yt,
+        });
+        this.streamAccountsOpen = false;
+        this.haptics.impact('light');
+        this.showToast(this.tr('streamAccountsSaved'));
+        this.renderDrawerBody();
+        break;
+      }
+      case 'stream-audition': {
+        const id = el.dataset.trackId ?? '';
+        const item = this.findStreamingTrackById(id);
+        if (item) this.toggleStreamAudition(item);
+        break;
+      }
+      case 'stream-load': {
+        const id = el.dataset.trackId ?? '';
+        const deck = (el.dataset.deck === 'B' ? 'B' : 'A') as DeckId;
+        const item = this.findStreamingTrackById(id);
+        if (item) {
+          void this.handleStreamLoadToDeck(deck, item);
+        }
+        break;
+      }
+      case 'stream-queue': {
+        const id = el.dataset.trackId ?? '';
+        const item = this.findStreamingTrackById(id);
+        if (item) {
+          void this.handleStreamQueueToSet(item);
+        }
+        break;
+      }
     }
   }
 
@@ -3757,6 +3877,13 @@ export class DjReleaseUI {
   }
 
   private closeDrawer(): void {
+    this.stopStreamAudition();
+    if (this.streamSearchTimer !== null) {
+      clearTimeout(this.streamSearchTimer);
+      this.streamSearchTimer = null;
+    }
+    this.streamSearchAbort?.abort();
+    this.streamSearchAbort = null;
     this.activeDrawer = null;
     this.lastDrawerRenderKey = '';
     const el = document.getElementById('scDrawer');
@@ -3773,45 +3900,63 @@ export class DjReleaseUI {
     const bodyEl = document.getElementById('scDrawerBody');
     if (!titleEl || !bodyEl || !this.activeDrawer) return;
 
-    const drawerKey = `${this.activeDrawer}:${this.activeDrawer === 'setup' ? this.setupTab : ''}`;
+    const drawerKey = `${this.activeDrawer}:${
+      this.activeDrawer === 'setup'
+        ? this.setupTab
+        : this.activeDrawer === 'crate'
+          ? this.crateTab
+          : ''
+    }`;
     const prevScroll = this.lastDrawerRenderKey === drawerKey ? bodyEl.scrollTop : 0;
     this.lastDrawerRenderKey = drawerKey;
 
     if (this.activeDrawer === 'crate') {
       titleEl.textContent = this.tr('drawerCrate');
-      const trackCount = this.crateState.items.filter((i) => i.kind === 'track').length;
-      const showSearch = this.crateState.items.length >= 4;
-      bodyEl.innerHTML = `
-        <div class="sc-drawer-section">
-          <button class="sc-auto-primary-btn sc-crate-live-btn" data-action="autoset-load">
-            ${this.tr('crateAddMany')}
-          </button>
-          ${
-            trackCount >= 2
-              ? `<button class="sc-auto-sec-btn sc-crate-playall-btn" data-action="crate-play-set">${this.tr('cratePlayAll')} (${trackCount})</button>`
-              : ''
-          }
-          <div class="sc-drawer-import-row">
-            <button class="sc-bounce-btn is-a" data-action="crate-import" data-deck="A">${this.tr('crateImportA')}</button>
-            <button class="sc-bounce-btn is-b" data-action="crate-import" data-deck="B">${this.tr('crateImportB')}</button>
-          </div>
-        </div>
-        <div class="sc-drawer-section">
-          ${
-            this.crateState.errorMessage
-              ? `<div class="sc-empty-note" style="color:#ff5a5f;margin-bottom:8px">${escapeHtml(this.crateState.errorMessage)}</div>`
-              : ''
-          }
-          <div class="sc-drawer-sec-title">${this.tr('crateSavedTitle')} (${this.crateState.items.length})</div>
-          ${
-            showSearch
-              ? `<input type="search" class="sc-crate-search" id="scCrateSearch" value="${escapeHtml(this.crateSearchQuery)}" placeholder="${escapeHtml(this.tr('crateSearchPlaceholder'))}" autocomplete="off" />`
-              : ''
-          }
-          <div id="scCrateList" class="sc-drawer-section"></div>
+      const crateTabsHtml = `
+        <div class="sc-crate-tabs" role="tablist">
+          <button class="sc-crate-tab ${this.crateTab === 'local' ? 'is-active' : ''}" data-action="crate-tab" data-tab="local" role="tab" aria-selected="${this.crateTab === 'local'}">${this.tr('crateTabLocal')}</button>
+          <button class="sc-crate-tab ${this.crateTab === 'streaming' ? 'is-active' : ''}" data-action="crate-tab" data-tab="streaming" role="tab" aria-selected="${this.crateTab === 'streaming'}">${this.tr('crateTabStreaming')}</button>
         </div>
       `;
-      this.updateCrateListHtml();
+      if (this.crateTab === 'streaming') {
+        bodyEl.innerHTML = `${crateTabsHtml}${this.renderStreamingDrawerHtml()}`;
+        this.updateStreamingListHtml();
+      } else {
+        const trackCount = this.crateState.items.filter((i) => i.kind === 'track').length;
+        const showSearch = this.crateState.items.length >= 4;
+        bodyEl.innerHTML = `
+          ${crateTabsHtml}
+          <div class="sc-drawer-section">
+            <button class="sc-auto-primary-btn sc-crate-live-btn" data-action="autoset-load">
+              ${this.tr('crateAddMany')}
+            </button>
+            ${
+              trackCount >= 2
+                ? `<button class="sc-auto-sec-btn sc-crate-playall-btn" data-action="crate-play-set">${this.tr('cratePlayAll')} (${trackCount})</button>`
+                : ''
+            }
+            <div class="sc-drawer-import-row">
+              <button class="sc-bounce-btn is-a" data-action="crate-import" data-deck="A">${this.tr('crateImportA')}</button>
+              <button class="sc-bounce-btn is-b" data-action="crate-import" data-deck="B">${this.tr('crateImportB')}</button>
+            </div>
+          </div>
+          <div class="sc-drawer-section">
+            ${
+              this.crateState.errorMessage
+                ? `<div class="sc-empty-note" style="color:#ff5a5f;margin-bottom:8px">${escapeHtml(this.crateState.errorMessage)}</div>`
+                : ''
+            }
+            <div class="sc-drawer-sec-title">${this.tr('crateSavedTitle')} (${this.crateState.items.length})</div>
+            ${
+              showSearch
+                ? `<input type="search" class="sc-crate-search" id="scCrateSearch" value="${escapeHtml(this.crateSearchQuery)}" placeholder="${escapeHtml(this.tr('crateSearchPlaceholder'))}" autocomplete="off" />`
+                : ''
+            }
+            <div id="scCrateList" class="sc-drawer-section"></div>
+          </div>
+        `;
+        this.updateCrateListHtml();
+      }
     } else if (this.activeDrawer === 'setup') {
       titleEl.textContent = this.tr('drawerSetup');
       const tabsHtml = `
@@ -4127,7 +4272,7 @@ export class DjReleaseUI {
       this.scheduler.domDiff.setText(id, el, val);
     };
     setDiag('diagTierTag', `${diag.currentTier.toUpperCase()} · ${diag.estimatedFps} FPS`);
-    setDiag('diagAudioCtx', `${ac.audioContextState} · ${khz}`);
+    setDiag('diagAudioCtx', `${ac.audioContextState} · ${khz} · ${wasmDspKernel.engineLabel}`);
     setDiag('diagSched', `${ac.scheduler.ewmaJitterMs.toFixed(1)}ms · Q:${ac.scheduler.pendingEvents}`);
     setDiag(
       'diagWavPool',
@@ -4243,6 +4388,315 @@ export class DjReleaseUI {
           </div>`;
       })
       .join('');
+  }
+
+  private renderStreamingDrawerHtml(): string {
+    const conn = this.streaming.getConnections();
+    const providerPills = [
+      `<button class="sc-stream-pill ${this.streamFilter === 'all' ? 'is-active' : ''}" data-action="stream-filter" data-provider="all">${this.tr('streamAll')}</button>`,
+      ...STREAMING_PROVIDERS.map(
+        (p) => `
+          <button class="sc-stream-pill ${this.streamFilter === p.id ? 'is-active' : ''}" data-action="stream-filter" data-provider="${p.id}">
+            <span class="sc-stream-dot" style="background:${p.accentHex}"></span>${escapeHtml(p.label)}
+          </button>`
+      ),
+    ].join('');
+
+    const genresHtml = STREAMING_GENRE_PRESETS.map(
+      (g) =>
+        `<button class="sc-stream-genre-chip" data-action="stream-genre" data-query="${escapeHtml(g.query)}">${escapeHtml(g.label)}</button>`
+    ).join('');
+
+    const accountsHtml = this.streamAccountsOpen
+      ? `
+        <div class="sc-stream-accounts-box">
+          <div class="sc-drawer-sec-title">${this.tr('streamAccountsTitle')}</div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamSpotifyToken">Spotify OAuth Token</label>
+            <input id="scStreamSpotifyToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.spotifyAccessToken)}" placeholder="Bearer token (optional)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamScClientId">SoundCloud Client ID</label>
+            <input id="scStreamScClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.soundcloudClientId)}" placeholder="client_id (optional)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamAppleToken">Apple Music Developer Token</label>
+            <input id="scStreamAppleToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.appleMusicToken)}" placeholder="JWT token (optional)" autocomplete="off" />
+          </div>
+          <div class="sc-stream-acc-field">
+            <label for="scStreamYtEndpoint">YouTube Music Audio Endpoint</label>
+            <input id="scStreamYtEndpoint" class="sc-stream-acc-input" type="url" value="${escapeHtml(conn.youtubeStreamEndpoint)}" placeholder="https://your-resolver/audio?url={url}" autocomplete="off" />
+          </div>
+          <button class="sc-auto-sec-btn" data-action="stream-save-accounts">${this.tr('streamSaveKeys')}</button>
+        </div>`
+      : '';
+
+    return `
+      <div class="sc-drawer-section">
+        <div class="sc-stream-providers">${providerPills}</div>
+        <div class="sc-stream-search-row">
+          <input type="search" id="scStreamSearch" class="sc-crate-search" value="${escapeHtml(this.streamQuery)}" placeholder="${escapeHtml(this.tr('streamSearchPlaceholder'))}" autocomplete="off" />
+          <button class="sc-stream-go-btn" data-action="stream-search-go" aria-label="Search">GO</button>
+          <button class="sc-stream-acc-btn ${this.streamAccountsOpen ? 'is-open' : ''}" data-action="stream-toggle-accounts">${this.tr('streamAccountsBtn')}</button>
+        </div>
+        <div class="sc-stream-genres">${genresHtml}</div>
+        ${accountsHtml}
+        <div id="scStreamList" class="sc-stream-list"></div>
+      </div>
+    `;
+  }
+
+  private renderStreamTrackRowHtml(item: StreamingTrackItem): string {
+    const providerMeta = STREAMING_PROVIDERS.find((p) => p.id === item.provider) ?? STREAMING_PROVIDERS[0];
+    const isAuditioning = this.streamAuditionId === item.id;
+    const isLoading = this.streamLoadingTrackId === item.id;
+    const durLabel = item.durationSec > 0 ? fmtTime(item.durationSec) : '--:--';
+    const modeTag = item.isPreview ? this.tr('streamPreviewTag') : this.tr('streamFullTag');
+    const safeId = escapeHtml(item.id);
+    const artHtml = item.artworkUrl
+      ? `<img class="sc-stream-art" src="${escapeHtml(item.artworkUrl)}" alt="" loading="lazy" decoding="async" />`
+      : `<span class="sc-stream-art-fallback">${escapeHtml(providerMeta.shortLabel.slice(0, 2))}</span>`;
+
+    return `
+      <div class="sc-stream-item ${isLoading ? 'is-loading' : ''}">
+        <div class="sc-stream-art-wrap">
+          ${artHtml}
+          <button class="sc-stream-audition-btn ${isAuditioning ? 'is-playing' : ''}" data-action="stream-audition" data-track-id="${safeId}" aria-label="Preview">${isAuditioning ? '■' : '▶'}</button>
+        </div>
+        <div class="sc-stream-info">
+          <div class="sc-stream-title">${escapeHtml(item.title)}</div>
+          <div class="sc-stream-sub">
+            <span class="sc-stream-tag" style="background:${providerMeta.accentHex}">${escapeHtml(providerMeta.shortLabel)}</span>
+            <span class="sc-stream-format-tag">${escapeHtml(modeTag)}</span>
+            <span>${escapeHtml(item.artist)} · ${durLabel}</span>
+          </div>
+        </div>
+        <div class="sc-stream-actions">
+          <button class="sc-tiny-btn is-a" data-action="stream-load" data-track-id="${safeId}" data-deck="A">A</button>
+          <button class="sc-tiny-btn is-b" data-action="stream-load" data-track-id="${safeId}" data-deck="B">B</button>
+          <button class="sc-tiny-btn" data-action="stream-queue" data-track-id="${safeId}">+SET</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private updateStreamingListHtml(): void {
+    const listEl = document.getElementById('scStreamList');
+    if (!listEl) return;
+
+    const errHtml = this.streamError
+      ? `<div class="sc-stream-error">${escapeHtml(this.streamError)}</div>`
+      : '';
+
+    if (this.streamLoading) {
+      listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(this.tr('streamSearching'))}</div>`;
+      return;
+    }
+
+    if (this.streamQuery.trim().length > 0) {
+      if (this.streamResults.length === 0) {
+        listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(this.tr('streamNoResults'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = `${errHtml}${this.streamResults.map((it) => this.renderStreamTrackRowHtml(it)).join('')}`;
+      return;
+    }
+
+    const recent = this.streaming.getRecentTracks();
+    const recentFiltered =
+      this.streamFilter === 'all' ? recent : recent.filter((r) => r.provider === this.streamFilter);
+    const activeProvider =
+      this.streamFilter === 'all'
+        ? null
+        : STREAMING_PROVIDERS.find((p) => p.id === this.streamFilter) ?? null;
+    const providerHint = activeProvider
+      ? this.locale === 'ru'
+        ? activeProvider.hintRu
+        : activeProvider.hintEn
+      : this.tr('streamEmptyHint');
+
+    if (recentFiltered.length > 0) {
+      listEl.innerHTML = `
+        ${errHtml}
+        <div class="sc-drawer-sec-title">${escapeHtml(this.tr('streamRecentTitle'))} (${recentFiltered.length})</div>
+        ${recentFiltered.map((it) => this.renderStreamTrackRowHtml(it)).join('')}
+        <div class="sc-stream-hint">${escapeHtml(providerHint)}</div>
+      `;
+    } else {
+      listEl.innerHTML = `${errHtml}<div class="sc-stream-hint">${escapeHtml(providerHint)}</div>`;
+    }
+  }
+
+  private scheduleStreamingSearch(immediate: boolean): void {
+    if (this.streamSearchTimer !== null) {
+      clearTimeout(this.streamSearchTimer);
+      this.streamSearchTimer = null;
+    }
+    const q = this.streamQuery.trim();
+    if (!q) {
+      this.streamSearchAbort?.abort();
+      this.streamSearchAbort = null;
+      this.streamLoading = false;
+      this.streamError = null;
+      this.streamResults = [];
+      this.updateStreamingListHtml();
+      return;
+    }
+    if (immediate) {
+      void this.executeStreamingSearch(q);
+    } else {
+      this.streamSearchTimer = setTimeout(() => {
+        this.streamSearchTimer = null;
+        void this.executeStreamingSearch(this.streamQuery.trim());
+      }, 360);
+    }
+  }
+
+  private async executeStreamingSearch(query: string): Promise<void> {
+    if (!query) return;
+    this.streamSearchAbort?.abort();
+    const abort = new AbortController();
+    this.streamSearchAbort = abort;
+    this.streamLoading = true;
+    this.streamError = null;
+    this.updateStreamingListHtml();
+
+    try {
+      const items = await this.streaming.search(query, this.streamFilter, abort.signal);
+      if (abort.signal.aborted) return;
+      this.streamResults = items;
+      this.streamLoading = false;
+      this.updateStreamingListHtml();
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      this.streamLoading = false;
+      this.streamResults = [];
+      this.streamError = err instanceof Error ? err.message : this.tr('streamErrorFetch');
+      this.updateStreamingListHtml();
+    }
+  }
+
+  private findStreamingTrackById(id: string): StreamingTrackItem | null {
+    if (!id) return null;
+    const inResults = this.streamResults.find((t) => t.id === id);
+    if (inResults) return inResults;
+    return this.streaming.getRecentTracks().find((t) => t.id === id) ?? null;
+  }
+
+  private stopStreamAudition(): void {
+    if (this.streamAuditionAudio) {
+      try {
+        this.streamAuditionAudio.pause();
+        this.streamAuditionAudio.removeAttribute('src');
+        this.streamAuditionAudio.load();
+      } catch {
+        // ignore audio teardown errors
+      }
+      this.streamAuditionAudio = null;
+    }
+    if (this.streamAuditionId !== null) {
+      this.streamAuditionId = null;
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.updateStreamingListHtml();
+      }
+    }
+  }
+
+  private toggleStreamAudition(track: StreamingTrackItem): void {
+    if (this.streamAuditionId === track.id) {
+      this.stopStreamAudition();
+      return;
+    }
+    this.stopStreamAudition();
+    if (!track.streamUrl) {
+      this.showToast(this.tr('streamErrorFetch'));
+      return;
+    }
+    const audio = new Audio(track.streamUrl);
+    audio.crossOrigin = 'anonymous';
+    audio.preload = 'auto';
+    audio.volume = 0.82;
+    audio.addEventListener(
+      'ended',
+      () => {
+        if (this.streamAuditionId === track.id) {
+          this.stopStreamAudition();
+        }
+      },
+      { once: true }
+    );
+    audio.addEventListener(
+      'error',
+      () => {
+        if (this.streamAuditionId === track.id) {
+          this.stopStreamAudition();
+          this.showToast(this.tr('streamErrorFetch'));
+        }
+      },
+      { once: true }
+    );
+    this.streamAuditionAudio = audio;
+    this.streamAuditionId = track.id;
+    this.updateStreamingListHtml();
+    void audio.play().catch(() => {
+      if (this.streamAuditionId === track.id) {
+        this.stopStreamAudition();
+        this.showToast(this.tr('streamErrorFetch'));
+      }
+    });
+  }
+
+  private async handleStreamLoadToDeck(deck: DeckId, track: StreamingTrackItem): Promise<void> {
+    if (this.streamLoadingTrackId) return;
+    this.stopStreamAudition();
+    this.engine.unlockAudioForMobileGesture();
+    this.streamLoadingTrackId = track.id;
+    this.updateStreamingListHtml();
+    this.showToast(`${this.tr('streamLoadingDeck')} ${deck}: ${track.title}…`);
+
+    try {
+      await this.nativeBridge.audioSession.beginIosAudioPlaybackPrep();
+      const { file } = await this.streaming.fetchTrackAsAudioFile(track);
+      const ok = await this.engine.loadCustomTrack(deck, file);
+      if (ok) {
+        this.haptics.impact('soft');
+        this.showToast(`${this.tr('streamLoadedDeck')} ${deck}: "${track.title}"`);
+        if (this.activeDrawer === 'crate') this.closeDrawer();
+      } else {
+        this.showToast(this.tr('streamErrorFetch'));
+      }
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : this.tr('streamErrorFetch'));
+    } finally {
+      this.streamLoadingTrackId = null;
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.updateStreamingListHtml();
+      }
+    }
+  }
+
+  private async handleStreamQueueToSet(track: StreamingTrackItem): Promise<void> {
+    if (this.streamLoadingTrackId) return;
+    this.stopStreamAudition();
+    this.engine.unlockAudioForMobileGesture();
+    this.streamLoadingTrackId = track.id;
+    this.updateStreamingListHtml();
+    this.showToast(`${this.tr('streamLoadingDeck')} +SET: ${track.title}…`);
+
+    try {
+      await this.nativeBridge.audioSession.beginIosAudioPlaybackPrep();
+      const { file } = await this.streaming.fetchTrackAsAudioFile(track);
+      this.engine.addFilesToAutoSet([file]);
+      this.haptics.impact('light');
+      this.showToast(`${this.tr('streamAddedQueue')}: "${track.title}"`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : this.tr('streamErrorFetch'));
+    } finally {
+      this.streamLoadingTrackId = null;
+      if (this.activeDrawer === 'crate' && this.crateTab === 'streaming') {
+        this.updateStreamingListHtml();
+      }
+    }
   }
 
   private rebuildPlatterSvgs(): void {
@@ -4484,8 +4938,8 @@ export class DjReleaseUI {
         const meterEl = this.byId(`stemMeter_${sd.id}`);
         if (meterEl) {
           const pct = audible && fSt.isPlaying ? Math.min(100, Math.round(level * 130)) : 0;
-          const widthStr = PCT_INT_STRINGS[pct];
-          if (meterEl.style.width !== widthStr) meterEl.style.width = widthStr;
+          const scaleStr = SCALE_X_STRINGS[pct];
+          if (meterEl.style.transform !== scaleStr) meterEl.style.transform = scaleStr;
         }
       }
     }
@@ -5957,6 +6411,13 @@ export class DjReleaseUI {
   }
 
   public dispose(): void {
+    this.stopStreamAudition();
+    if (this.streamSearchTimer !== null) {
+      clearTimeout(this.streamSearchTimer);
+      this.streamSearchTimer = null;
+    }
+    this.streamSearchAbort?.abort();
+    this.streamSearchAbort = null;
     this.scheduler.dispose();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     if (this.hudTimer !== null) window.clearTimeout(this.hudTimer);
