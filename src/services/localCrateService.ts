@@ -291,9 +291,9 @@ export class LocalCrateService {
           tx.onerror = () => reject(tx.error);
         });
       } catch (blobErr) {
-        // Fallback to ArrayBuffer ONLY for smaller files (<=24 MB) on legacy WebKit builds
-        // so heavy WAV files can never trigger an OOM crash while writing to IndexedDB.
-        if (blob.size > 24 * 1024 * 1024) {
+        // Fallback to ArrayBuffer ONLY for small files (<=12 MB) on legacy WebKit builds
+        // so audio files can never trigger a WebContent Jetsam OOM crash while writing to IndexedDB.
+        if (blob.size > 12 * 1024 * 1024) {
           throw blobErr;
         }
         const buffer = await blob.arrayBuffer();

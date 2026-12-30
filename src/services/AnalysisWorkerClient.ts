@@ -305,22 +305,21 @@ export class AnalysisWorkerClient {
     }
 
     // Compressed audio fallback (MP3 / FLAC / M4A / OGG / AAC) or non-PCM WAV codec (e.g. ADPCM)
-    const rawBuffer = await file.arrayBuffer();
+    // Avoid upfront backupForId3 RAM doubling: only re-read from `file` if primary decode fails on ID3!
+    let rawBuffer: ArrayBuffer | null = await file.arrayBuffer();
+    const hadId3 =
+      rawBuffer.byteLength > 10 &&
+      rawBuffer.byteLength <= 24 * 1024 * 1024 &&
+      new Uint8Array(rawBuffer, 0, 3).every((b, i) => b === (i === 0 ? 0x49 : i === 1 ? 0x44 : 0x33));
     let decoded: AudioBuffer;
-    let backupForId3: ArrayBuffer | null = null;
     try {
-      // Keep a lightweight copy only if ID3 header exists so we avoid doubling RAM unnecessarily
-      const hasId3 =
-        rawBuffer.byteLength > 10 &&
-        rawBuffer.byteLength <= 24 * 1024 * 1024 &&
-        new Uint8Array(rawBuffer, 0, 3).every((b, i) => b === (i === 0 ? 0x49 : i === 1 ? 0x44 : 0x33));
-      backupForId3 = hasId3 ? rawBuffer.slice(0) : null;
       try {
         decoded = await decodeAudioNative(ctx, rawBuffer);
       } catch (err) {
-        if (backupForId3) {
-          const stripped = stripId3Header(backupForId3);
-          backupForId3 = null;
+        rawBuffer = null;
+        if (hadId3) {
+          const retryRaw = await file.arrayBuffer();
+          const stripped = stripId3Header(retryRaw);
           if (stripped && stripped.byteLength > 64) {
             decoded = await decodeAudioNative(ctx, stripped);
           } else {
@@ -333,7 +332,7 @@ export class AnalysisWorkerClient {
     } catch {
       throw new Error(`Unable to decode audio file: ${file.name}`);
     } finally {
-      backupForId3 = null;
+      rawBuffer = null;
     }
 
     const analysis = cachedAnalysis ?? (await this.analyzeAudioBufferOffThread(decoded));
@@ -382,9 +381,15 @@ export class AnalysisWorkerClient {
     }
 
     const ctx = await audioCore.init();
-    const rawBuffer = await file.arrayBuffer();
-    const decoded = await decodeAudioNative(ctx, rawBuffer);
+    let rawBuffer: ArrayBuffer | null = await file.arrayBuffer();
+    let decoded: AudioBuffer | null = null;
+    try {
+      decoded = await decodeAudioNative(ctx, rawBuffer);
+    } finally {
+      rawBuffer = null;
+    }
     const analysis = await this.analyzeAudioBufferOffThread(decoded);
+    decoded = null;
     await this.cache.set(signature, analysis);
     return { signature, analysis };
   }

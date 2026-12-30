@@ -1908,6 +1908,9 @@ export class DjReleaseEngine {
     if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
 
     if (entries.length > 1) {
+      // Brief GC breather so iOS WebKit reclaims Deck A's transient decode/analysis heap before Deck B loads
+      await new Promise((r) => setTimeout(r, 48));
+      if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
       const okB = await this.loadCustomTrack('B', entries[1].file);
       if (sessionSeq !== this.autoSetSessionSeq || !this._state.autoSet.active) return 0;
       if (okB) {

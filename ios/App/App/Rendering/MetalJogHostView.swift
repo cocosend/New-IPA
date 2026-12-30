@@ -50,6 +50,14 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
         }
     }
 
+    public override var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue {
+                renderer?.setPaused(window == nil || isHidden)
+            }
+        }
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
         syncDrawableGeometry()
@@ -58,7 +66,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         syncDrawableGeometry()
-        renderer?.setPaused(window == nil)
+        renderer?.setPaused(window == nil || isHidden)
     }
 
     public func applySelection(_ selection: JogSkinSelection) {
@@ -135,7 +143,7 @@ public final class MetalJogHostView: HighPrecisionJogTouchView {
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
-            self.renderer?.setPaused(self.window == nil)
+            self.renderer?.setPaused(self.window == nil || self.isHidden)
         }
 
         lifecycleObservers = [resign, background, active]

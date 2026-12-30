@@ -102,6 +102,22 @@ open class MainViewController: CAPBridgeViewController {
         installNativeMetalJogOverlays()
     }
 
+    override open func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        jogHostA?.renderer?.setPaused(true)
+        jogHostB?.renderer?.setPaused(true)
+    }
+
+    override open func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let hostA = jogHostA {
+            hostA.renderer?.setPaused(hostA.isHidden)
+        }
+        if let hostB = jogHostB {
+            hostB.renderer?.setPaused(hostB.isHidden)
+        }
+    }
+
     // MARK: - Surface Theme (Pure White Light / Obsidian Dark)
 
     public func applySurfaceTheme(dark: Bool) {
@@ -444,6 +460,8 @@ open class MainViewController: CAPBridgeViewController {
                 return
             }
             self.terminationTimestamps.append(now)
+            self.jogHostA?.isHidden = true
+            self.jogHostB?.isHidden = true
             self.applySurface(to: wv, dark: self.isDarkTheme)
             let request = URLRequest(url: Self.homeURL)
             wv.load(request)

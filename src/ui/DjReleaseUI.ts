@@ -2901,19 +2901,26 @@ export class DjReleaseUI {
   }
 
   private async handleFileImport(deck: DeckId, file: File): Promise<void> {
+    this.engine.unlockAudioForMobileGesture();
     this.showToast(`Loading ${file.name}...`);
     const ok = await this.engine.loadCustomTrack(deck, file);
     if (ok) {
       const st = this.engine.state.decks[deck];
-      await this.crate.saveTrack(file, {
+      this.haptics.impact('soft');
+      this.showToast(`"${st.title}" → Deck ${deck}`);
+      if (this.activeDrawer === 'crate') this.closeDrawer();
+      // Defer IndexedDB blob persistence briefly so WebKit reclaims decode buffers before disk write
+      const meta = {
         format: st.fileFormat ?? 'AUDIO',
         bpm: st.bpm,
         key: st.camelotKey,
         duration: st.duration,
-      });
-      this.haptics.impact('soft');
-      this.showToast(`"${st.title}" → Deck ${deck}`);
-      if (this.activeDrawer === 'crate') this.closeDrawer();
+      };
+      setTimeout(() => {
+        if (!this.windowAbort.signal.aborted && file.size <= 32 * 1024 * 1024) {
+          void this.crate.saveTrack(file, meta);
+        }
+      }, 450);
     } else {
       this.showToast('Could not decode audio file');
     }
@@ -2927,14 +2934,18 @@ export class DjReleaseUI {
       return;
     }
 
+    this.engine.unlockAudioForMobileGesture();
     this.showToast(`Starting Live Set (${audioFiles.length} tracks)...`);
     if (this.activeDrawer === 'crate') this.closeDrawer();
+
+    // Switch host AVAudioSession + navigator.audioSession to .playback STRICTLY BEFORE
+    // startAutoSetFromFiles calls playDeck('A') so iOS never self-interrupts Deck A on startup.
+    await this.nativeBridge.audioSession.beginIosAudioPlaybackPrep();
 
     const count = await this.engine.startAutoSetFromFiles(audioFiles);
     if (count > 0) {
       this.showToast(`LIVE SET ON AIR · ${count} tracks queued`);
-      // Persist imported tracks to local Crate sequentially (zero-copy Blob storage)
-      // so IndexedDB writes never stampede RAM while Deck A/B audio is active.
+      // Defer & pace Crate persistence so IndexedDB writes NEVER collide with live WebKit decode RAM
       const dA = this.engine.state.decks.A;
       const dB = this.engine.state.decks.B;
       const metaA = dA.hasTrack
@@ -2943,19 +2954,25 @@ export class DjReleaseUI {
       const metaB = dB.hasTrack
         ? { format: dB.fileFormat, bpm: dB.originalBpm, key: dB.camelotKey, duration: dB.duration }
         : null;
-      void (async () => {
-        for (let i = 0; i < audioFiles.length; i++) {
-          const f = audioFiles[i];
-          const ext = f.name.split('.').pop()?.toUpperCase() || 'AUDIO';
-          const deckMeta = i === 0 ? metaA : i === 1 ? metaB : null;
-          await this.crate.saveTrack(f, {
-            format: deckMeta?.format ?? ext,
-            bpm: deckMeta?.bpm ?? 0,
-            key: deckMeta?.key ?? '--',
-            duration: deckMeta?.duration ?? 0,
-          });
-        }
-      })();
+      setTimeout(() => {
+        void (async () => {
+          const maxPersistBytes = this.platformProfile.isIos ? 20 * 1024 * 1024 : 48 * 1024 * 1024;
+          for (let i = 0; i < audioFiles.length; i++) {
+            if (this.windowAbort.signal.aborted) return;
+            const f = audioFiles[i];
+            if (f.size > maxPersistBytes) continue;
+            const ext = f.name.split('.').pop()?.toUpperCase() || 'AUDIO';
+            const deckMeta = i === 0 ? metaA : i === 1 ? metaB : null;
+            await this.crate.saveTrack(f, {
+              format: deckMeta?.format ?? ext,
+              bpm: deckMeta?.bpm ?? 0,
+              key: deckMeta?.key ?? '--',
+              duration: deckMeta?.duration ?? 0,
+            });
+            await new Promise((r) => setTimeout(r, 450));
+          }
+        })();
+      }, 1800);
     } else {
       this.showToast('Could not start Live Set');
     }

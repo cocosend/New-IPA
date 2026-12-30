@@ -111,8 +111,16 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             self.generationToken &+= 1
             // Guard brief WebKit.GPU handover window so startup buffering never fires false pause
-            self.foregroundHandoverUntil = CACurrentMediaTime() + 1.2
+            self.foregroundHandoverUntil = CACurrentMediaTime() + 2.5
             let session = AVAudioSession.sharedInstance()
+            if self.currentState == "playback_active" && self.isActive && session.category == .playback {
+                call.resolve([
+                    "state": self.currentState,
+                    "active": true,
+                    "token": Int(self.generationToken & 0x7FFF_FFFF),
+                ])
+                return
+            }
             do {
                 try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)

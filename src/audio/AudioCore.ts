@@ -516,12 +516,18 @@ export class AudioCore {
       this.scheduler.onWorkletHeartbeat(tick, workletAudioTime, intervalMs);
     });
 
-    const [workletOk] = await Promise.all([
-      masterBus.attachWorklet(),
-      masterBus.attachSetRecorderWorklet(),
-      this.decks.A.attachWsolaWorklet(),
-      this.decks.B.attachWsolaWorklet(),
-    ]);
+    // Attach AudioWorklets sequentially (never 4-way parallel) so iOS WebKit never races
+    // duplicate addModule() registrations or concurrent graph disconnect/connect swaps on first start.
+    const workletOk = await masterBus.attachWorklet();
+    if (this.ctx === ctx && !this.disposed) {
+      await masterBus.attachSetRecorderWorklet();
+    }
+    if (this.ctx === ctx && !this.disposed) {
+      await this.decks.A.attachWsolaWorklet();
+    }
+    if (this.ctx === ctx && !this.disposed) {
+      await this.decks.B.attachWsolaWorklet();
+    }
     if (workletOk && this.ctx === ctx && !this.disposed) {
       this.scheduler.attachWorkletHeartbeat(ctx.sampleRate);
       masterBus.setProfile(this.masterProfile);
