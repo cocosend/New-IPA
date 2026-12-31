@@ -469,6 +469,7 @@ public final class MetalJogRenderer {
         layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
         layer.wantsExtendedDynamicRangeContent = true
         layer.isOpaque = true
+        layer.presentsWithTransaction = false
         layer.maximumDrawableCount = Self.maxInFlightFrames
         layer.framebufferOnly = true
         layer.backgroundColor = UIColor.white.cgColor

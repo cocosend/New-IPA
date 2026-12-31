@@ -436,8 +436,12 @@ open class MainViewController: CAPBridgeViewController {
             deltaAngle,
             dt
         )
-        DispatchQueue.main.async { [weak self] in
-            self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
+        if Thread.isMainThread {
+            bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
+            }
         }
     }
 
