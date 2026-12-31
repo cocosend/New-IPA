@@ -62,6 +62,8 @@ open class MainViewController: CAPBridgeViewController {
     private let deckBPhysics = JogPhysicsEngine(initialPlaying: false)
     private var jogHostA: MetalJogHostView?
     private var jogHostB: MetalJogHostView?
+    private var tonearmA: ArtssTonearmOverlayView?
+    private var tonearmB: ArtssTonearmOverlayView?
     private var coverRevisionCancellable: AnyCancellable?
     private var selectionA = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCyan)
     private var selectionB = JogSkinSelection(family: .silverCarbon, silverCarbonVariant: .silverCarbonCrimson)
@@ -134,6 +136,8 @@ open class MainViewController: CAPBridgeViewController {
         }
         jogHostA?.setDarkObsidianSurface(dark)
         jogHostB?.setDarkObsidianSurface(dark)
+        tonearmA?.setDarkSurface(dark)
+        tonearmB?.setDarkSurface(dark)
         setNeedsStatusBarAppearanceUpdate()
     }
 
@@ -194,8 +198,20 @@ open class MainViewController: CAPBridgeViewController {
 
         view.addSubview(hostA)
         view.addSubview(hostB)
+
+        let armA = ArtssTonearmOverlayView(deckSide: .deckA)
+        armA.isHidden = true
+        armA.setDarkSurface(isDarkTheme)
+        let armB = ArtssTonearmOverlayView(deckSide: .deckB)
+        armB.isHidden = true
+        armB.setDarkSurface(isDarkTheme)
+        view.addSubview(armA)
+        view.addSubview(armB)
+
         jogHostA = hostA
         jogHostB = hostB
+        tonearmA = armA
+        tonearmB = armB
 
         coverRevisionCancellable = DeckCoverTextureStore.shared.$coverRevision
             .receive(on: DispatchQueue.main)
@@ -235,8 +251,17 @@ open class MainViewController: CAPBridgeViewController {
                     hostA.isHidden = false
                     hostA.notifyCoverChanged()
                 }
+                if let armA = tonearmA {
+                    if armA.frame != target {
+                        armA.frame = target
+                    }
+                    if armA.isHidden {
+                        armA.isHidden = false
+                    }
+                }
             } else {
                 hostA.isHidden = true
+                tonearmA?.isHidden = true
             }
         }
 
@@ -258,8 +283,17 @@ open class MainViewController: CAPBridgeViewController {
                     hostB.isHidden = false
                     hostB.notifyCoverChanged()
                 }
+                if let armB = tonearmB {
+                    if armB.frame != target {
+                        armB.frame = target
+                    }
+                    if armB.isHidden {
+                        armB.isHidden = false
+                    }
+                }
             } else {
                 hostB.isHidden = true
+                tonearmB?.isHidden = true
             }
         }
     }
@@ -271,7 +305,10 @@ open class MainViewController: CAPBridgeViewController {
         pitchDelta: Float,
         beatPhase: Float
     ) {
-        let host = (deck == "B") ? jogHostB : jogHostA
+        let isDeckB = (deck == "B")
+        let host = isDeckB ? jogHostB : jogHostA
+        let arm = isDeckB ? tonearmB : tonearmA
+        arm?.setEngaged(isPlaying, animated: true)
         host?.applyPlaybackTelemetry(
             isPlaying: isPlaying,
             audioEnergy: audioEnergy,
@@ -436,12 +473,8 @@ open class MainViewController: CAPBridgeViewController {
             deltaAngle,
             dt
         )
-        if Thread.isMainThread {
-            bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
-            }
+        DispatchQueue.main.async { [weak self] in
+            self?.bridge?.triggerWindowJSEvent(eventName: "artssNativeJog", data: payload)
         }
     }
 
@@ -469,6 +502,8 @@ open class MainViewController: CAPBridgeViewController {
             self.terminationTimestamps.append(now)
             self.jogHostA?.isHidden = true
             self.jogHostB?.isHidden = true
+            self.tonearmA?.isHidden = true
+            self.tonearmB?.isHidden = true
             self.applySurface(to: wv, dark: self.isDarkTheme)
             let request = URLRequest(url: Self.homeURL)
             wv.load(request)
@@ -667,3 +702,168 @@ public final class ArtssStreamingProxyPlugin: CAPPlugin, CAPBridgedPlugin {
         }.resume()
     }
 }
+
+/// Non-interactive sibling UIView rendering the turntable tonearm over `MetalJogHostView`
+/// without attaching sublayers onto `CAMetalLayer` or triggering offscreen shadow rasterization.
+private final class ArtssTonearmOverlayView: UIView {
+    private let deckSide: JogDeckSide
+    private let gimbalLayer = CAShapeLayer()
+    private let pivotLayer = CALayer()
+    private let armLayer = CAShapeLayer()
+    private let headshellLayer = CAShapeLayer()
+    private let stylusLedLayer = CAShapeLayer()
+    private var isEngaged: Bool = false
+    private var isDarkSurface: Bool = false
+    private var lastLayoutSize: CGSize = .zero
+
+    init(deckSide: JogDeckSide) {
+        self.deckSide = deckSide
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isOpaque = false
+        backgroundColor = .clear
+
+        armLayer.lineCap = .round
+        armLayer.lineJoin = .round
+        armLayer.fillColor = UIColor.clear.cgColor
+
+        headshellLayer.lineCap = .round
+        headshellLayer.lineJoin = .round
+
+        pivotLayer.addSublayer(armLayer)
+        pivotLayer.addSublayer(headshellLayer)
+        pivotLayer.addSublayer(stylusLedLayer)
+
+        layer.addSublayer(gimbalLayer)
+        layer.addSublayer(pivotLayer)
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = min(bounds.width, bounds.height)
+        guard side >= 40, bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
+
+        let scale = window?.screen.scale ?? (traitCollection.displayScale > 0 ? traitCollection.displayScale : 3.0)
+        gimbalLayer.contentsScale = scale
+        armLayer.contentsScale = scale
+        headshellLayer.contentsScale = scale
+        stylusLedLayer.contentsScale = scale
+
+        let pivot = CGPoint(x: bounds.width * 0.80, y: bounds.height * 0.20)
+        let gimbalRadius = max(7.0, side * 0.052)
+        let armLength = side * 0.46
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        gimbalLayer.frame = bounds
+        let gimbalPath = UIBezierPath(
+            arcCenter: pivot,
+            radius: gimbalRadius,
+            startAngle: 0,
+            endAngle: .pi * 2.0,
+            clockwise: true
+        )
+        gimbalPath.append(UIBezierPath(
+            arcCenter: pivot,
+            radius: gimbalRadius * 0.42,
+            startAngle: 0,
+            endAngle: .pi * 2.0,
+            clockwise: true
+        ))
+        gimbalLayer.path = gimbalPath.cgPath
+
+        pivotLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        pivotLayer.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+        pivotLayer.position = pivot
+
+        let armOrigin = CGPoint(x: side * 0.5, y: 0.0)
+        let elbowPoint = CGPoint(x: side * 0.5 - armLength * 0.08, y: armLength * 0.58)
+        let tipPoint = CGPoint(x: side * 0.5 - armLength * 0.24, y: armLength)
+
+        let armPath = UIBezierPath()
+        armPath.move(to: CGPoint(x: armOrigin.x, y: -gimbalRadius * 1.15))
+        armPath.addLine(to: armOrigin)
+        armPath.addQuadCurve(to: elbowPoint, controlPoint: CGPoint(x: armOrigin.x + armLength * 0.05, y: armLength * 0.30))
+        armPath.addLine(to: tipPoint)
+        armLayer.path = armPath.cgPath
+        armLayer.lineWidth = max(2.2, side * 0.015)
+
+        let headDir = CGPoint(x: tipPoint.x - elbowPoint.x, y: tipPoint.y - elbowPoint.y)
+        let headLen = max(1.0, hypot(headDir.x, headDir.y))
+        let hsEnd = CGPoint(
+            x: tipPoint.x + (headDir.x / headLen) * (side * 0.075),
+            y: tipPoint.y + (headDir.y / headLen) * (side * 0.075)
+        )
+        let hsPath = UIBezierPath()
+        hsPath.move(to: tipPoint)
+        hsPath.addLine(to: hsEnd)
+        headshellLayer.path = hsPath.cgPath
+        headshellLayer.lineWidth = max(4.2, side * 0.028)
+
+        let ledRadius = max(2.0, side * 0.012)
+        stylusLedLayer.path = UIBezierPath(
+            arcCenter: hsEnd,
+            radius: ledRadius,
+            startAngle: 0,
+            endAngle: .pi * 2.0,
+            clockwise: true
+        ).cgPath
+
+        let targetAngle: CGFloat = isEngaged ? 0.34 : 0.03
+        pivotLayer.transform = CATransform3DMakeRotation(targetAngle, 0, 0, 1)
+        CATransaction.commit()
+    }
+
+    func setDarkSurface(_ dark: Bool) {
+        isDarkSurface = dark
+        updateAppearance()
+    }
+
+    func setEngaged(_ engaged: Bool, animated: Bool) {
+        guard engaged != isEngaged else { return }
+        isEngaged = engaged
+        let fromAngle: CGFloat = engaged ? 0.03 : 0.34
+        let toAngle: CGFloat = engaged ? 0.34 : 0.03
+        if animated {
+            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+            anim.fromValue = fromAngle
+            anim.toValue = toAngle
+            anim.duration = 0.32
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pivotLayer.add(anim, forKey: "tonearmPivot")
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pivotLayer.transform = CATransform3DMakeRotation(toAngle, 0, 0, 1)
+        CATransaction.commit()
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        let armColor = isDarkSurface
+            ? UIColor(red: 0.84, green: 0.86, blue: 0.90, alpha: 0.95)
+            : UIColor(red: 0.24, green: 0.26, blue: 0.31, alpha: 0.92)
+        let gimbalFill = isDarkSurface
+            ? UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 0.95)
+            : UIColor(red: 0.92, green: 0.93, blue: 0.95, alpha: 0.95)
+        let accent = (deckSide == .deckB)
+            ? UIColor(red: 1.0, green: 0.12, blue: 0.42, alpha: isEngaged ? 1.0 : 0.35)
+            : UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: isEngaged ? 1.0 : 0.35)
+
+        gimbalLayer.fillColor = gimbalFill.cgColor
+        gimbalLayer.strokeColor = armColor.cgColor
+        gimbalLayer.lineWidth = 1.25
+        armLayer.strokeColor = armColor.cgColor
+        headshellLayer.strokeColor = armColor.cgColor
+        stylusLedLayer.fillColor = accent.cgColor
+    }
+}
+
