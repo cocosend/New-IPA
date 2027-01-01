@@ -2,6 +2,8 @@ import Foundation
 import simd
 
 /// RenderMetal descriptor mapping all 8 v3.0.0 Vinyl & Deck Skins to Metal 4/3 shader uniforms.
+public typealias VinylSkinPipelineV3 = VinylSkinRenderSpec
+
 public struct VinylSkinRenderSpec: Sendable, Equatable {
     public let id: ArtssV3VinylSkinId
     public let primaryColorP3: SIMD4<Float>
