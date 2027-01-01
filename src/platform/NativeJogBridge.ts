@@ -112,11 +112,11 @@ export class NativeJogBridge {
   }
 
   public get isAvailable(): boolean {
-    return false;
+    return this.plugin !== null;
   }
 
   public attachTelemetryListener(handler: (ev: NativeJogTelemetryEvent) => void): void {
-    if (!this.isAvailable || !this.plugin || typeof window === 'undefined') return;
+    if (!this.plugin || typeof window === 'undefined') return;
     if (this.listener) {
       window.removeEventListener('artssNativeJog', this.listener);
     }
@@ -161,7 +161,7 @@ export class NativeJogBridge {
     darkSurface: boolean,
     force = false
   ): void {
-    if (!this.isAvailable || !this.plugin) return;
+    if (!this.plugin) return;
     const sig = [
       Math.round(deckA.x),
       Math.round(deckA.y),
@@ -190,7 +190,7 @@ export class NativeJogBridge {
     pitchDelta: number,
     beatPhase: number
   ): void {
-    if (!this.isAvailable || !this.plugin) return;
+    if (!this.plugin) return;
     const eQ = Math.round(Math.max(0, Math.min(1, audioEnergy)) * 20);
     const pQ = Math.round(pitchDelta * 200);
     const bQ = isPlaying ? Math.round(beatPhase * 16) : 0;
@@ -216,12 +216,12 @@ export class NativeJogBridge {
     family: NativeMetalSkinFamily,
     variant: number
   ): void {
-    if (!this.isAvailable || !this.plugin) return;
+    if (!this.plugin) return;
     void this.plugin.setSkin({ deck, family, variant });
   }
 
   public setCustomAsset(deck: 'A' | 'B' | 'BOTH', assetPath: string): void {
-    if (!this.isAvailable || !this.plugin || typeof this.plugin.setCustomAsset !== 'function') return;
+    if (!this.plugin || typeof this.plugin.setCustomAsset !== 'function') return;
     void this.plugin.setCustomAsset({ deck, assetPath });
   }
 
