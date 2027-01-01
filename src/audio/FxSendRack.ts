@@ -372,16 +372,20 @@ export class FxSendRack {
     const y = Math.max(0, Math.min(1, modY));
 
     // Zero all inactive sends cleanly with anti-click micro-ramps
-    rampParamTarget(this.echoMasterSend.gain, active === 'echo' ? wet * 0.72 : 0, now, now, 0.02);
-    rampParamTarget(this.reverbMasterSend.gain, active === 'riser' ? wet * 0.72 : 0, now, now, 0.025);
+    const echoActive = active === 'echo' || active === 'slip_roll';
+    const verbActive = active === 'riser' || active === 'reverb';
+    rampParamTarget(this.echoMasterSend.gain, echoActive ? wet * 0.76 : 0, now, now, 0.02);
+    rampParamTarget(this.reverbMasterSend.gain, verbActive ? wet * 0.74 : 0, now, now, 0.025);
     rampParamTarget(this.flangerWet.gain, active === 'flanger' ? wet * 0.68 : 0, now, now, 0.02);
     rampParamTarget(this.phaserWet.gain, active === 'phaser' ? wet * 0.72 : 0, now, now, 0.02);
     rampParamTarget(this.crushWet.gain, active === 'crush' ? wet * 0.56 : 0, now, now, 0.02);
 
-    if (active === 'echo') {
-      const div = y > 0.66 ? '1/8' : y > 0.33 ? '3/16' : '1/4';
-      const delaySec = Math.max(0.06, Math.min(1.85, calculateDelaySeconds(masterBpm, div)));
-      const fb = 0.32 + wet * 0.42;
+    if (active === 'echo' || active === 'slip_roll') {
+      const div = active === 'slip_roll'
+        ? (y > 0.66 ? '1/16' : y > 0.33 ? '1/8' : '1/4')
+        : (y > 0.66 ? '1/8' : y > 0.33 ? '3/16' : '1/4');
+      const delaySec = Math.max(0.04, Math.min(1.85, calculateDelaySeconds(masterBpm, div)));
+      const fb = active === 'slip_roll' ? 0.78 : (0.32 + wet * 0.48);
       rampParamTarget(this.echoDelayL.delayTime, delaySec, now, now, 0.025);
       rampParamTarget(this.echoDelayR.delayTime, Math.min(1.95, delaySec * 1.008), now, now, 0.025);
       rampParamTarget(this.echoFbGainL.gain, fb, now, now, 0.02);
@@ -391,9 +395,9 @@ export class FxSendRack {
       rampParamTarget(this.echoFbGainR.gain, 0.46, now, now, 0.035);
     }
 
-    if (active === 'riser') {
+    if (active === 'riser' || active === 'reverb') {
       this.ensureReverbConnected();
-      rampParamTarget(this.reverbDamp.frequency, 3200 + y * 6800, now, now, 0.025);
+      rampParamTarget(this.reverbDamp.frequency, 2800 + y * 7200, now, now, 0.025);
     } else if (active === 'flanger') {
       this.ensureFlangerConnected();
       rampParamTarget(this.flangerLfo.frequency, 0.18 + y * 2.4, now, now, 0.025);

@@ -5800,3 +5800,76 @@ select {
 
 
 
+
+/* ==========================================================================
+   ARTSS DJ v3.0.0 — Phase Alignment Meter, 8-FX Rack & Vinyl Swatch Carousel
+   ========================================================================== */
+
+.sc-v3-phase-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.dark .sc-v3-phase-meter {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.sc-v3-phase-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.sc-v3-phase-dot.is-a {
+  background: var(--deck-a, #007aff);
+}
+
+.sc-v3-phase-dot.is-b {
+  background: var(--deck-b, #ff2d55);
+}
+
+.sc-v3-phase-track {
+  position: relative;
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.dark .sc-v3-phase-track {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.sc-v3-phase-pip {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 10px;
+  height: 4px;
+  margin-left: -5px;
+  border-radius: 999px;
+  background: #22d97f;
+  transition: transform 0.08s linear;
+}
+
+.sc-fx-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sc-v3-vinyl-swatch {
+  display: block;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 0.08), 0 3px 10px rgba(0, 0, 0, 0.22);
+}

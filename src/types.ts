@@ -3,10 +3,13 @@ export type DeckId = 'A' | 'B';
 export type ActiveFxName =
   | 'riser'
   | 'echo'
+  | 'reverb'
   | 'phaser'
   | 'gate'
   | 'flanger'
   | 'crush'
+  | 'slip_roll'
+  | 'vinyl_brake'
   | null;
 
 export type FxCategory = 'BUILD' | 'MOTION' | 'SPACE';
@@ -79,7 +82,9 @@ export type TransitionMacroId = 'echo_out' | 'filter_sweep' | 'vinyl_brake' | nu
 
 export type MasterSoundProfile = 'flat' | 'warm' | 'punch';
 
-export type CrossfaderCurve = 'blend' | 'linear' | 'cut';
+export type CrossfaderCurve = 'blend' | 'linear' | 'power' | 'cut';
+
+export type PitchRangePct = 8 | 16 | 50;
 
 export type KeyLockMode = 'AUTO' | 'OFF';
 

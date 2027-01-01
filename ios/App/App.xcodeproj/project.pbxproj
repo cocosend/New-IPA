@@ -53,6 +53,14 @@
 		A27000000000000000000001 /* JogRenderBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000002 /* JogRenderBackend.swift */; };
 		A27000000000000000000003 /* Metal3JogBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000004 /* Metal3JogBackend.swift */; };
 		A27000000000000000000005 /* Metal4JogBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000006 /* Metal4JogBackend.swift */; };
+		A30000000000000000000003 /* ArtssCppDspCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000004 /* ArtssCppDspCore.cpp */; };
+		A30000000000000000000007 /* ArtssCppPhysicsCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000008 /* ArtssCppPhysicsCore.cpp */; };
+		A30000000000000000000009 /* StudioDomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000000A /* StudioDomainModels.swift */; };
+		A3000000000000000000000B /* StudioDomainProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000000C /* StudioDomainProtocols.swift */; };
+		A3000000000000000000000D /* StudioDIContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000000E /* StudioDIContainer.swift */; };
+		A3000000000000000000000F /* StudioUseCases.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000010 /* StudioUseCases.swift */; };
+		A30000000000000000000011 /* VinylSkinPipelineV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000012 /* VinylSkinPipelineV3.swift */; };
+		A30000000000000000000013 /* ArtssV3PresentationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000014 /* ArtssV3PresentationModels.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -117,6 +125,16 @@
 		A27000000000000000000002 /* JogRenderBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JogRenderBackend.swift; sourceTree = "<group>"; };
 		A27000000000000000000004 /* Metal3JogBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal3JogBackend.swift; sourceTree = "<group>"; };
 		A27000000000000000000006 /* Metal4JogBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal4JogBackend.swift; sourceTree = "<group>"; };
+		A30000000000000000000002 /* ArtssCppDspCore.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ArtssCppDspCore.hpp; sourceTree = "<group>"; };
+		A30000000000000000000004 /* ArtssCppDspCore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ArtssCppDspCore.cpp; sourceTree = "<group>"; };
+		A30000000000000000000006 /* ArtssCppPhysicsCore.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ArtssCppPhysicsCore.hpp; sourceTree = "<group>"; };
+		A30000000000000000000008 /* ArtssCppPhysicsCore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ArtssCppPhysicsCore.cpp; sourceTree = "<group>"; };
+		A3000000000000000000000A /* StudioDomainModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDomainModels.swift; sourceTree = "<group>"; };
+		A3000000000000000000000C /* StudioDomainProtocols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDomainProtocols.swift; sourceTree = "<group>"; };
+		A3000000000000000000000E /* StudioDIContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDIContainer.swift; sourceTree = "<group>"; };
+		A30000000000000000000010 /* StudioUseCases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioUseCases.swift; sourceTree = "<group>"; };
+		A30000000000000000000012 /* VinylSkinPipelineV3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VinylSkinPipelineV3.swift; sourceTree = "<group>"; };
+		A30000000000000000000014 /* ArtssV3PresentationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtssV3PresentationModels.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -178,6 +196,10 @@
 				A22000000000000000000200 /* Input */,
 				A23000000000000000000100 /* Audio */,
 				A23000000000000000000200 /* Haptics */,
+				A30000000000000000000100 /* CoreEngineCPP */,
+				A30000000000000000000200 /* Domain */,
+				A30000000000000000000300 /* RenderMetal */,
+				A30000000000000000000400 /* Presentation */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -289,6 +311,44 @@
 				A2400000000000000000000C /* Info.plist */,
 			);
 			path = AppTests;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000100 /* CoreEngineCPP */ = {
+			isa = PBXGroup;
+			children = (
+				A30000000000000000000002 /* ArtssCppDspCore.hpp */,
+				A30000000000000000000004 /* ArtssCppDspCore.cpp */,
+				A30000000000000000000006 /* ArtssCppPhysicsCore.hpp */,
+				A30000000000000000000008 /* ArtssCppPhysicsCore.cpp */,
+			);
+			path = CoreEngineCPP;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000200 /* Domain */ = {
+			isa = PBXGroup;
+			children = (
+				A3000000000000000000000A /* StudioDomainModels.swift */,
+				A3000000000000000000000C /* StudioDomainProtocols.swift */,
+				A3000000000000000000000E /* StudioDIContainer.swift */,
+				A30000000000000000000010 /* StudioUseCases.swift */,
+			);
+			path = Domain;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000300 /* RenderMetal */ = {
+			isa = PBXGroup;
+			children = (
+				A30000000000000000000012 /* VinylSkinPipelineV3.swift */,
+			);
+			path = RenderMetal;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000400 /* Presentation */ = {
+			isa = PBXGroup;
+			children = (
+				A30000000000000000000014 /* ArtssV3PresentationModels.swift */,
+			);
+			path = Presentation;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -429,6 +489,14 @@
 				A22000000000000000000001 /* JogPhysicsEngine.swift in Sources */,
 				A22000000000000000000003 /* HighPrecisionJogTouchView.swift in Sources */,
 				A23000000000000000000001 /* LockFreeAudioBridge.c in Sources */,
+				A30000000000000000000003 /* ArtssCppDspCore.cpp in Sources */,
+				A30000000000000000000007 /* ArtssCppPhysicsCore.cpp in Sources */,
+				A30000000000000000000009 /* StudioDomainModels.swift in Sources */,
+				A3000000000000000000000B /* StudioDomainProtocols.swift in Sources */,
+				A3000000000000000000000D /* StudioDIContainer.swift in Sources */,
+				A3000000000000000000000F /* StudioUseCases.swift in Sources */,
+				A30000000000000000000011 /* VinylSkinPipelineV3.swift in Sources */,
+				A30000000000000000000013 /* ArtssV3PresentationModels.swift in Sources */,
 				A23000000000000000000005 /* LockFreeScratchAudioEngine.swift in Sources */,
 				A23000000000000000000007 /* JogHapticsController.swift in Sources */,
 				A25000000000000000000001 /* DeckCoverTextureStore.swift in Sources */,
@@ -480,7 +548,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -537,7 +605,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -597,7 +665,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.0.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -622,7 +690,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(APP_METAL4_SWIFT_CONDITION)";
@@ -647,7 +715,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -672,7 +740,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

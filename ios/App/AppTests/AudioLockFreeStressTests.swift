@@ -300,4 +300,39 @@ final class AudioLockFreeStressTests: XCTestCase {
         XCTAssertTrue(sync.referenceAngle.isFinite)
         XCTAssertEqual(sync.bluetoothA2DPOffsetSeconds, 0.220, accuracy: 0.0001)
     }
+
+    // MARK: - 3. v3.0.0 C++20 Lookahead Limiter (-0.3 dBFS), 8 Beat-Synced FX & Phase Sync
+
+    func testCpp20MasterLimiter8FxModesAndPhaseSync() {
+        artss_cpp_init_dsp(48000.0)
+        let ceiling = artss_cpp_master_ceiling_linear()
+        XCTAssertEqual(ceiling, 0.96605084, accuracy: 0.0001)
+
+        let n = 256
+        let bufL = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        let bufR = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        defer {
+            bufL.deallocate()
+            bufR.deallocate()
+        }
+
+        for fxId: UInt32 in 1...8 {
+            artss_cpp_set_fx(fxId, 0.65, 0.80, 128.0, fxId == 1, true)
+            for i in 0..<n {
+                bufL[i] = 2.4 * sin(Float(i) * 0.15)
+                bufR[i] = 2.4 * cos(Float(i) * 0.15)
+            }
+            artss_cpp_process_master_block(bufL, bufR, UInt32(n), 0.0)
+            for i in 0..<n {
+                XCTAssertTrue(bufL[i].isFinite && bufR[i].isFinite)
+                XCTAssertLessThanOrEqual(abs(bufL[i]), ceiling + 0.0005)
+                XCTAssertLessThanOrEqual(abs(bufR[i]), ceiling + 0.0005)
+            }
+        }
+
+        let phaseErr = artss_cpp_compute_phase_error(4.10, 4.10)
+        XCTAssertEqual(phaseErr, 0.0, accuracy: 1e-6)
+        let wrappedErr = artss_cpp_compute_phase_error(1.95, 2.05)
+        XCTAssertEqual(wrappedErr, -0.10, accuracy: 1e-6)
+    }
 }

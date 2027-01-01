@@ -45,6 +45,12 @@ export function crossfaderGains(
     };
   }
 
+  if (curve === 'power') {
+    const deckAGain = Math.pow(1 - x, 0.45) * head;
+    const deckBGain = Math.pow(x, 0.45) * head;
+    return { deckAGain, deckBGain };
+  }
+
   if (curve === 'cut') {
     const cutZone = 0.08;
     const deckAGain = x >= 1 - cutZone ? Math.max(0, (1 - x) / cutZone) * head : head;

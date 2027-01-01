@@ -422,6 +422,8 @@ export interface JogRenderParams {
   autoMixActive?: boolean;
   /** Keep cartridge artwork (e.g. MiniDisc shells with horizontal labels/shutters) upright while spinning cue needle. */
   keepSkinUpright?: boolean;
+  /** Optional ARTSS DJ v3.0.0 procedural vinyl/deck skin identifier (0-alloc string). */
+  v3VinylSkin?: string;
 }
 
 /**
@@ -634,29 +636,84 @@ export class JogWheelRenderer {
         const d = discR * 2;
         ctx.drawImage(p.skinBitmap, -discR, -discR, d, d);
       } else {
-        // Pure vector minimal_ring / eco fallback with precision LP vinyl micro-grooves (0 raster allocs)
-        ctx.fillStyle = '#090b0f';
+        // Pure vector 0-alloc v3.0.0 Vinyl & Deck Skin renderer (8 studio editions)
+        const v3 = p.v3VinylSkin || 'obsidian_vinyl';
+        let baseFill = '#090b0f';
+        let grooveStroke = 'rgba(255,255,255,0.085)';
+        let midStroke = 'rgba(255,255,255,0.12)';
+        let collarStroke = this.cachedAccentGlow;
+        if (v3 === 'neon_ice') {
+          baseFill = '#071b29';
+          grooveStroke = 'rgba(72,229,250,0.22)';
+          midStroke = 'rgba(130,240,255,0.34)';
+          collarStroke = 'rgba(72,229,250,0.68)';
+        } else if (v3 === 'cyber_splatter') {
+          baseFill = '#13091a';
+          grooveStroke = 'rgba(255,56,142,0.24)';
+          midStroke = 'rgba(138,92,255,0.32)';
+          collarStroke = 'rgba(255,70,154,0.72)';
+        } else if (v3 === 'brushed_titanium') {
+          baseFill = '#2a2e35';
+          grooveStroke = 'rgba(235,240,248,0.18)';
+          midStroke = 'rgba(255,255,255,0.28)';
+          collarStroke = 'rgba(120,188,255,0.65)';
+        } else if (v3 === 'forged_carbon') {
+          baseFill = '#121316';
+          grooveStroke = 'rgba(180,188,200,0.12)';
+          midStroke = 'rgba(255,112,48,0.26)';
+          collarStroke = 'rgba(255,112,48,0.62)';
+        } else if (v3 === 'holo_minidisc') {
+          baseFill = '#17152b';
+          grooveStroke = 'rgba(176,148,255,0.26)';
+          midStroke = 'rgba(64,236,216,0.32)';
+          collarStroke = 'rgba(230,180,255,0.72)';
+        } else if (v3 === 'matte_gold') {
+          baseFill = '#241b09';
+          grooveStroke = 'rgba(242,198,84,0.22)';
+          midStroke = 'rgba(255,222,126,0.34)';
+          collarStroke = 'rgba(255,210,92,0.72)';
+        } else if (v3 === 'pure_white_studio') {
+          baseFill = '#f4f5f7';
+          grooveStroke = 'rgba(10,10,14,0.10)';
+          midStroke = 'rgba(10,10,14,0.18)';
+          collarStroke = 'rgba(10,10,14,0.32)';
+        }
+
+        ctx.fillStyle = baseFill;
         ctx.fillRect(-discR, -discR, discR * 2, discR * 2);
+
         ctx.beginPath();
         ctx.arc(0, 0, discR * 0.92, 0, TWO_PI);
-        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = grooveStroke;
+        ctx.lineWidth = 0.9;
         ctx.stroke();
+
         ctx.beginPath();
         ctx.arc(0, 0, discR * 0.81, 0, TWO_PI);
-        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = grooveStroke;
+        ctx.lineWidth = 0.85;
         ctx.stroke();
+
         ctx.beginPath();
         ctx.arc(0, 0, discR * 0.69, 0, TWO_PI);
-        ctx.strokeStyle = 'rgba(255,255,255,0.11)';
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = midStroke;
+        ctx.lineWidth = 1.05;
         ctx.stroke();
+
         ctx.beginPath();
         ctx.arc(0, 0, discR * 0.54, 0, TWO_PI);
-        ctx.strokeStyle = this.cachedAccentGlow;
-        ctx.lineWidth = 1.45;
+        ctx.strokeStyle = collarStroke;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
+
+        // Specular radial sheen wedge (zero-alloc polygon/arc)
+        if (!isEco) {
+          ctx.beginPath();
+          ctx.arc(0, 0, discR * 0.76, -0.55, 0.25);
+          ctx.strokeStyle = v3 === 'pure_white_studio' ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.11)';
+          ctx.lineWidth = discR * 0.26;
+          ctx.stroke();
+        }
       }
     }
 

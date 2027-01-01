@@ -140,6 +140,25 @@ void artss_deck_render_frames(
     float * _Nonnull outRight
 );
 
+// MARK: - C++20 DSP Core & 240Hz Physics Bridge (CoreEngineCPP)
+
+void artss_cpp_init_dsp(float sampleRate);
+void artss_cpp_set_fx(uint32_t fxType, float x, float y, float bpm, bool freeze, bool active);
+void artss_cpp_process_master_block(
+    float * _Nonnull left,
+    float * _Nonnull right,
+    uint32_t frameCount,
+    float autoGainDb
+);
+double artss_cpp_compute_phase_error(double beatPosA, double beatPosB);
+float artss_cpp_master_ceiling_linear(void);
+double artss_cpp_step_jog_angle(
+    double currentAngle,
+    double angularVelocity,
+    double dtSeconds,
+    bool isPlaying
+);
+
 #ifdef __cplusplus
 }
 #endif

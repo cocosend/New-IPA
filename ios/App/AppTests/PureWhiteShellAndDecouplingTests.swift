@@ -453,4 +453,23 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         }
         return collected
     }
+
+    func testV3CleanArchitectureAnd8VinylSkins() {
+        let vm = ArtssV3PresentationViewModel(container: .shared)
+        let skins = ArtssV3VinylSkinId.allCases
+        XCTAssertEqual(skins.count, 8, "ARTSS DJ v3.0.0 must expose all 8 selectable vinyl & deck skins")
+        XCTAssertEqual(VinylSkinPipelineV3.allV3Specs.count, 8)
+
+        for skin in skins {
+            vm.selectSkin(skin, for: .deckA)
+            XCTAssertEqual(vm.deckAState.vinylSkin, skin)
+            let spec = VinylSkinPipelineV3.spec(for: skin)
+            XCTAssertEqual(spec.id, skin)
+        }
+
+        vm.updateCrossfader(0.25)
+        XCTAssertEqual(vm.mixerState.crossfaderPosition, 0.25, accuracy: 0.001)
+        vm.updatePhase(beatPosA: 8.02, beatPosB: 8.00)
+        XCTAssertTrue(vm.phaseState.isPhaseLocked)
+    }
 }

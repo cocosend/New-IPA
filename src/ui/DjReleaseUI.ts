@@ -150,6 +150,7 @@ const MASTER_SOUND_PROFILE_DEFS: { id: MasterSoundProfile; label: string; sub: s
 const CROSSFADER_CURVE_DEFS: { id: CrossfaderCurve; label: string; sub: string }[] = [
   { id: 'blend', label: 'BLEND', sub: 'Constant' },
   { id: 'linear', label: 'LINEAR', sub: 'Smooth' },
+  { id: 'power', label: 'POWER', sub: 'Club Cut' },
   { id: 'cut', label: 'CUT', sub: 'Scratch' },
 ];
 
@@ -160,11 +161,24 @@ const KEY_LOCK_MODE_DEFS: { id: KeyLockMode; label: string; sub: string }[] = [
 
 const FX_ITEMS: { id: Exclude<ActiveFxName, null>; label: string }[] = [
   { id: 'echo', label: 'ECHO' },
-  { id: 'riser', label: 'RISER' },
-  { id: 'phaser', label: 'PHASER' },
-  { id: 'gate', label: 'GATE' },
+  { id: 'reverb', label: 'REVERB' },
   { id: 'flanger', label: 'FLANGER' },
+  { id: 'phaser', label: 'PHASER' },
   { id: 'crush', label: 'CRUSH' },
+  { id: 'gate', label: 'GATE' },
+  { id: 'slip_roll', label: 'ROLL' },
+  { id: 'vinyl_brake', label: 'BRAKE' },
+];
+
+const V3_VINYL_SKINS: readonly { id: string; label: string; swatch: string; accent: string }[] = [
+  { id: 'obsidian_vinyl', label: 'Obsidian Vinyl', swatch: '#090b0f', accent: '#ffffff' },
+  { id: 'neon_ice', label: 'Neon Ice', swatch: '#071b29', accent: '#48e5fa' },
+  { id: 'cyber_splatter', label: 'Cyber Splatter', swatch: '#13091a', accent: '#ff388e' },
+  { id: 'brushed_titanium', label: 'Brushed Titanium', swatch: '#2a2e35', accent: '#78bcff' },
+  { id: 'forged_carbon', label: 'Forged Carbon', swatch: '#121316', accent: '#ff7030' },
+  { id: 'holo_minidisc', label: 'Holo MiniDisc', swatch: '#17152b', accent: '#b094ff' },
+  { id: 'matte_gold', label: 'Matte Gold', swatch: '#241b09', accent: '#ffd25c' },
+  { id: 'pure_white_studio', label: 'Pure White', swatch: '#f4f5f7', accent: '#0a0a0e' },
 ];
 
 const MIXAUTO_MODES: { id: AutoMixMode; shortLabel: string; sub: string; label: string; tag: string; desc: string }[] = [
@@ -267,6 +281,8 @@ export class DjReleaseUI {
   private crateTargetDeck: DeckId = 'A';
   private activeDrawer: ActiveDrawer = null;
   private setupTab: SetupTab = 'skins';
+  private fxHoldMode = false;
+  private v3VinylSkin: Record<DeckId, string> = { A: 'obsidian_vinyl', B: 'neon_ice' };
   private readonly streaming = new StreamingCatalogService();
   private crateTab: 'local' | 'streaming' = 'local';
   private streamSubTab: 'search' | 'liked' | 'playlists' = 'search';
@@ -991,7 +1007,7 @@ export class DjReleaseUI {
           <div class="sc-brand">
             <span class="sc-brand-mark"></span>
             <span class="sc-brand-title">ARTSS</span>
-            <span class="sc-brand-ver" id="scAppVersion">v${typeof __BUILD_META__ !== 'undefined' ? __BUILD_META__.version : '2.0.0'}</span>
+            <span class="sc-brand-ver" id="scAppVersion">v${typeof __BUILD_META__ !== 'undefined' ? __BUILD_META__.version : '3.0.0'}</span>
             <span class="sc-desk-bpm-pill">
               <span class="sc-master-bpm" id="scDeskMasterBpm">${dA.hasTrack ? dA.bpm.toFixed(1) : '--.-'}</span>
               <span class="sc-master-unit">BPM</span>
@@ -1002,6 +1018,11 @@ export class DjReleaseUI {
             <div class="sc-mob-bpm-readout">
               <span class="sc-master-bpm" id="scMasterBpm">${dA.hasTrack ? dA.bpm.toFixed(1) : '--.-'}</span>
               <span class="sc-master-unit">BPM</span>
+            </div>
+            <div class="sc-v3-phase-meter" id="v3PhaseMeter" title="Phase Alignment Meter">
+              <span class="sc-v3-phase-dot is-a"></span>
+              <span class="sc-v3-phase-track"><span class="sc-v3-phase-pip" id="v3PhasePip"></span></span>
+              <span class="sc-v3-phase-dot is-b"></span>
             </div>
             <div class="sc-view-rocker sc-view-rocker-desk" role="group" aria-label="Deck layout">
               <button class="sc-rocker-btn is-a ${this.deckView === 'A' ? 'is-active' : ''}" data-action="deck-view" data-view="A">A</button>
@@ -1197,6 +1218,7 @@ export class DjReleaseUI {
               <div class="sc-surface sc-surface-fx" data-surface="FX">
                 <div class="sc-fx-header-mob">
                   <span class="sc-master-label" id="fxHeaderMobLabel">${this.tr('touchFx')}</span>
+                  <button class="sc-seg-btn ${this.fxHoldMode ? 'is-active' : ''}" id="btnFxHoldToggle" data-action="fx-hold-toggle">${this.fxHoldMode ? 'HOLD' : 'MOM'}</button>
                   <div class="sc-mob-mix-subswitch">
                     <button class="sc-seg-btn ${this.mixSubMode === 'EQ' ? 'is-active' : ''}" data-action="mix-mode" data-mode="EQ">EQ</button>
                     <button class="sc-seg-btn ${this.mixSubMode === 'FX' ? 'is-active' : ''}" data-action="mix-mode" data-mode="FX">FX</button>
@@ -2850,6 +2872,37 @@ export class DjReleaseUI {
         }
         break;
       }
+      case 'fx-hold-toggle': {
+        this.fxHoldMode = !this.fxHoldMode;
+        const btn = document.getElementById('btnFxHoldToggle');
+        if (btn) {
+          btn.textContent = this.fxHoldMode ? 'HOLD' : 'MOM';
+          btn.classList.toggle('is-active', this.fxHoldMode);
+        }
+        this.haptics.impact('soft');
+        this.showToast(`FX Pad: ${this.fxHoldMode ? 'HOLD' : 'MOMENTARY'}`);
+        break;
+      }
+      case 'v3-vinyl-skin': {
+        const skinId = el.dataset.v3Skin || '';
+        const found = V3_VINYL_SKINS.find((s) => s.id === skinId);
+        if (found) {
+          if (this.jogSkinTarget === 'A' || this.jogSkinTarget === 'BOTH') {
+            this.activeGallerySkinId.A = null;
+            this.v3VinylSkin.A = found.id;
+          }
+          if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') {
+            this.activeGallerySkinId.B = null;
+            this.v3VinylSkin.B = found.id;
+          }
+          this.haptics.impact('soft');
+          if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {
+            this.renderDrawerBody();
+          }
+          this.showToast(`Vinyl Skin: ${found.label} (${this.jogSkinTarget})`);
+        }
+        break;
+      }
       case 'carousel-step': {
         const trackId = el.dataset.track || '';
         const dir = Number(el.dataset.dir) < 0 ? -1 : 1;
@@ -3811,7 +3864,9 @@ export class DjReleaseUI {
 
     const end = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      this.engine.releaseFxXy();
+      if (!this.fxHoldMode) {
+        this.engine.releaseFxXy();
+      }
     };
     canvas.addEventListener('pointerup', end, { signal: rSig });
     canvas.addEventListener('pointercancel', end, { signal: rSig });
@@ -5171,6 +5226,7 @@ export class DjReleaseUI {
           rp.accentB = skA.accentRgb.b * (1 - mixA) + physOut.accentB * mixA;
           rp.skinBitmap = skA.bitmap;
           rp.keepSkinUpright = gallerySpecA?.category === 'MINIDISC';
+          rp.v3VinylSkin = this.v3VinylSkin.A;
           rp.activeZone = jpA.zone;
           rp.isVinylTouched = jpA.isVinylTouched;
           rp.isRimTouched = jpA.isRimTouched;
@@ -5230,6 +5286,7 @@ export class DjReleaseUI {
           rp.accentB = skB.accentRgb.b * (1 - mixB) + physOut.accentB * mixB;
           rp.skinBitmap = skB.bitmap;
           rp.keepSkinUpright = gallerySpecB?.category === 'MINIDISC';
+          rp.v3VinylSkin = this.v3VinylSkin.B;
           rp.activeZone = jpB.zone;
           rp.isVinylTouched = jpB.isVinylTouched;
           rp.isRimTouched = jpB.isRimTouched;
@@ -6449,6 +6506,7 @@ export class DjReleaseUI {
 
   private localizedXfadeCurve(id: CrossfaderCurve): { label: string; sub: string } {
     if (id === 'linear') return { label: this.tr('xfadeLinear'), sub: this.tr('xfadeLinearSub') };
+    if (id === 'power') return { label: 'POWER', sub: 'Club Cut' };
     if (id === 'cut') return { label: this.tr('xfadeCut'), sub: this.tr('xfadeCutSub') };
     return { label: this.tr('xfadeBlend'), sub: this.tr('xfadeBlendSub') };
   }
@@ -6640,10 +6698,24 @@ export class DjReleaseUI {
     const minidiscCount = JOG_GALLERY_SKINS.filter((s) => s.category === 'MINIDISC').length;
 
     const activeFeel = this.engineState.jogFeel;
+    const activeV3Skin = this.v3VinylSkin[inspectDeck];
     return `
       <div class="sc-drawer-section" id="scJogSkinSection">
-        <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${JOG_GALLERY_SKINS.length} DISCS · ${diag.targetResolution > 0 ? `${diag.targetResolution}PX` : 'VECTOR'}</div>
+        <div class="sc-drawer-sec-title">${this.tr('skinSectionTitle')} · ${V3_VINYL_SKINS.length} STUDIO VINYL · ${JOG_GALLERY_SKINS.length} DISCS</div>
         <div class="sc-jog-skin-panel">
+          <div class="sc-carousel-wrap">
+            <button class="sc-carousel-nav" data-action="carousel-step" data-track="scV3VinylCarouselTrack" data-dir="-1" aria-label="Previous vinyl">‹</button>
+            <div class="sc-carousel-track" id="scV3VinylCarouselTrack">
+              ${V3_VINYL_SKINS.map(
+                (vs) => `
+                <button class="sc-jog-carousel-item ${activeGid === null && activeV3Skin === vs.id ? 'is-active' : ''}" data-action="v3-vinyl-skin" data-v3-skin="${vs.id}" title="${vs.label}">
+                  <span class="sc-v3-vinyl-swatch" style="background:${vs.swatch};border-color:${vs.accent}"></span>
+                  <span class="sc-jog-carousel-label">${vs.label}</span>
+                </button>`
+              ).join('')}
+            </div>
+            <button class="sc-carousel-nav" data-action="carousel-step" data-track="scV3VinylCarouselTrack" data-dir="1" aria-label="Next vinyl">›</button>
+          </div>
           <div class="sc-sound-grid" role="group" aria-label="${this.tr('skinTargetLabel')}">
             ${(['A', 'B', 'BOTH'] as const)
               .map(
