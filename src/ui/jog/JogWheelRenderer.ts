@@ -634,23 +634,28 @@ export class JogWheelRenderer {
         const d = discR * 2;
         ctx.drawImage(p.skinBitmap, -discR, -discR, d, d);
       } else {
-        // Pure vector minimal_ring / eco fallback with precision vinyl micro-grooves (0 raster allocs)
-        ctx.fillStyle = '#0b0d10';
+        // Pure vector minimal_ring / eco fallback with precision LP vinyl micro-grooves (0 raster allocs)
+        ctx.fillStyle = '#090b0f';
         ctx.fillRect(-discR, -discR, discR * 2, discR * 2);
         ctx.beginPath();
-        ctx.arc(0, 0, discR * 0.86, 0, TWO_PI);
-        ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-        ctx.lineWidth = 0.9;
+        ctx.arc(0, 0, discR * 0.92, 0, TWO_PI);
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 0.85;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, discR * 0.72, 0, TWO_PI);
-        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.arc(0, 0, discR * 0.81, 0, TWO_PI);
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, discR * 0.69, 0, TWO_PI);
+        ctx.strokeStyle = 'rgba(255,255,255,0.11)';
         ctx.lineWidth = 1.0;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, discR * 0.56, 0, TWO_PI);
+        ctx.arc(0, 0, discR * 0.54, 0, TWO_PI);
         ctx.strokeStyle = this.cachedAccentGlow;
-        ctx.lineWidth = 1.35;
+        ctx.lineWidth = 1.45;
         ctx.stroke();
       }
     }

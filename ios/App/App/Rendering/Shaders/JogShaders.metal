@@ -805,113 +805,16 @@ fragment half4 jogSilverCarbonFragment(
         return half4(pureWhite, 1.0h);
     }
 
+    half3 baked = staticSkinTexture.sample(linearSampler, in.texUv).rgb;
     bool isCrimson = (u.skinVariantId == 1u);
     bool hasCover = ((u.flags & kJogFlagHasCustomCover) != 0u);
     bool tintCover = ((u.flags & kJogFlagCoverTintEnabled) != 0u);
-    bool isDarkStudio = ((u.flags & kJogFlagDarkObsidianSurface) != 0u);
     float phi = atan2(p.y, p.x);
 
     half3 accentP3 = half3(u.emissiveAccentP3.rgb);
     half3 silverTint = half3(u.secondaryColorP3.rgb);
     half headroom = half(u.edrHeadroom);
 
-    // Dark Studio Mode: Authentic glossy vinyl turntable platter with neon outer halo,
-    // concentric LP micro-grooves, diagonal studio sheen, lower-left strobe spill & crisp center label.
-    if (isDarkStudio) {
-        half3 studioCol = half3(0.022h, 0.024h, 0.028h);
-        half3 studioEmissive = half3(0.0h);
-
-        // 1. Machined dark platter rim + glowing outer neon halo ring (r = 0.946)
-        half outerHalo = aaRing(r, 0.946f, 0.0115f);
-        half outerSoftGlow = half(exp(-pow((r - 0.946f) / 0.032f, 2.0f)));
-        half3 ringColor = isCrimson
-            ? half3(0.08h, 0.88h, 1.00h)
-            : half3(0.04h, 0.92h, 1.00h);
-        studioCol = mix(studioCol, ringColor * 0.85h, outerHalo);
-        studioEmissive += ringColor * (outerHalo * 1.15h + outerSoftGlow * 0.22h);
-
-        // 2. Glossy 12-inch vinyl disc surface (r <= 0.930)
-        half vinylMask = aaCoverage(r - 0.930f);
-        if (vinylMask > 0.0005h) {
-            half3 vinylBase;
-            if (hasCover) {
-                vinylBase = sampleRotatedDeckCover(
-                    p, 0.930f, u.platterAngle, coverTexture, linearSampler, accentP3, tintCover
-                );
-            } else {
-                // Deep obsidian vinyl with subtle radial graphite gradation
-                half radialTone = half(0.028f + 0.018f * smoothstep(0.34f, 0.92f, r));
-                vinylBase = half3(radialTone, radialTone * 1.02h, radialTone * 1.08h);
-            }
-
-            // Concentric LP micro-grooves + subtle track-gap bands
-            float grooveFine = sin(r * 560.0f) * 0.55f + sin(r * 210.0f) * 0.45f;
-            float trackBand = 1.0f
-                - 0.14f * exp(-pow((r - 0.56f) / 0.007f, 2.0f))
-                - 0.14f * exp(-pow((r - 0.74f) / 0.007f, 2.0f));
-            float grooveFactor = (0.93f + 0.07f * grooveFine) * trackBand;
-            vinylBase *= half(grooveFactor);
-
-            // Opposing diagonal studio light reflection cones (10:30 & 4:30 o'clock)
-            float sheenAngle = phi + 0.62f + clamp(u.angularVelocity * 0.004f, -0.08f, 0.08f);
-            float cone = pow(abs(cos(sheenAngle)), 7.0f);
-            float coneWide = pow(abs(cos(sheenAngle)), 2.5f);
-            float grooveZone = smoothstep(0.34f, 0.42f, r) * (1.0f - smoothstep(0.88f, 0.93f, r));
-            half sheenIntensity = half((0.16f * cone + 0.045f * coneWide) * grooveZone);
-            vinylBase += half3(sheenIntensity * 0.95h, sheenIntensity * 0.98h, sheenIntensity * 1.04h);
-
-            // Lower-left strobe lamp warm crimson/cyan radial spill onto vinyl grooves
-            float2 lampPos = float2(-0.68f, -0.68f);
-            float lampDist = length(p - lampPos);
-            float lampSpill = exp(-lampDist * 3.4f) * (0.48f + 0.22f * u.audioEnergy) * grooveZone;
-            half3 lampCol = isCrimson
-                ? half3(1.00h, 0.16h, 0.22h)
-                : half3(1.00h, 0.14h, 0.20h);
-            vinylBase += lampCol * half(lampSpill * 0.42f);
-            studioEmissive += lampCol * half(lampSpill * 0.28f);
-
-            // Rotating center vinyl record label (r <= 0.345)
-            half labelMask = aaCoverage(r - 0.345f);
-            if (labelMask > 0.0005h) {
-                float2 rotP = rotate2D(p, u.platterAngle);
-                half3 labelCol;
-                if (hasCover) {
-                    labelCol = sampleRotatedDeckCover(
-                        p, 0.345f, u.platterAngle, coverTexture, linearSampler, accentP3, false
-                    );
-                } else {
-                    half lblGrad = half(0.085f + 0.045f * (0.5f + 0.5f * rotP.y / 0.345f));
-                    labelCol = isCrimson
-                        ? half3(0.86h, 0.87h, 0.89h) * (0.88h + 0.12h * lblGrad)
-                        : half3(0.075h, 0.080h, 0.092h) + half3(lblGrad * 0.35h);
-                }
-                // Crisp inner paper label bevel ring
-                half labelRim = aaRing(r, 0.340f, 0.006f);
-                labelCol = mix(labelCol, half3(0.32h, 0.34h, 0.38h), labelRim * 0.75h);
-
-                // Subtle cue index marker on label edge (12 o'clock rotating with vinyl)
-                float cueLen = smoothstep(0.16f, 0.18f, rotP.y) * (1.0f - smoothstep(0.31f, 0.33f, rotP.y));
-                float cueW = max(fwidth(rotP.x), 0.002f);
-                half cueMark = half((1.0f - smoothstep(0.012f - cueW, 0.012f + cueW, abs(rotP.x))) * cueLen);
-                labelCol = mix(labelCol, ringColor, cueMark * 0.92h);
-                studioEmissive += ringColor * cueMark * 0.55h * labelMask;
-
-                // Machined silver center spindle pin (r <= 0.042)
-                half spindleMask = aaCoverage(r - 0.042f);
-                half3 spindleCol = half3(0.76h, 0.79h, 0.84h) * half(0.72f + 0.28f * (1.0f - r / 0.042f));
-                labelCol = mix(labelCol, spindleCol, spindleMask);
-
-                vinylBase = mix(vinylBase, labelCol, labelMask);
-            }
-
-            studioCol = mix(studioCol, vinylBase, vinylMask);
-        }
-
-        half3 studioLit = applyEDREmissive(studioCol, studioEmissive, headroom);
-        return half4(mix(pureWhite, studioLit, outerMask), 1.0h);
-    }
-
-    half3 baked = staticSkinTexture.sample(linearSampler, in.texUv).rgb;
     half3 baseCol = baked;
     half3 emissiveCol = half3(0.0h);
 
