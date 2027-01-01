@@ -105,6 +105,13 @@ import {
   type StreamingTrackItem,
 } from '../services/StreamingCatalogService';
 import { wasmDspKernel } from '../audio/wasm/WasmDspKernel';
+import {
+  SAMPLER_PACKS,
+  SMART_FX_PADS,
+  StudioSamplerSynth,
+  type SamplerPadDef,
+  type SmartFxPadId,
+} from '../audio/StudioSamplerSynth';
 
 declare const __BUILD_META__:
   | {
@@ -115,8 +122,8 @@ declare const __BUILD_META__:
     }
   | undefined;
 
-type MobileTab = 'DECKS' | 'MIX' | 'STEMS' | 'AUTO';
-type DesktopCenterTab = 'MIX' | 'STEMS' | 'FX' | 'AUTO';
+type MobileTab = 'DECKS' | 'MIX' | 'SAMPLER' | 'AUTO';
+type DesktopCenterTab = 'MIX' | 'SAMPLER' | 'FX' | 'AUTO';
 type DeckFocusView = 'A' | 'AB' | 'B';
 type PadCarouselMode = 'LOOPS' | 'CUES' | 'FX';
 type MixSubMode = 'EQ' | 'FX';
@@ -496,6 +503,13 @@ export class DjReleaseUI {
   private pwaState: PwaStatusSnapshot;
   private vinylStudioOpen = false;
   private activeVinylPreset = 'classic-black';
+  private activeWaveformStyle: 'rgb' | 'classic' | 'emerald' | 'crimson' | 'gold' = 'rgb';
+  private readonly samplerSynth = new StudioSamplerSynth();
+  private samplerSubTab: 'SMART_FX' | 'GRID_FX' | 'SAMPLER' = 'SAMPLER';
+  private samplerPackIndex = 0;
+  private samplerPage: 1 | 2 = 1;
+  private samplerPacksModalOpen = false;
+  private activeSmartFx: SmartFxPadId | null = null;
 
   constructor(engine: DjReleaseEngine) {
     this.engine = engine;
@@ -1056,7 +1070,7 @@ export class DjReleaseUI {
           <section class="sc-center-column">
             <!-- Desktop Minimal 4-Mode Underline Bar -->
             <nav class="sc-center-tabs" role="tablist" aria-label="Mixer surfaces">
-              ${(['MIX', 'STEMS', 'FX', 'AUTO'] as DesktopCenterTab[])
+              ${(['MIX', 'SAMPLER', 'FX', 'AUTO'] as DesktopCenterTab[])
                 .map(
                   (t) =>
                     `<button class="sc-utab ${this.desktopCenterTab === t ? 'is-active' : ''}" data-action="center-tab" data-tab="${t}">${this.localizedCenterTabLabel(t)}</button>`
@@ -1160,40 +1174,9 @@ export class DjReleaseUI {
                 </div>
               </div>
 
-              <!-- 3. STEMS (4-Band Live Isolation) -->
-              <div class="sc-surface sc-surface-stems" data-surface="STEMS">
-                <div class="sc-surface-head">
-                  <div class="sc-deck-pill-switch">
-                    <button class="sc-seg-btn is-a ${this.stemDeck === 'A' ? 'is-active' : ''}" data-action="stem-deck" data-deck="A" id="stemDeckBtnA">${this.tr('deckALabel')}</button>
-                    <button class="sc-seg-btn is-b ${this.stemDeck === 'B' ? 'is-active' : ''}" data-action="stem-deck" data-deck="B" id="stemDeckBtnB">${this.tr('deckBLabel')}</button>
-                  </div>
-                  <button class="sc-text-action" id="stemResetBtn" data-action="stem-reset">${this.tr('reset')}</button>
-                </div>
-
-                <div class="sc-stems-list">
-                  ${STEM_DEFS.map(
-                    (st) => `
-                    <div class="sc-stem-row" data-stem-row="${st.id}" style="--stem-accent:${st.color}">
-                      <div class="sc-stem-meta">
-                        <span class="sc-stem-name">${st.label}</span>
-                        <span class="sc-stem-db" id="stemDb_${st.id}">0.0 dB</span>
-                      </div>
-                      <div class="sc-stem-meter">
-                        <div class="sc-stem-meter-fill" id="stemMeter_${st.id}"></div>
-                      </div>
-                      <div class="sc-stem-controls">
-                        <div class="sc-hfader" data-stem-fader="${st.id}" role="slider" aria-label="${st.label} level">
-                          <div class="sc-hfader-track">
-                            <div class="sc-hfader-fill" id="stemFill_${st.id}"></div>
-                          </div>
-                          <div class="sc-hfader-thumb" id="stemThumb_${st.id}"></div>
-                        </div>
-                        <button class="sc-sm-btn" id="stemSolo_${st.id}" data-action="stem-solo" data-stem="${st.id}">S</button>
-                        <button class="sc-sm-btn" id="stemMute_${st.id}" data-action="stem-mute" data-stem="${st.id}">M</button>
-                      </div>
-                    </div>`
-                  ).join('')}
-                </div>
+              <!-- 3. SAMPLER & SMART FX (edjing Performance Suite: SMART FX | GRID FX | SAMPLER) -->
+              <div class="sc-surface sc-surface-sampler" data-surface="SAMPLER" id="scSamplerSurface">
+                ${this.renderEdjingSamplerSurfaceHtml()}
               </div>
 
               <!-- 4. FX (Minimal 4-FX Strip + Large Luminous XY Pad) -->
@@ -1321,7 +1304,7 @@ export class DjReleaseUI {
         <!-- Portrait Minimal 4-Tab Bar + Spacious 5-Control Thumb Transport -->
         <footer class="sc-mobile-dock">
           <nav class="sc-mob-tabs" role="tablist" aria-label="Primary surfaces">
-            ${(['DECKS', 'MIX', 'STEMS', 'AUTO'] as MobileTab[])
+            ${(['DECKS', 'MIX', 'SAMPLER', 'AUTO'] as MobileTab[])
               .map(
                 (t) =>
                   `<button class="sc-utab ${this.mobileTab === t ? 'is-active' : ''}" data-action="mob-tab" data-tab="${t}">${this.localizedMobileTabLabel(t)}</button>`
@@ -1379,49 +1362,112 @@ export class DjReleaseUI {
           </div>
         </div>
 
-        <!-- Floating Studio Vinyl & Console Theme Rails (Reference Photos 1-3) -->
+        <!-- edjing-Style Skins Studio Modal (Photo 1: ПРОИГРЫВАТЕЛЬ / ВИНИЛ / ФОРМА ВОЛНЫ) -->
         <div class="sc-vinyl-studio-rails ${this.vinylStudioOpen ? 'is-open' : ''}" id="scVinylStudioRails" aria-hidden="${this.vinylStudioOpen ? 'false' : 'true'}">
-          <div class="sc-vs-rail sc-vs-rail-left" role="group" aria-label="Console themes">
-            <button class="sc-vs-theme-btn ${this.skin.id === 'carbon-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="carbon-dark" title="Classic Studio">
-              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#181a20,#0c0d10);color:#ff2a4b">A</span>
-            </button>
-            <button class="sc-vs-theme-btn ${this.skin.id === 'arctic-cobalt' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="arctic-cobalt" title="Neon Cyan">
-              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#0c2238,#071320);color:#00e5ff">A</span>
-            </button>
-            <button class="sc-vs-theme-btn ${this.skin.id === 'slate-ash' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="slate-ash" title="Silver Metal">
-              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#cfd6e2,#647082);color:#0f172a">A</span>
-            </button>
-            <button class="sc-vs-theme-btn ${this.skin.id === 'titanium-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="titanium-dark" title="Gold Edition">
-              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#f5d07a,#9a6b24);color:#141210">A</span>
-            </button>
-            <button class="sc-vs-theme-btn ${this.skin.id === 'crimson-ruby' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="crimson-ruby" title="Neon Pink">
-              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#381122,#190910);color:#ff3b82">A</span>
-            </button>
-            <button class="sc-vs-theme-btn ${this.skin.id === 'pure-white' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="pure-white" title="Pure White">
-              <span class="sc-vs-theme-chip" style="background:#ffffff;color:#0a0a0c">A</span>
-            </button>
-          </div>
+          <div class="sc-edj-skins-sheet" role="dialog" aria-modal="true" aria-label="Skins Studio">
+            <div class="sc-edj-skins-head">
+              <span class="sc-edj-skins-title">${this.locale === 'ru' ? 'Скины' : 'Skins'}</span>
+              <button class="sc-vs-close-btn" data-action="toggle-vinyl-studio" aria-label="Close Skins">×</button>
+            </div>
 
-          <div class="sc-vs-rail sc-vs-rail-right" role="group" aria-label="Vinyl platter skins">
-            <button class="sc-vs-close-btn" data-action="toggle-vinyl-studio" aria-label="Close Vinyl Studio">×</button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'classic-black' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="classic-black" title="Classic Black Vinyl">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 28%,#090a0d 29% 92%,#00e5ff 93% 100%)"></span>
-            </button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'sunset-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="sunset-neon" title="Sunset Pink-Orange">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),linear-gradient(155deg,#ff9436 0%,#ff2e88 58%,#c61aff 100%)"></span>
-            </button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'brushed-silver' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="brushed-silver" title="Brushed Silver">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 26%,transparent 27%),conic-gradient(from 35deg,#e2e8f0,#7c8798,#f8fafc,#64748b,#e2e8f0)"></span>
-            </button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'gold-vinyl' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="gold-vinyl" title="Gold Vinyl">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#141210 0 26%,transparent 27%),conic-gradient(from 35deg,#fde68a,#9a6b24,#fef08a,#784c14,#fde68a)"></span>
-            </button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'cyber-cyan' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="cyber-cyan" title="Cyber Cyan-Violet">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#0b0f18 0 26%,transparent 27%),linear-gradient(145deg,#00f0ff 0%,#3b82f6 52%,#7c3aed 100%)"></span>
-            </button>
-            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'spectrum-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="spectrum-neon" title="Spectrum Neon">
-              <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),conic-gradient(#00f5d4,#00bbf9,#9b5de5,#f15bb5,#fee440,#00f5d4)"></span>
-            </button>
+            <div class="sc-edj-skins-section">
+              <div class="sc-edj-skins-label">${this.locale === 'ru' ? 'ПРОИГРЫВАТЕЛЬ' : 'PLAYER'}</div>
+              <div class="sc-edj-skins-row" role="group" aria-label="Player themes">
+                <button class="sc-vs-theme-btn ${this.skin.id === 'carbon-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="carbon-dark" title="Classic Studio">
+                  <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#181a20,#0c0d10);color:#ffffff">A</span>
+                </button>
+                <button class="sc-vs-theme-btn ${this.skin.id === 'arctic-cobalt' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="arctic-cobalt" title="Neon Cyan">
+                  <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#0c2238,#071320);color:#00e5ff">A</span>
+                </button>
+                <button class="sc-vs-theme-btn ${this.skin.id === 'slate-ash' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="slate-ash" title="Silver Metal">
+                  <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#e2e8f0,#64748b);color:#0f172a">A</span>
+                </button>
+                <button class="sc-vs-theme-btn ${this.skin.id === 'titanium-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="titanium-dark" title="Gold Edition">
+                  <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#fde68a,#9a6b24);color:#141210">A</span>
+                </button>
+                <button class="sc-vs-theme-btn ${this.skin.id === 'crimson-ruby' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="crimson-ruby" title="Neon Pink">
+                  <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#381122,#190910);color:#ff3b82">A</span>
+                </button>
+                <button class="sc-vs-theme-btn ${this.skin.id === 'pure-white' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="pure-white" title="Pure White">
+                  <span class="sc-vs-theme-chip" style="background:#ffffff;color:#0a0a0c">A</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="sc-edj-skins-section">
+              <div class="sc-edj-skins-label">${this.locale === 'ru' ? 'ВИНИЛ' : 'VINYL'}</div>
+              <div class="sc-edj-skins-row" role="group" aria-label="Vinyl platter skins">
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'classic-black' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="classic-black" title="Classic Black">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 28%,#090a0d 29% 92%,#00e5ff 93% 100%)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'sunset-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="sunset-neon" title="Sunset Neon">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),linear-gradient(155deg,#ff9436 0%,#ff2e88 58%,#c61aff 100%)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'emerald-vinyl' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="emerald-vinyl" title="Emerald Green">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#0b140d 0 26%,transparent 27%),radial-gradient(circle,#4ade80 28%,#15803d 75%,#052e16 100%)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'brushed-silver' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="brushed-silver" title="Brushed Silver">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 26%,transparent 27%),conic-gradient(from 35deg,#e2e8f0,#7c8798,#f8fafc,#64748b,#e2e8f0)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'gold-vinyl' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="gold-vinyl" title="Gold Edition">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#141210 0 26%,transparent 27%),conic-gradient(from 35deg,#fde68a,#9a6b24,#fef08a,#784c14,#fde68a)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'cyber-cyan' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="cyber-cyan" title="Cyber Cyan">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#0b0f18 0 26%,transparent 27%),linear-gradient(145deg,#00f0ff 0%,#3b82f6 52%,#7c3aed 100%)"></span>
+                </button>
+                <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'spectrum-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="spectrum-neon" title="Spectrum Neon">
+                  <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),conic-gradient(#00f5d4,#00bbf9,#9b5de5,#f15bb5,#fee440,#00f5d4)"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="sc-edj-skins-section">
+              <div class="sc-edj-skins-label">${this.locale === 'ru' ? 'ФОРМА ВОЛНЫ' : 'WAVEFORM'}</div>
+              <div class="sc-edj-skins-row" role="group" aria-label="Waveform styles">
+                <button class="sc-vs-wave-btn ${this.activeWaveformStyle === 'rgb' ? 'is-active' : ''}" data-action="vinyl-studio-wave" data-wave-style="rgb" title="RGB Spectrum">
+                  <span class="sc-vs-wave-bars" style="background:linear-gradient(90deg,#ef4444,#22c55e,#38bdf8,#ef4444)"></span>
+                </button>
+                <button class="sc-vs-wave-btn ${this.activeWaveformStyle === 'emerald' ? 'is-active' : ''}" data-action="vinyl-studio-wave" data-wave-style="emerald" title="Neon Mint">
+                  <span class="sc-vs-wave-bars" style="background:linear-gradient(90deg,#10b981,#6ee7b7,#34d399)"></span>
+                </button>
+                <button class="sc-vs-wave-btn ${this.activeWaveformStyle === 'crimson' ? 'is-active' : ''}" data-action="vinyl-studio-wave" data-wave-style="crimson" title="Crimson">
+                  <span class="sc-vs-wave-bars" style="background:linear-gradient(90deg,#f43f5e,#fb7185,#e11d48)"></span>
+                </button>
+                <button class="sc-vs-wave-btn ${this.activeWaveformStyle === 'gold' ? 'is-active' : ''}" data-action="vinyl-studio-wave" data-wave-style="gold" title="Warm Gold">
+                  <span class="sc-vs-wave-bars" style="background:linear-gradient(90deg,#f59e0b,#fde047,#fb923c)"></span>
+                </button>
+                <button class="sc-vs-wave-btn ${this.activeWaveformStyle === 'classic' ? 'is-active' : ''}" data-action="vinyl-studio-wave" data-wave-style="classic" title="Ice Cyan">
+                  <span class="sc-vs-wave-bars" style="background:linear-gradient(90deg,#00e5ff,#3b82f6,#00e5ff)"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- edjing-Style "Все наборы" (All Sound Packs) Modal (Photos 3-7) -->
+        <div class="sc-edj-packs-modal ${this.samplerPacksModalOpen ? 'is-open' : ''}" id="scSamplerPacksModal" aria-hidden="${this.samplerPacksModalOpen ? 'false' : 'true'}">
+          <div class="sc-edj-packs-sheet" role="dialog" aria-modal="true" aria-label="All Sampler Packs">
+            <div class="sc-edj-packs-head">
+              <span class="sc-edj-packs-title">${this.locale === 'ru' ? 'Все наборы' : 'All Packs'}</span>
+              <button class="sc-vs-close-btn" data-action="sampler-packs-close" aria-label="Close">×</button>
+            </div>
+            <div class="sc-edj-packs-list" id="scSamplerPacksList">
+              ${SAMPLER_PACKS.map(
+                (pack, idx) => `
+                <div class="sc-edj-pack-row ${idx === this.samplerPackIndex ? 'is-active' : ''}">
+                  <button class="sc-edj-pack-select" data-action="sampler-pack-select" data-pack-index="${idx}">
+                    <span class="sc-edj-pack-cover" style="background:${pack.badgeGradient}">
+                      <span class="sc-edj-pack-play">▶</span>
+                    </span>
+                    <span class="sc-edj-pack-info">
+                      <span class="sc-edj-pack-name">${escapeHtml(pack.name)}</span>
+                      <span class="sc-edj-pack-author">${escapeHtml(pack.author)}</span>
+                    </span>
+                  </button>
+                  <button class="sc-edj-pack-load" data-action="sampler-pack-select" data-pack-index="${idx}" title="Load pack">${idx === this.samplerPackIndex ? '✓' : '↓'}</button>
+                </div>`
+              ).join('')}
+            </div>
           </div>
         </div>
 
@@ -1498,12 +1544,10 @@ export class DjReleaseUI {
             <span class="sc-pad-pill-dot" data-loop-indicator="${deckId}"></span>
           </button>
           <button class="sc-pad-pill ${cls} ${padOpen === 'CUES' ? 'is-active' : ''}" data-action="desk-pad-toggle" data-deck="${deckId}" data-mode="CUES">
-            <span data-i18n-pad="CUES">${this.tr('hotCues')}</span>
-            <span class="sc-pad-pill-dot" data-cue-indicator="${deckId}"></span>
+            <span>SMART FX</span>
           </button>
           <button class="sc-pad-pill ${cls} ${padOpen === 'MACROS' ? 'is-active' : ''}" data-action="desk-pad-toggle" data-deck="${deckId}" data-mode="MACROS">
-            <span data-i18n-pad="MACROS">${this.tr('macros')}</span>
-            <span class="sc-pad-pill-dot" data-macro-indicator="${deckId}"></span>
+            <span>${this.locale === 'ru' ? 'СЭМПЛЕР' : 'SAMPLER'}</span>
           </button>
         </div>
 
@@ -1526,30 +1570,11 @@ export class DjReleaseUI {
           </div>
 
           <div class="sc-desk-pad-pane" data-desk-pane="CUES">
-            <div class="sc-hotcue-grid">
-              ${HOT_CUE_COLORS.map(
-                (col, i) => `
-                <div class="sc-hotcue-slot" style="--cue-color:${col}">
-                  <button class="sc-hotcue-pad" data-action="hotcue-tap" data-deck="${deckId}" data-slot="${i}" data-hotcue-pad="${deckId}:${i}">
-                    <span class="sc-hotcue-num">${i + 1}</span>
-                    <span class="sc-hotcue-time" data-hotcue-time="${deckId}:${i}">+ SET</span>
-                  </button>
-                  <button class="sc-hotcue-clear" data-action="hotcue-clear" data-deck="${deckId}" data-slot="${i}" data-hotcue-clear="${deckId}:${i}" title="Clear Cue ${i + 1}">×</button>
-                </div>`
-              ).join('')}
-            </div>
+            ${this.renderSmartFxGridHtml()}
           </div>
 
           <div class="sc-desk-pad-pane" data-desk-pane="MACROS">
-            <div class="sc-macro-grid">
-              ${TRANSITION_MACROS.map(
-                (m) => `
-                <button class="sc-macro-pad ${cls} is-${m.id}" data-action="macro-trigger" data-deck="${deckId}" data-macro="${m.id}" data-desk-macro-pad="${deckId}:${m.id}">
-                  <span class="sc-macro-lbl">${m.label}</span>
-                  <span class="sc-macro-sub">${m.sub}</span>
-                </button>`
-              ).join('')}
-            </div>
+            ${this.renderCompactSamplerGridHtml()}
           </div>
         </div>
       </div>
@@ -1639,33 +1664,14 @@ export class DjReleaseUI {
               </div>
             </div>
 
-            <!-- Slide 2: HOT CUES (MEMORIZE & JUMP) -->
+            <!-- Slide 2: SMART FX (2x4 edjing FX Pads) -->
             <div class="sc-carousel-slide" data-slide="CUES">
-              <div class="sc-hotcue-grid">
-                ${HOT_CUE_COLORS.map(
-                  (col, i) => `
-                  <div class="sc-hotcue-slot" style="--cue-color:${col}">
-                    <button class="sc-hotcue-pad" data-action="hotcue-tap" data-slot="${i}" data-mob-hotcue-pad="${i}">
-                      <span class="sc-hotcue-num">CUE ${i + 1}</span>
-                      <span class="sc-hotcue-time" data-mob-hotcue-time="${i}">+ SET</span>
-                    </button>
-                    <button class="sc-hotcue-clear" data-action="hotcue-clear" data-slot="${i}" data-mob-hotcue-clear="${i}" title="Clear Cue ${i + 1}">×</button>
-                  </div>`
-                ).join('')}
-              </div>
+              ${this.renderSmartFxGridHtml()}
             </div>
 
-            <!-- Slide 3: INSTANT TRANSITION MACROS -->
+            <!-- Slide 3: SAMPLER (2x4 Color-Underlined Pads) -->
             <div class="sc-carousel-slide" data-slide="FX">
-              <div class="sc-macro-grid">
-                ${TRANSITION_MACROS.map(
-                  (m) => `
-                  <button class="sc-macro-pad ${cls} is-${m.id}" data-action="macro-trigger" data-macro="${m.id}" data-mob-macro-pad="${m.id}">
-                    <span class="sc-macro-lbl">${m.label}</span>
-                    <span class="sc-macro-sub">${m.sub}</span>
-                  </button>`
-                ).join('')}
-              </div>
+              ${this.renderCompactSamplerGridHtml()}
             </div>
           </div>
         </div>
@@ -1676,12 +1682,10 @@ export class DjReleaseUI {
             <span class="sc-pad-pill-dot" id="mobLoopDot"></span>
           </button>
           <button class="sc-launcher-btn ${this.carouselOpen && this.carouselMode === 'CUES' ? 'is-active' : ''}" data-action="carousel-open" data-mode="CUES">
-            <span data-i18n-pad="CUES">${this.tr('hotCues')}</span>
-            <span class="sc-pad-pill-dot" id="mobCueDot"></span>
+            <span>SMART FX</span>
           </button>
           <button class="sc-launcher-btn ${this.carouselOpen && this.carouselMode === 'FX' ? 'is-active' : ''}" data-action="carousel-open" data-mode="FX">
-            <span data-i18n-pad="MACROS">${this.tr('macros')}</span>
-            <span class="sc-pad-pill-dot" id="mobFxDot"></span>
+            <span>${this.locale === 'ru' ? 'СЭМПЛЕР' : 'SAMPLER'}</span>
           </button>
         </div>
       </div>
@@ -2756,6 +2760,115 @@ export class DjReleaseUI {
       case 'vinyl-studio-preset': {
         const presetId = el.dataset.vinylPreset || 'classic-black';
         this.applyStudioVinylPreset(presetId);
+        break;
+      }
+      case 'vinyl-studio-wave': {
+        const style = el.dataset.waveStyle as 'rgb' | 'classic' | 'emerald' | 'crimson' | 'gold' | undefined;
+        if (style) {
+          this.activeWaveformStyle = style;
+          const appEl = this.root.querySelector<HTMLElement>('.sc-app');
+          if (appEl) appEl.dataset.waveStyle = style;
+          this.haptics.impact('light');
+          this.syncVinylStudioUi();
+          this.showToast(`${this.locale === 'ru' ? 'Волна' : 'Waveform'}: ${style.toUpperCase()}`);
+        }
+        break;
+      }
+      case 'sampler-subtab': {
+        const sub = el.dataset.subtab as 'SMART_FX' | 'GRID_FX' | 'SAMPLER' | undefined;
+        if (sub) {
+          this.samplerSubTab = sub;
+          this.haptics.impact('light');
+          this.refreshSamplerSurface();
+        }
+        break;
+      }
+      case 'sampler-pack-prev': {
+        this.samplerPackIndex = (this.samplerPackIndex - 1 + SAMPLER_PACKS.length) % SAMPLER_PACKS.length;
+        this.haptics.impact('light');
+        this.refreshSamplerSurface();
+        break;
+      }
+      case 'sampler-pack-next': {
+        this.samplerPackIndex = (this.samplerPackIndex + 1) % SAMPLER_PACKS.length;
+        this.haptics.impact('light');
+        this.refreshSamplerSurface();
+        break;
+      }
+      case 'sampler-packs-open': {
+        this.samplerPacksModalOpen = true;
+        this.haptics.impact('light');
+        this.syncSamplerPacksModal();
+        break;
+      }
+      case 'sampler-packs-close': {
+        this.samplerPacksModalOpen = false;
+        this.syncSamplerPacksModal();
+        break;
+      }
+      case 'sampler-pack-select': {
+        const idx = Number(el.dataset.packIndex);
+        if (Number.isFinite(idx) && idx >= 0 && idx < SAMPLER_PACKS.length) {
+          this.samplerPackIndex = idx;
+          this.samplerPacksModalOpen = false;
+          this.haptics.impact('soft');
+          this.syncSamplerPacksModal();
+          this.refreshSamplerSurface();
+          const pack = SAMPLER_PACKS[idx];
+          this.samplerSynth.trigger(pack.page1[0]);
+          this.showToast(pack.name);
+        }
+        break;
+      }
+      case 'sampler-page': {
+        const pg = Number(el.dataset.page);
+        if (pg === 1 || pg === 2) {
+          this.samplerPage = pg;
+          this.haptics.impact('light');
+          this.refreshSamplerSurface();
+        }
+        break;
+      }
+      case 'sampler-pad-trigger': {
+        const padIdx = Number(el.dataset.padIndex);
+        const pack = SAMPLER_PACKS[this.samplerPackIndex] ?? SAMPLER_PACKS[0];
+        const list = this.samplerPage === 1 ? pack.page1 : pack.page2;
+        const pad = list[padIdx];
+        if (pad) {
+          this.samplerSynth.trigger(pad);
+          this.haptics.impact('medium');
+          el.classList.remove('is-triggered');
+          void el.offsetWidth;
+          el.classList.add('is-triggered');
+          window.setTimeout(() => el.classList.remove('is-triggered'), 220);
+        }
+        break;
+      }
+      case 'smart-fx-pad': {
+        const fxId = el.dataset.smartFx as SmartFxPadId | undefined;
+        const spec = SMART_FX_PADS.find((item) => item.id === fxId);
+        if (spec) {
+          const turningOff = this.activeSmartFx === spec.id;
+          this.activeSmartFx = turningOff ? null : spec.id;
+          this.haptics.impact(turningOff ? 'light' : 'medium');
+          if (turningOff) {
+            this.engine.releaseFxXy();
+          } else {
+            this.engine.triggerFx(spec.engineFx);
+            this.engine.setFxXy(spec.x, spec.y);
+          }
+          if (!turningOff && (spec.id === 'siren' || spec.id === 'riser')) {
+            this.samplerSynth.trigger({
+              id: spec.id,
+              label: spec.label,
+              color: 'cyan',
+              recipe: spec.id === 'siren' ? 'siren' : 'riser',
+            });
+          }
+          this.root.querySelectorAll<HTMLElement>('[data-action="smart-fx-pad"]').forEach((btn) => {
+            btn.classList.toggle('is-active', btn.dataset.smartFx === this.activeSmartFx);
+          });
+        }
         break;
       }
       case 'select-skin': {
@@ -5383,7 +5496,7 @@ export class DjReleaseUI {
       this.paintMeter(this.vuChASegs, fA.vuLevel, fA.vuLevel);
       this.paintMeter(this.vuChBSegs, fB.vuLevel, fB.vuLevel);
       this.paintSpectralBalanceBars();
-    } else if (activeSurface === 'STEMS') {
+    } else if (activeSurface === 'SAMPLER') {
       const stDeck = s.decks[this.stemDeck];
       const fSt = this.stemDeck === 'A' ? fA : fB;
       let anySolo = false;
@@ -6457,7 +6570,7 @@ export class DjReleaseUI {
 
   private localizedCenterTabLabel(tab: DesktopCenterTab): string {
     if (tab === 'MIX') return this.tr('tabMix');
-    if (tab === 'STEMS') return this.tr('tabStems');
+    if (tab === 'SAMPLER') return this.locale === 'ru' ? 'СЭМПЛЕР' : 'SAMPLER';
     if (tab === 'FX') return this.tr('tabFx');
     return this.tr('tabAuto');
   }
@@ -6465,7 +6578,7 @@ export class DjReleaseUI {
   private localizedMobileTabLabel(tab: MobileTab): string {
     if (tab === 'DECKS') return this.tr('tabDecks');
     if (tab === 'MIX') return this.tr('tabMix');
-    if (tab === 'STEMS') return this.tr('tabStems');
+    if (tab === 'SAMPLER') return this.locale === 'ru' ? 'СЭМПЛЕР' : 'SAMPLER';
     return this.tr('tabAuto');
   }
 
@@ -7004,10 +7117,28 @@ export class DjReleaseUI {
       rails.querySelectorAll<HTMLElement>('[data-action="vinyl-studio-preset"]').forEach((btn) => {
         btn.classList.toggle('is-active', btn.dataset.vinylPreset === this.activeVinylPreset);
       });
+      rails.querySelectorAll<HTMLElement>('[data-action="vinyl-studio-wave"]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.waveStyle === this.activeWaveformStyle);
+      });
     }
     const toggleBtn = this.root.querySelector<HTMLElement>('#btnVinylStudio');
     if (toggleBtn) {
       toggleBtn.classList.toggle('is-active', this.vinylStudioOpen);
+      toggleBtn.textContent = this.locale === 'ru' ? 'ВИНИЛ' : 'VINYL';
+    }
+    if (rails) {
+      const titleEl = rails.querySelector<HTMLElement>('.sc-edj-skins-title');
+      if (titleEl) titleEl.textContent = this.locale === 'ru' ? 'Скины' : 'Skins';
+      const labels = rails.querySelectorAll<HTMLElement>('.sc-edj-skins-label');
+      const ruLabels = ['ПРОИГРЫВАТЕЛЬ', 'ВИНИЛ', 'ФОРМА ВОЛНЫ'];
+      const enLabels = ['PLAYER', 'VINYL', 'WAVEFORM'];
+      labels.forEach((lbl, idx) => {
+        lbl.textContent = (this.locale === 'ru' ? ruLabels : enLabels)[idx] ?? lbl.textContent;
+      });
+    }
+    const packsTitle = this.root.querySelector<HTMLElement>('.sc-edj-packs-title');
+    if (packsTitle) {
+      packsTitle.textContent = this.locale === 'ru' ? 'Все наборы' : 'All Packs';
     }
   }
 
@@ -7035,6 +7166,7 @@ export class DjReleaseUI {
     void this.jogSkinManager.applyGallerySkin('BOTH', dataUrl);
     const labelMap: Record<string, string> = {
       'sunset-neon': 'Sunset Neon',
+      'emerald-vinyl': 'Emerald Green',
       'brushed-silver': 'Brushed Silver',
       'gold-vinyl': 'Gold Edition',
       'cyber-cyan': 'Cyber Cyan',
@@ -7094,6 +7226,14 @@ export class DjReleaseUI {
       grad.addColorStop(1.0, '#7c3aed');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
+    } else if (presetId === 'emerald-vinyl') {
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
+      grad.addColorStop(0.0, '#4ade80');
+      grad.addColorStop(0.58, '#16a34a');
+      grad.addColorStop(0.88, '#14532d');
+      grad.addColorStop(1.0, '#052e16');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
     } else {
       const grad = ctx.createLinearGradient(0, 0, size, size);
       grad.addColorStop(0.0, '#00f5d4');
@@ -7140,5 +7280,117 @@ export class DjReleaseUI {
     canvas.width = 0;
     canvas.height = 0;
     return out;
+  }
+
+  private renderSmartFxGridHtml(): string {
+    return `
+      <div class="sc-edj-smartfx-grid">
+        ${SMART_FX_PADS.map(
+          (fx) => `
+          <button class="sc-edj-smartfx-pad ${this.activeSmartFx === fx.id ? 'is-active' : ''}" data-action="smart-fx-pad" data-smart-fx="${fx.id}">
+            <span class="sc-edj-smartfx-icon" aria-hidden="true">◈</span>
+            <span class="sc-edj-smartfx-lbl">${fx.label}</span>
+          </button>`
+        ).join('')}
+      </div>`;
+  }
+
+  private renderCompactSamplerGridHtml(): string {
+    const pack = SAMPLER_PACKS[this.samplerPackIndex] ?? SAMPLER_PACKS[0];
+    const pads: readonly SamplerPadDef[] = this.samplerPage === 1 ? pack.page1 : pack.page2;
+    return `
+      <div class="sc-edj-sampler-compact">
+        <div class="sc-edj-pack-bar">
+          <button class="sc-edj-pack-nav" data-action="sampler-pack-prev" aria-label="Previous pack">‹</button>
+          <button class="sc-edj-pack-trigger" data-action="sampler-packs-open">${escapeHtml(pack.name)} ▾</button>
+          <button class="sc-edj-pack-nav" data-action="sampler-pack-next" aria-label="Next pack">›</button>
+        </div>
+        <div class="sc-edj-sampler-grid">
+          ${pads
+            .map(
+              (pad, i) => `
+            <button class="sc-edj-sampler-pad is-${pad.color}" data-action="sampler-pad-trigger" data-pad-index="${i}">
+              <span class="sc-edj-sampler-lbl">${escapeHtml(pad.label)}</span>
+              <span class="sc-edj-sampler-bar"></span>
+            </button>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+  }
+
+  private renderEdjingSamplerSurfaceHtml(): string {
+    const pack = SAMPLER_PACKS[this.samplerPackIndex] ?? SAMPLER_PACKS[0];
+    const pads: readonly SamplerPadDef[] = this.samplerPage === 1 ? pack.page1 : pack.page2;
+
+    return `
+      <div class="sc-edj-perf-shell">
+        <div class="sc-edj-perf-tabs" role="tablist">
+          <button class="sc-edj-perf-tab ${this.samplerSubTab === 'SMART_FX' ? 'is-active' : ''}" data-action="sampler-subtab" data-subtab="SMART_FX">SMART FX</button>
+          <button class="sc-edj-perf-tab ${this.samplerSubTab === 'GRID_FX' ? 'is-active' : ''}" data-action="sampler-subtab" data-subtab="GRID_FX">GRID FX</button>
+          <button class="sc-edj-perf-tab ${this.samplerSubTab === 'SAMPLER' ? 'is-active' : ''}" data-action="sampler-subtab" data-subtab="SAMPLER">${this.locale === 'ru' ? 'СЭМПЛЕР' : 'SAMPLER'}</button>
+        </div>
+
+        ${
+          this.samplerSubTab === 'SMART_FX'
+            ? `<div class="sc-edj-perf-body">${this.renderSmartFxGridHtml()}</div>`
+            : this.samplerSubTab === 'GRID_FX'
+              ? `<div class="sc-edj-perf-body sc-edj-gridfx-body">
+                  <div class="sc-fx-strip">
+                    ${FX_ITEMS.map(
+                      (f) => `<button class="sc-fx-btn" data-action="fx-select" data-fx="${f.id}">${f.label}</button>`
+                    ).join('')}
+                  </div>
+                  ${this.renderSmartFxGridHtml()}
+                </div>`
+              : `<div class="sc-edj-perf-body sc-edj-sampler-body">
+                  <div class="sc-edj-pack-bar">
+                    <button class="sc-edj-pack-nav" data-action="sampler-pack-prev" aria-label="Previous pack">‹</button>
+                    <button class="sc-edj-pack-trigger" data-action="sampler-packs-open">${escapeHtml(pack.name)} ▾</button>
+                    <button class="sc-edj-pack-nav" data-action="sampler-pack-next" aria-label="Next pack">›</button>
+                  </div>
+                  <div class="sc-edj-sampler-grid">
+                    ${pads
+                      .map(
+                        (pad, i) => `
+                      <button class="sc-edj-sampler-pad is-${pad.color}" data-action="sampler-pad-trigger" data-pad-index="${i}">
+                        <span class="sc-edj-sampler-lbl">${escapeHtml(pad.label)}</span>
+                        <span class="sc-edj-sampler-bar"></span>
+                      </button>`
+                      )
+                      .join('')}
+                  </div>
+                  <div class="sc-edj-pager">
+                    <button class="sc-edj-page-btn ${this.samplerPage === 1 ? 'is-active' : ''}" data-action="sampler-page" data-page="1">Page 1</button>
+                    <button class="sc-edj-page-btn ${this.samplerPage === 2 ? 'is-active' : ''}" data-action="sampler-page" data-page="2">Page 2</button>
+                  </div>
+                </div>`
+        }
+      </div>`;
+  }
+
+  private refreshSamplerSurface(): void {
+    const surface = this.root.querySelector<HTMLElement>('#scSamplerSurface');
+    if (surface) {
+      surface.innerHTML = this.renderEdjingSamplerSurfaceHtml();
+    }
+    this.root.querySelectorAll<HTMLElement>('[data-slide="FX"], [data-desk-pane="MACROS"]').forEach((el) => {
+      el.innerHTML = this.renderCompactSamplerGridHtml();
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-slide="CUES"], [data-desk-pane="CUES"]').forEach((el) => {
+      el.innerHTML = this.renderSmartFxGridHtml();
+    });
+  }
+
+  private syncSamplerPacksModal(): void {
+    const modal = this.root.querySelector<HTMLElement>('#scSamplerPacksModal');
+    if (!modal) return;
+    modal.classList.toggle('is-open', this.samplerPacksModalOpen);
+    modal.setAttribute('aria-hidden', this.samplerPacksModalOpen ? 'false' : 'true');
+    modal.querySelectorAll<HTMLElement>('.sc-edj-pack-row').forEach((row, idx) => {
+      row.classList.toggle('is-active', idx === this.samplerPackIndex);
+      const loadBtn = row.querySelector<HTMLElement>('.sc-edj-pack-load');
+      if (loadBtn) loadBtn.textContent = idx === this.samplerPackIndex ? '✓' : '↓';
+    });
   }
 }
