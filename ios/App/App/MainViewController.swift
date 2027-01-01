@@ -153,9 +153,12 @@ open class MainViewController: CAPBridgeViewController {
         wv.scrollView.alwaysBounceHorizontal = false
     }
 
-    // MARK: - Native Metal 4 / Metal 3 Jog Overlays
+    // MARK: - Native Metal 4 / Metal 3 Jog Overlays (disabled at runtime — Web Canvas jog engine is active)
+
+    private static let enableNativeJogOverlays = false
 
     private func installNativeMetalJogOverlays() {
+        guard Self.enableNativeJogOverlays else { return }
         guard jogHostA == nil, jogHostB == nil else { return }
 
         let haptics = JogHapticsController.shared
