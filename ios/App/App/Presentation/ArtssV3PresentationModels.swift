@@ -14,11 +14,12 @@ public final class ArtssV3PresentationViewModel: ObservableObject {
     private let fxUseCase: FxUseCase
     private let skinUseCase: SkinUseCase
 
-    public init(container: StudioDIContainer = .shared) {
-        self.deckUseCase = DeckUseCase(engine: container.deckEngine)
-        self.mixerUseCase = MixerUseCase(engine: container.mixerEngine)
-        self.fxUseCase = FxUseCase(engine: container.fxEngine)
-        self.skinUseCase = SkinUseCase(repository: container.skinRepository)
+    public init(container: StudioDIContainer? = nil) {
+        let resolved = container ?? .shared
+        self.deckUseCase = DeckUseCase(engine: resolved.deckEngine)
+        self.mixerUseCase = MixerUseCase(engine: resolved.mixerEngine)
+        self.fxUseCase = FxUseCase(engine: resolved.fxEngine)
+        self.skinUseCase = SkinUseCase(repository: resolved.skinRepository)
     }
 
     public func selectSkin(_ skin: ArtssV3VinylSkinId, for side: JogDeckSide) {

@@ -6,8 +6,8 @@ import Foundation
 public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProtocol, FxEngineProtocol {
     private let audioEngine: LockFreeScratchAudioEngine
 
-    public init(audioEngine: LockFreeScratchAudioEngine = .shared) {
-        self.audioEngine = audioEngine
+    public init(audioEngine: LockFreeScratchAudioEngine? = nil) {
+        self.audioEngine = audioEngine ?? .shared
         artss_cpp_init_dsp(48000.0)
     }
 
@@ -110,14 +110,15 @@ public final class StudioDIContainer {
     public let libraryRepository: any LibraryRepositoryProtocol
 
     public init(
-        audioAdapter: StudioAudioDomainAdapter = StudioAudioDomainAdapter(),
-        skinRepository: any SkinRepositoryProtocol = StudioSkinRepository(),
-        libraryRepository: any LibraryRepositoryProtocol = StudioLibraryRepository()
+        audioAdapter: StudioAudioDomainAdapter? = nil,
+        skinRepository: (any SkinRepositoryProtocol)? = nil,
+        libraryRepository: (any LibraryRepositoryProtocol)? = nil
     ) {
-        self.deckEngine = audioAdapter
-        self.mixerEngine = audioAdapter
-        self.fxEngine = audioAdapter
-        self.skinRepository = skinRepository
-        self.libraryRepository = libraryRepository
+        let resolvedAudio = audioAdapter ?? StudioAudioDomainAdapter()
+        self.deckEngine = resolvedAudio
+        self.mixerEngine = resolvedAudio
+        self.fxEngine = resolvedAudio
+        self.skinRepository = skinRepository ?? StudioSkinRepository()
+        self.libraryRepository = libraryRepository ?? StudioLibraryRepository()
     }
 }
