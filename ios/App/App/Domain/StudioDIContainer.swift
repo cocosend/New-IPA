@@ -46,12 +46,12 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
     }
 
     public func setDeckEq(side: JogDeckSide, low: Float, mid: Float, high: Float) {
-        audioEngine.setDeckEQ(low: low, mid: mid, high: high, for: side)
+        audioEngine.setEQGains(low: low, mid: mid, high: high, for: side)
     }
 
     public func setDeckFilter(side: JogDeckSide, normalized: Float, resonanceQ: Float) {
         _ = resonanceQ
-        audioEngine.setDeckToneFilter(normalized, for: side)
+        audioEngine.setToneFilter(normalized, for: side)
     }
 
     public func applyFx(mode: ArtssV3FxMode, x: Float, y: Float, bpm: Float, freeze: Bool, active: Bool) {
