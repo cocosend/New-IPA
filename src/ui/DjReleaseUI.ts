@@ -494,6 +494,8 @@ export class DjReleaseUI {
   private lastDrawerRenderKey = '';
   private readonly pwa: PwaManager;
   private pwaState: PwaStatusSnapshot;
+  private vinylStudioOpen = false;
+  private activeVinylPreset = 'classic-black';
 
   constructor(engine: DjReleaseEngine) {
     this.engine = engine;
@@ -1014,6 +1016,7 @@ export class DjReleaseUI {
             <button class="sc-icon-btn sc-pwa-install-btn" id="btnInstallApp" data-action="pwa-install" title="${this.tr('tooltipInstall')}" hidden>${this.tr('install')}</button>
             <button class="sc-icon-btn sc-pwa-update-btn" id="btnPwaUpdate" data-action="pwa-update" title="${this.tr('tooltipUpdate')}" hidden>${this.tr('update')}</button>
             <button class="sc-icon-btn sc-theme-btn" id="btnThemeToggle" data-action="toggle-theme" aria-label="${this.skin.isDark ? 'Switch to Pure White' : 'Switch to Obsidian Dark'}" title="${this.skin.isDark ? 'Pure White' : 'Obsidian Dark'}">${this.skin.isDark ? '☀' : '☾'}</button>
+            <button class="sc-icon-btn sc-vinyl-studio-btn ${this.vinylStudioOpen ? 'is-active' : ''}" id="btnVinylStudio" data-action="toggle-vinyl-studio" title="${this.locale === 'ru' ? 'Скины винила и пульта' : 'Vinyl & Console Skins'}">${this.locale === 'ru' ? 'ВИНИЛ' : 'VINYL'}</button>
             <button class="sc-icon-btn" id="btnRec" data-action="rec" title="${this.tr('tooltipRec')}">
               <span class="sc-rec-dot"></span>
               <span id="recLabel">${this.tr('rec')}</span>
@@ -1373,6 +1376,52 @@ export class DjReleaseUI {
             </div>
             <p class="sc-pwa-modal-copy" id="scIosModalCopy">${this.tr('iosInstallBody')}</p>
             <button class="sc-bounce-btn is-a sc-pwa-modal-ok" id="scIosModalOkBtn" data-action="pwa-close-ios">${this.tr('iosInstallOk')}</button>
+          </div>
+        </div>
+
+        <!-- Floating Studio Vinyl & Console Theme Rails (Reference Photos 1-3) -->
+        <div class="sc-vinyl-studio-rails ${this.vinylStudioOpen ? 'is-open' : ''}" id="scVinylStudioRails" aria-hidden="${this.vinylStudioOpen ? 'false' : 'true'}">
+          <div class="sc-vs-rail sc-vs-rail-left" role="group" aria-label="Console themes">
+            <button class="sc-vs-theme-btn ${this.skin.id === 'carbon-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="carbon-dark" title="Classic Studio">
+              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#181a20,#0c0d10);color:#ff2a4b">A</span>
+            </button>
+            <button class="sc-vs-theme-btn ${this.skin.id === 'arctic-cobalt' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="arctic-cobalt" title="Neon Cyan">
+              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#0c2238,#071320);color:#00e5ff">A</span>
+            </button>
+            <button class="sc-vs-theme-btn ${this.skin.id === 'slate-ash' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="slate-ash" title="Silver Metal">
+              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#cfd6e2,#647082);color:#0f172a">A</span>
+            </button>
+            <button class="sc-vs-theme-btn ${this.skin.id === 'titanium-dark' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="titanium-dark" title="Gold Edition">
+              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#f5d07a,#9a6b24);color:#141210">A</span>
+            </button>
+            <button class="sc-vs-theme-btn ${this.skin.id === 'crimson-ruby' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="crimson-ruby" title="Neon Pink">
+              <span class="sc-vs-theme-chip" style="background:linear-gradient(135deg,#381122,#190910);color:#ff3b82">A</span>
+            </button>
+            <button class="sc-vs-theme-btn ${this.skin.id === 'pure-white' ? 'is-active' : ''}" data-action="vinyl-studio-theme" data-skin-id="pure-white" title="Pure White">
+              <span class="sc-vs-theme-chip" style="background:#ffffff;color:#0a0a0c">A</span>
+            </button>
+          </div>
+
+          <div class="sc-vs-rail sc-vs-rail-right" role="group" aria-label="Vinyl platter skins">
+            <button class="sc-vs-close-btn" data-action="toggle-vinyl-studio" aria-label="Close Vinyl Studio">×</button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'classic-black' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="classic-black" title="Classic Black Vinyl">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 28%,#090a0d 29% 92%,#00e5ff 93% 100%)"></span>
+            </button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'sunset-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="sunset-neon" title="Sunset Pink-Orange">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),linear-gradient(155deg,#ff9436 0%,#ff2e88 58%,#c61aff 100%)"></span>
+            </button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'brushed-silver' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="brushed-silver" title="Brushed Silver">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#14161a 0 26%,transparent 27%),conic-gradient(from 35deg,#e2e8f0,#7c8798,#f8fafc,#64748b,#e2e8f0)"></span>
+            </button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'gold-vinyl' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="gold-vinyl" title="Gold Vinyl">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#141210 0 26%,transparent 27%),conic-gradient(from 35deg,#fde68a,#9a6b24,#fef08a,#784c14,#fde68a)"></span>
+            </button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'cyber-cyan' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="cyber-cyan" title="Cyber Cyan-Violet">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#0b0f18 0 26%,transparent 27%),linear-gradient(145deg,#00f0ff 0%,#3b82f6 52%,#7c3aed 100%)"></span>
+            </button>
+            <button class="sc-vs-disc-btn ${this.activeVinylPreset === 'spectrum-neon' ? 'is-active' : ''}" data-action="vinyl-studio-preset" data-vinyl-preset="spectrum-neon" title="Spectrum Neon">
+              <span class="sc-vs-disc" style="background:radial-gradient(circle,#111317 0 26%,transparent 27%),conic-gradient(#00f5d4,#00bbf9,#9b5de5,#f15bb5,#fee440,#00f5d4)"></span>
+            </button>
           </div>
         </div>
 
@@ -2683,7 +2732,30 @@ export class DjReleaseUI {
         this.applySkinTheme(nextSkin);
         this.rebuildPlatterSvgs();
         if (this.activeDrawer) this.renderDrawerBody();
+        this.syncVinylStudioUi();
         this.showToast(this.skin.name);
+        break;
+      }
+      case 'toggle-vinyl-studio': {
+        this.vinylStudioOpen = !this.vinylStudioOpen;
+        this.haptics.impact('light');
+        this.syncVinylStudioUi();
+        break;
+      }
+      case 'vinyl-studio-theme': {
+        const sid = el.dataset.skinId as HardwareSkinId;
+        if (sid) {
+          this.applySkinTheme(sid);
+          this.rebuildPlatterSvgs();
+          this.haptics.impact('soft');
+          this.syncVinylStudioUi();
+          this.showToast(this.skin.name);
+        }
+        break;
+      }
+      case 'vinyl-studio-preset': {
+        const presetId = el.dataset.vinylPreset || 'classic-black';
+        this.applyStudioVinylPreset(presetId);
         break;
       }
       case 'select-skin': {
@@ -6919,5 +6991,154 @@ export class DjReleaseUI {
         }
       }
     }
+  }
+
+  private syncVinylStudioUi(): void {
+    const rails = this.root.querySelector<HTMLElement>('#scVinylStudioRails');
+    if (rails) {
+      rails.classList.toggle('is-open', this.vinylStudioOpen);
+      rails.setAttribute('aria-hidden', this.vinylStudioOpen ? 'false' : 'true');
+      rails.querySelectorAll<HTMLElement>('[data-action="vinyl-studio-theme"]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.skinId === this.skin.id);
+      });
+      rails.querySelectorAll<HTMLElement>('[data-action="vinyl-studio-preset"]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.vinylPreset === this.activeVinylPreset);
+      });
+    }
+    const toggleBtn = this.root.querySelector<HTMLElement>('#btnVinylStudio');
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('is-active', this.vinylStudioOpen);
+    }
+  }
+
+  private applyStudioVinylPreset(presetId: string): void {
+    this.activeVinylPreset = presetId;
+    this.syncVinylStudioUi();
+    this.haptics.impact('soft');
+
+    if (presetId === 'classic-black') {
+      this.activeGallerySkinId.A = null;
+      this.activeGallerySkinId.B = null;
+      this.nativeJogBridge.setSkin('A', 'silverCarbon', 0);
+      this.nativeJogBridge.setSkin('B', 'silverCarbon', 1);
+      this.nativeJogBridge.setCustomAsset('BOTH', '');
+      this.jogSkinManager.setMinimalRing('BOTH');
+      this.showToast(this.locale === 'ru' ? 'Винил: Classic Black' : 'Vinyl: Classic Black');
+      return;
+    }
+
+    const dataUrl = this.buildStudioVinylDataUrl(presetId);
+    if (!dataUrl) return;
+    this.nativeJogBridge.setSkin('A', 'silverCarbon', 0);
+    this.nativeJogBridge.setSkin('B', 'silverCarbon', 1);
+    this.nativeJogBridge.setCustomAsset('BOTH', dataUrl);
+    void this.jogSkinManager.applyGallerySkin('BOTH', dataUrl);
+    const labelMap: Record<string, string> = {
+      'sunset-neon': 'Sunset Neon',
+      'brushed-silver': 'Brushed Silver',
+      'gold-vinyl': 'Gold Edition',
+      'cyber-cyan': 'Cyber Cyan',
+      'spectrum-neon': 'Spectrum Neon',
+    };
+    this.showToast(`${this.locale === 'ru' ? 'Винил' : 'Vinyl'}: ${labelMap[presetId] ?? presetId}`);
+  }
+
+  private buildStudioVinylDataUrl(presetId: string): string {
+    if (typeof document === 'undefined') return '';
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const r = size * 0.5;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (presetId === 'sunset-neon') {
+      const grad = ctx.createLinearGradient(0, 0, size * 0.85, size);
+      grad.addColorStop(0.0, '#ff9838');
+      grad.addColorStop(0.42, '#ff3d7f');
+      grad.addColorStop(0.78, '#d91ee6');
+      grad.addColorStop(1.0, '#9617d4');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    } else if (presetId === 'brushed-silver') {
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0.0, '#e5eaf2');
+      grad.addColorStop(0.28, '#8a95a6');
+      grad.addColorStop(0.52, '#f8fafc');
+      grad.addColorStop(0.76, '#707b8c');
+      grad.addColorStop(1.0, '#dce2ec');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    } else if (presetId === 'gold-vinyl') {
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0.0, '#fde68a');
+      grad.addColorStop(0.3, '#a47222');
+      grad.addColorStop(0.55, '#fef08a');
+      grad.addColorStop(0.8, '#7e5214');
+      grad.addColorStop(1.0, '#f6d167');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    } else if (presetId === 'cyber-cyan') {
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0.0, '#00f5ff');
+      grad.addColorStop(0.48, '#2563eb');
+      grad.addColorStop(1.0, '#7c3aed');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0.0, '#00f5d4');
+      grad.addColorStop(0.25, '#00bbf9');
+      grad.addColorStop(0.5, '#9b5de5');
+      grad.addColorStop(0.75, '#f15bb5');
+      grad.addColorStop(1.0, '#fee440');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    // Subtle LP concentric grooves baked into the vinyl texture
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+    ctx.lineWidth = 1;
+    for (let gr = r * 0.36; gr < r * 0.96; gr += 5) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, gr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Clean matte center label disc (matches reference photos 1-6)
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = presetId === 'brushed-silver' || presetId === 'gold-vinyl' ? '#14161a' : '#f4f5f7';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.stroke();
+
+    // Subtle center brand ring & spindle hole
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.24, 0, Math.PI * 2);
+    ctx.strokeStyle = presetId === 'brushed-silver' || presetId === 'gold-vinyl' ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.045, 0, Math.PI * 2);
+    ctx.fillStyle = '#0c0d10';
+    ctx.fill();
+    ctx.restore();
+
+    const out = canvas.toDataURL('image/png');
+    canvas.width = 0;
+    canvas.height = 0;
+    return out;
   }
 }

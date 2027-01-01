@@ -88,22 +88,22 @@
 
 /* ---- 70% DARK / GRAPHITE / SLATE THEMES ---- */
 [data-skin="carbon-dark"] {
-  --bg-canvas: #0a0a0c;
-  --bg-surface: #111318;
-  --bg-raised: #181c24;
-  --bg-well: #060709;
-  --border-hair: rgba(255, 255, 255, 0.075);
+  --bg-canvas: #0e0f12;
+  --bg-surface: #15171c;
+  --bg-raised: #1d2027;
+  --bg-well: #08090b;
+  --border-hair: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
   --spec-top: rgba(255, 255, 255, 0.085);
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --text-dim: #5d697d;
-  --deck-a: #0a84ff;
-  --deck-b: #ff6b00;
-  --mix-auto: #38bdf8;
-  --fader-cap-bg: linear-gradient(180deg, #2d3442 0%, #171b23 50%, #0e1116 100%);
-  --fader-cap-line: rgba(248, 250, 252, 0.9);
-  --knob-cap-bg: radial-gradient(circle at 32% 26%, #2f3644 0%, #151820 56%, #0b0d12 100%);
+  --deck-a: #00e5ff;
+  --deck-b: #ff2e63;
+  --mix-auto: #00e5ff;
+  --fader-cap-bg: linear-gradient(180deg, #2b2f3a 0%, #171a21 50%, #0e1015 100%);
+  --fader-cap-line: rgba(248, 250, 252, 0.92);
+  --knob-cap-bg: radial-gradient(circle at 32% 26%, #2f3542 0%, #151820 56%, #0b0d12 100%);
 }
 
 [data-skin="slate-ash"] {
@@ -5747,6 +5747,149 @@ select {
   cursor: pointer;
   color: inherit;
 }
+
+/* ==========================================================================
+   STUDIO VINYL & CONSOLE SKIN SIDE RAILS + HARDWARE TRANSPORT (Photos 1-6)
+   ========================================================================== */
+
+.sc-vinyl-studio-btn.is-active {
+  border-color: var(--deck-a);
+  color: var(--deck-a);
+}
+
+.sc-vinyl-studio-rails {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(var(--safe-top, 0px) + 46px) 6px calc(var(--safe-bottom, 0px) + 92px) 6px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 180ms ease, visibility 180ms ease;
+}
+
+.sc-vinyl-studio-rails.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.sc-vs-rail {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border-radius: 16px;
+  background: rgba(18, 20, 25, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  max-height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-skin="pure-white"] .sc-vs-rail {
+  background: #ffffff;
+  border: 1px solid #e5e5ea;
+}
+
+.sc-vs-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+[data-skin="pure-white"] .sc-vs-close-btn {
+  border-color: #d1d5db;
+  background: #f8fafc;
+  color: #0a0a0c;
+}
+
+.sc-vs-theme-btn,
+.sc-vs-disc-btn {
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-vs-theme-btn.is-active,
+.sc-vs-disc-btn.is-active {
+  border-color: #00e5ff;
+  background: rgba(0, 229, 255, 0.14);
+}
+
+.sc-vs-theme-chip {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Outfit', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.sc-vs-disc {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: block;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+}
+
+/* Circular studio hardware Play & CUE buttons in dark mode (Photos 1-6) */
+[data-skin="carbon-dark"] .sc-tbtn.is-play,
+[data-skin="carbon-dark"] .sc-tbtn.is-cue,
+[data-skin="arctic-cobalt"] .sc-tbtn.is-play,
+[data-skin="arctic-cobalt"] .sc-tbtn.is-cue,
+[data-skin="crimson-ruby"] .sc-tbtn.is-play,
+[data-skin="crimson-ruby"] .sc-tbtn.is-cue {
+  border-radius: 999px;
+}
+
+[data-skin="carbon-dark"] .sc-tbtn.is-cue {
+  border-color: rgba(235, 195, 92, 0.42);
+  color: #f3d58d;
+  background: #14161b;
+}
+
+[data-skin="carbon-dark"] .sc-tbtn.is-play {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: #16181e;
+}
+
+[data-skin="carbon-dark"] .sc-tbtn.is-play.is-playing {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.12);
+}
+
+[data-skin="carbon-dark"] .sc-vfader-fill {
+  background: linear-gradient(180deg, #00e5ff 0%, #0ea5e9 100%);
+}
+
 
 
 

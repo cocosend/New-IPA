@@ -703,12 +703,15 @@ public final class ArtssStreamingProxyPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// Non-interactive sibling UIView rendering the turntable tonearm over `MetalJogHostView`
-/// without attaching sublayers onto `CAMetalLayer` or triggering offscreen shadow rasterization.
+/// Non-interactive sibling UIView rendering the machined turntable tonearm and lower-left
+/// strobe lamp over `MetalJogHostView` without attaching sublayers onto `CAMetalLayer`.
 private final class ArtssTonearmOverlayView: UIView {
     private let deckSide: JogDeckSide
+    private let strobeHousingLayer = CAShapeLayer()
+    private let strobeLedLayer = CAShapeLayer()
     private let gimbalLayer = CAShapeLayer()
     private let pivotLayer = CALayer()
+    private let armShadowLayer = CAShapeLayer()
     private let armLayer = CAShapeLayer()
     private let headshellLayer = CAShapeLayer()
     private let stylusLedLayer = CAShapeLayer()
@@ -723,17 +726,24 @@ private final class ArtssTonearmOverlayView: UIView {
         isOpaque = false
         backgroundColor = .clear
 
+        armShadowLayer.lineCap = .round
+        armShadowLayer.lineJoin = .round
+        armShadowLayer.fillColor = UIColor.clear.cgColor
+
         armLayer.lineCap = .round
         armLayer.lineJoin = .round
         armLayer.fillColor = UIColor.clear.cgColor
 
-        headshellLayer.lineCap = .round
+        headshellLayer.lineCap = .butt
         headshellLayer.lineJoin = .round
 
+        pivotLayer.addSublayer(armShadowLayer)
         pivotLayer.addSublayer(armLayer)
         pivotLayer.addSublayer(headshellLayer)
         pivotLayer.addSublayer(stylusLedLayer)
 
+        layer.addSublayer(strobeHousingLayer)
+        layer.addSublayer(strobeLedLayer)
         layer.addSublayer(gimbalLayer)
         layer.addSublayer(pivotLayer)
         updateAppearance()
@@ -751,17 +761,42 @@ private final class ArtssTonearmOverlayView: UIView {
         lastLayoutSize = bounds.size
 
         let scale = window?.screen.scale ?? (traitCollection.displayScale > 0 ? traitCollection.displayScale : 3.0)
+        strobeHousingLayer.contentsScale = scale
+        strobeLedLayer.contentsScale = scale
         gimbalLayer.contentsScale = scale
+        armShadowLayer.contentsScale = scale
         armLayer.contentsScale = scale
         headshellLayer.contentsScale = scale
         stylusLedLayer.contentsScale = scale
 
-        let pivot = CGPoint(x: bounds.width * 0.80, y: bounds.height * 0.20)
-        let gimbalRadius = max(7.0, side * 0.052)
-        let armLength = side * 0.46
+        // Top-right turntable gimbal mount & lower-left strobe lamp button (photos 1-6)
+        let pivot = CGPoint(x: bounds.width * 0.86, y: bounds.height * 0.14)
+        let gimbalRadius = max(8.0, side * 0.062)
+        let armLength = side * 0.56
+
+        let strobeCenter = CGPoint(x: bounds.width * 0.14, y: bounds.height * 0.86)
+        let strobeRadius = max(6.5, side * 0.052)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+
+        strobeHousingLayer.frame = bounds
+        strobeHousingLayer.path = UIBezierPath(
+            arcCenter: strobeCenter,
+            radius: strobeRadius,
+            startAngle: 0,
+            endAngle: .pi * 2.0,
+            clockwise: true
+        ).cgPath
+
+        strobeLedLayer.frame = bounds
+        strobeLedLayer.path = UIBezierPath(
+            arcCenter: CGPoint(x: strobeCenter.x + strobeRadius * 0.28, y: strobeCenter.y - strobeRadius * 0.28),
+            radius: max(2.2, strobeRadius * 0.28),
+            startAngle: 0,
+            endAngle: .pi * 2.0,
+            clockwise: true
+        ).cgPath
 
         gimbalLayer.frame = bounds
         let gimbalPath = UIBezierPath(
@@ -773,7 +808,7 @@ private final class ArtssTonearmOverlayView: UIView {
         )
         gimbalPath.append(UIBezierPath(
             arcCenter: pivot,
-            radius: gimbalRadius * 0.42,
+            radius: gimbalRadius * 0.44,
             startAngle: 0,
             endAngle: .pi * 2.0,
             clockwise: true
@@ -785,30 +820,40 @@ private final class ArtssTonearmOverlayView: UIView {
         pivotLayer.position = pivot
 
         let armOrigin = CGPoint(x: side * 0.5, y: 0.0)
-        let elbowPoint = CGPoint(x: side * 0.5 - armLength * 0.08, y: armLength * 0.58)
-        let tipPoint = CGPoint(x: side * 0.5 - armLength * 0.24, y: armLength)
+        let elbowPoint = CGPoint(x: side * 0.5 - armLength * 0.05, y: armLength * 0.58)
+        let tipPoint = CGPoint(x: side * 0.5 - armLength * 0.26, y: armLength)
 
         let armPath = UIBezierPath()
-        armPath.move(to: CGPoint(x: armOrigin.x, y: -gimbalRadius * 1.15))
+        // Counterweight barrel behind pivot
+        armPath.move(to: CGPoint(x: armOrigin.x, y: -gimbalRadius * 0.95))
         armPath.addLine(to: armOrigin)
-        armPath.addQuadCurve(to: elbowPoint, controlPoint: CGPoint(x: armOrigin.x + armLength * 0.05, y: armLength * 0.30))
+        // Realistic curved S-tonearm tube
+        armPath.addQuadCurve(to: elbowPoint, controlPoint: CGPoint(x: armOrigin.x + armLength * 0.08, y: armLength * 0.30))
         armPath.addLine(to: tipPoint)
-        armLayer.path = armPath.cgPath
-        armLayer.lineWidth = max(2.2, side * 0.015)
 
+        let tubeWidth = max(2.6, side * 0.017)
+        armShadowLayer.path = armPath.cgPath
+        armShadowLayer.lineWidth = tubeWidth + 2.4
+        armLayer.path = armPath.cgPath
+        armLayer.lineWidth = tubeWidth
+
+        // Angled matte-black DJ headshell / cartridge
         let headDir = CGPoint(x: tipPoint.x - elbowPoint.x, y: tipPoint.y - elbowPoint.y)
         let headLen = max(1.0, hypot(headDir.x, headDir.y))
+        let ux = headDir.x / headLen
+        let uy = headDir.y / headLen
         let hsEnd = CGPoint(
-            x: tipPoint.x + (headDir.x / headLen) * (side * 0.075),
-            y: tipPoint.y + (headDir.y / headLen) * (side * 0.075)
+            x: tipPoint.x + ux * (side * 0.085),
+            y: tipPoint.y + uy * (side * 0.085)
         )
         let hsPath = UIBezierPath()
         hsPath.move(to: tipPoint)
         hsPath.addLine(to: hsEnd)
         headshellLayer.path = hsPath.cgPath
-        headshellLayer.lineWidth = max(4.2, side * 0.028)
+        headshellLayer.lineWidth = max(5.4, side * 0.036)
 
-        let ledRadius = max(2.0, side * 0.012)
+        // Glowing stylus tip LED
+        let ledRadius = max(2.2, side * 0.014)
         stylusLedLayer.path = UIBezierPath(
             arcCenter: hsEnd,
             radius: ledRadius,
@@ -817,7 +862,7 @@ private final class ArtssTonearmOverlayView: UIView {
             clockwise: true
         ).cgPath
 
-        let targetAngle: CGFloat = isEngaged ? 0.34 : 0.03
+        let targetAngle: CGFloat = isEngaged ? 0.30 : 0.04
         pivotLayer.transform = CATransform3DMakeRotation(targetAngle, 0, 0, 1)
         CATransaction.commit()
     }
@@ -830,8 +875,8 @@ private final class ArtssTonearmOverlayView: UIView {
     func setEngaged(_ engaged: Bool, animated: Bool) {
         guard engaged != isEngaged else { return }
         isEngaged = engaged
-        let fromAngle: CGFloat = engaged ? 0.03 : 0.34
-        let toAngle: CGFloat = engaged ? 0.34 : 0.03
+        let fromAngle: CGFloat = engaged ? 0.04 : 0.30
+        let toAngle: CGFloat = engaged ? 0.30 : 0.04
         if animated {
             let anim = CABasicAnimation(keyPath: "transform.rotation.z")
             anim.fromValue = fromAngle
@@ -848,22 +893,38 @@ private final class ArtssTonearmOverlayView: UIView {
     }
 
     private func updateAppearance() {
-        let armColor = isDarkSurface
-            ? UIColor(red: 0.84, green: 0.86, blue: 0.90, alpha: 0.95)
-            : UIColor(red: 0.24, green: 0.26, blue: 0.31, alpha: 0.92)
+        let armMetal = isDarkSurface
+            ? UIColor(red: 0.78, green: 0.81, blue: 0.86, alpha: 0.98)
+            : UIColor(red: 0.24, green: 0.26, blue: 0.31, alpha: 0.94)
+        let armBacking = isDarkSurface
+            ? UIColor(red: 0.04, green: 0.05, blue: 0.06, alpha: 0.82)
+            : UIColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.16)
         let gimbalFill = isDarkSurface
-            ? UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 0.95)
-            : UIColor(red: 0.92, green: 0.93, blue: 0.95, alpha: 0.95)
-        let accent = (deckSide == .deckB)
-            ? UIColor(red: 1.0, green: 0.12, blue: 0.42, alpha: isEngaged ? 1.0 : 0.35)
-            : UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: isEngaged ? 1.0 : 0.35)
+            ? UIColor(red: 0.11, green: 0.12, blue: 0.15, alpha: 0.98)
+            : UIColor(red: 0.92, green: 0.93, blue: 0.95, alpha: 0.96)
+        let gimbalStroke = isDarkSurface
+            ? UIColor(red: 0.44, green: 0.47, blue: 0.53, alpha: 0.95)
+            : UIColor(red: 0.30, green: 0.32, blue: 0.36, alpha: 0.92)
+        let headshellColor = isDarkSurface
+            ? UIColor(red: 0.13, green: 0.14, blue: 0.17, alpha: 0.98)
+            : UIColor(red: 0.16, green: 0.18, blue: 0.22, alpha: 0.96)
+        let stylusColor = UIColor(red: 1.0, green: 0.16, blue: 0.28, alpha: isEngaged ? 1.0 : 0.48)
+        let strobeGlow = (deckSide == .deckB)
+            ? UIColor(red: 1.0, green: 0.18, blue: 0.28, alpha: isEngaged ? 0.95 : 0.45)
+            : UIColor(red: 1.0, green: 0.18, blue: 0.28, alpha: isEngaged ? 0.95 : 0.45)
+
+        strobeHousingLayer.fillColor = gimbalFill.cgColor
+        strobeHousingLayer.strokeColor = gimbalStroke.cgColor
+        strobeHousingLayer.lineWidth = 1.25
+        strobeLedLayer.fillColor = strobeGlow.cgColor
 
         gimbalLayer.fillColor = gimbalFill.cgColor
-        gimbalLayer.strokeColor = armColor.cgColor
-        gimbalLayer.lineWidth = 1.25
-        armLayer.strokeColor = armColor.cgColor
-        headshellLayer.strokeColor = armColor.cgColor
-        stylusLedLayer.fillColor = accent.cgColor
+        gimbalLayer.strokeColor = gimbalStroke.cgColor
+        gimbalLayer.lineWidth = 1.4
+        armShadowLayer.strokeColor = armBacking.cgColor
+        armLayer.strokeColor = armMetal.cgColor
+        headshellLayer.strokeColor = headshellColor.cgColor
+        stylusLedLayer.fillColor = stylusColor.cgColor
     }
 }
 
