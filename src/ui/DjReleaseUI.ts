@@ -288,7 +288,18 @@ export class DjReleaseUI {
   private activeDrawer: ActiveDrawer = null;
   private setupTab: SetupTab = 'skins';
   private fxHoldMode = false;
-  private v3VinylSkin: Record<DeckId, string> = { A: 'obsidian_vinyl', B: 'neon_ice' };
+  private v3VinylSkin: Record<DeckId, string> = (() => {
+    try {
+      const raw = localStorage.getItem('artss_v4_vinyl_skins');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<DeckId, string>>;
+        if (parsed.A && parsed.B) return { A: parsed.A, B: parsed.B };
+      }
+    } catch {
+      // ignore storage access errors
+    }
+    return { A: 'obsidian_vinyl', B: 'neon_ice' };
+  })();
   private readonly streaming = new StreamingCatalogService();
   private crateTab: 'local' | 'streaming' = 'local';
   private streamSubTab: 'search' | 'liked' | 'playlists' = 'search';
@@ -2900,6 +2911,11 @@ export class DjReleaseUI {
           if (this.jogSkinTarget === 'B' || this.jogSkinTarget === 'BOTH') {
             this.activeGallerySkinId.B = null;
             this.v3VinylSkin.B = found.id;
+          }
+          try {
+            localStorage.setItem('artss_v4_vinyl_skins', JSON.stringify(this.v3VinylSkin));
+          } catch {
+            // ignore storage errors
           }
           this.haptics.impact('soft');
           if (this.activeDrawer === 'setup' && this.setupTab === 'skins') {

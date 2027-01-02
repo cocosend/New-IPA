@@ -1323,10 +1323,11 @@ fragment half4 jogV4StudioVinylFragment(
         baseCol = mix(half3(0.88h, 0.14h, 0.58h), half3(0.10h, 0.78h, 0.94h), split);
     }
 
-    // Anisotropic PBR microgrooves + studio bow specular
-    float grooveWave = 0.5f + 0.5f * sin(r * 380.0f);
+    // Anisotropic PBR microgrooves + dual-ring studio bow specular + recessed rim drop shadow
+    float grooveWave = 0.5f + 0.5f * sin(r * 420.0f);
     float bow = pow(abs(sin((phi - u.platterAngle * 0.15f) * 2.0f)), 3.2f);
-    half grooveShade = half(0.86f + 0.14f * grooveWave + 0.24f * bow * smoothstep(0.30f, 0.90f, r));
+    half rimShadow = half(1.0f - 0.34f * smoothstep(0.86f, 0.942f, r));
+    half grooveShade = half(0.86f + 0.14f * grooveWave + 0.28f * bow * smoothstep(0.30f, 0.90f, r)) * rimShadow;
     baseCol *= grooveShade;
 
     // Holographic prismatic diffraction (skinId == 6)

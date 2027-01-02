@@ -85,6 +85,7 @@ private:
     std::array<float, kLookaheadSamplesV4> lookR_{};
     uint32_t writeIdx_{0u};
     float limiterEnv_{1.0f};
+    float slowLimiterEnv_{1.0f};
 };
 
 void enableHardwareDenormalProtection() noexcept;

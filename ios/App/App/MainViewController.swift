@@ -76,6 +76,10 @@ open class MainViewController: CAPBridgeViewController {
         isDarkTheme ? .lightContent : .darkContent
     }
 
+    override open var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.bottom, .top]
+    }
+
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
         let config = super.webViewConfiguration(for: instanceConfiguration)
         config.setURLSchemeHandler(

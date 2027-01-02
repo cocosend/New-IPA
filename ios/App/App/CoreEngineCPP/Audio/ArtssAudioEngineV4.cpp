@@ -34,6 +34,7 @@ void RealTimeAudioEngineV4::init(float sampleRate) noexcept {
     lookR_.fill(0.0f);
     writeIdx_ = 0u;
     limiterEnv_ = 1.0f;
+    slowLimiterEnv_ = 1.0f;
 }
 
 void RealTimeAudioEngineV4::triggerTransitionRamp(TransitionKind kind) noexcept {
@@ -89,7 +90,8 @@ void RealTimeAudioEngineV4::processMasterChain(float* left, float* right, uint32
     if (!left || !right || frameCount == 0u) return;
     enableHardwareDenormalProtection();
     const float autoGain = std::pow(10.0f, clampf(sanitizef(autoGainDb), -12.0f, 12.0f) / 20.0f);
-    const float rel = 0.9992f;
+    const float fastRel = 0.9965f;
+    const float slowRel = 0.9996f;
 
     for (uint32_t i = 0; i < frameCount; ++i) {
         float ramp = 1.0f;
@@ -106,10 +108,12 @@ void RealTimeAudioEngineV4::processMasterChain(float* left, float* right, uint32
         if (std::abs(inL) > 0.85f) inL = std::tanh(inL);
         if (std::abs(inR) > 0.85f) inR = std::tanh(inR);
 
-        // Inter-sample safe lookahead brickwall limiter (-0.3 dBFS)
+        // Inter-sample safe lookahead brickwall limiter (-0.3 dBFS) with dual-stage anti-pumping release
         const float peak = std::max(std::abs(inL), std::abs(inR));
         const float tgt = peak > kMasterCeilingLinearV4 ? (kMasterCeilingLinearV4 / peak) : 1.0f;
-        limiterEnv_ = (tgt < limiterEnv_) ? tgt : (limiterEnv_ * rel + tgt * (1.0f - rel));
+        slowLimiterEnv_ = (tgt < slowLimiterEnv_) ? tgt : (slowLimiterEnv_ * slowRel + tgt * (1.0f - slowRel));
+        const float fastEnv = (tgt < limiterEnv_) ? tgt : (limiterEnv_ * fastRel + tgt * (1.0f - fastRel));
+        limiterEnv_ = std::min(fastEnv, slowLimiterEnv_);
 
         const uint32_t rIdx = (writeIdx_ + 1u) & (kLookaheadSamplesV4 - 1u);
         const float outL = lookL_[rIdx] * limiterEnv_;
