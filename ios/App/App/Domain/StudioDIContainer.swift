@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Dependency Injection Container & UseCases for ARTSS DJ v3.0.0 Clean Architecture.
