@@ -78,7 +78,7 @@ export interface SpectralCompareState {
   autoModeHint: string;
 }
 
-export type TransitionMacroId = 'echo_out' | 'filter_sweep' | 'vinyl_brake' | null;
+export type TransitionMacroId = 'echo_out' | 'filter_sweep' | 'vinyl_brake' | 'drop_buildup' | null;
 
 export type MasterSoundProfile = 'flat' | 'warm' | 'punch';
 
@@ -213,6 +213,7 @@ export interface DeckRuntimeState {
   truePeakDbtp: number;
   vocalPresence: number; // 0..1
   subEnergy: number; // 0..1
+  transportFsmState?: 'STOPPED' | 'PLAYING' | 'LOOP_ACTIVE' | 'SLIP_ROLL_ACTIVE' | 'DROP_BUILDUP' | 'DROP_RELEASE';
 }
 
 export interface MixAutoPlanState {

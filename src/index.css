@@ -3041,7 +3041,7 @@ select {
 /* ==========================================================================
    DESKTOP / IPAD LANDSCAPE FLAGSHIP CONSOLE (>= 960px)
    ========================================================================== */
-@media (min-width: 960px) {
+@media (min-width: 960px), (orientation: landscape) and (min-width: 660px) {
   .sc-mob-decks-header,
   .sc-mobile-dock,
   .sc-mob-mix-subswitch,
@@ -5865,11 +5865,851 @@ select {
   gap: 6px;
 }
 
-.sc-v3-vinyl-swatch {
+/* ==========================================================================
+   ARTSS DJ v4.2.0 — Unclipped Top Bar, Full-Width Drawer, 2x2 Grid,
+   DROP Macro, Edjing Live Dual-Rail Customizer & iPhone Landscape Cockpit
+   ========================================================================== */
+
+.sc-console-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-canvas);
+  transform-origin: center center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.28s ease, box-shadow 0.28s ease;
+}
+
+.sc-app[data-customizer-open="1"] .sc-console-stage {
+  transform: scale(0.76);
+  border-radius: 22px;
+  overflow: hidden;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--border-strong), 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.sc-brand-logo-img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
   display: block;
-  width: 46px;
-  height: 46px;
+}
+
+/* Inline Phase Alignment Indicator next to A | A·B | B rocker */
+.sc-mob-rocker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.sc-v3-phase-meter.is-inline {
+  padding: 3px 7px;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sc-v3-phase-meter.is-inline .sc-v3-phase-track {
+  width: 34px;
+  height: 3.5px;
+}
+
+/* Mobile Top Bar — 100% Fit inside 375pt & 390pt (RU & EN, zero clipping of ПУЛЬТ) */
+@media (max-width: 560px) {
+  .sc-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 6px;
+    gap: 4px;
+    min-height: 44px;
+    height: 44px;
+    overflow: hidden;
+  }
+
+  .sc-brand {
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .sc-brand-logo-img {
+    width: 18px;
+    height: 18px;
+  }
+
+  .sc-brand-title {
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+  }
+
+  .sc-top-center {
+    flex: 0 0 auto;
+    margin-right: auto;
+    margin-left: 2px;
+  }
+
+  .sc-master-bpm {
+    font-size: 11.5px;
+  }
+
+  .sc-master-unit {
+    display: none;
+  }
+
+  .sc-top-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .sc-top-actions .sc-icon-btn {
+    min-width: 28px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0 6px;
+    font-size: 9px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .sc-app.lang-ru .sc-top-actions .sc-icon-btn {
+    padding: 0 5px;
+    font-size: 8.8px;
+  }
+
+  .sc-app.lang-ru .sc-top-actions .sc-rec-btn #recLabel {
+    display: none;
+  }
+
+  .sc-top-actions .sc-rec-btn {
+    padding: 0 7px;
+  }
+
+  .sc-top-actions .sc-customizer-btn,
+  .sc-top-actions .sc-theme-btn {
+    min-width: 30px;
+    padding: 0 5px;
+    font-size: 12px;
+  }
+
+  /* Compact drawer head spacing on narrow phones */
+  .sc-drawer-head {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .sc-drawer-head-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+}
+
+/* Full-width Drawer Sheet on phones (eliminates left sliver leak) */
+@media (max-width: 760px) {
+  .sc-drawer {
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100vw;
+    border-left: none;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+}
+
+.sc-drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-drawer-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.sc-drawer-title-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.sc-drawer-ver-pill {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* Symmetric 2x2 Crossfader Grid */
+.sc-sound-grid.is-2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 4-Button Performance Bar with Dedicated DROP */
+.sc-carousel-launcher.is-with-drop,
+.sc-desk-pad-bar.is-with-drop {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.sc-launcher-btn.is-drop,
+.sc-pad-pill.is-drop {
+  border-color: rgba(255, 59, 107, 0.48);
+  color: #ff3b6b;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.sc-launcher-btn.is-drop.is-active,
+.sc-pad-pill.is-drop.is-active {
+  background: #ff3b6b;
+  border-color: #ff3b6b;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 59, 107, 0.55);
+  animation: scDropPulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes scDropPulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.03);
+  }
+}
+
+/* Slipmat Watermark + Vinyl Slide-On Animation */
+.sc-jog-slipmat {
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
-  border: 2.5px solid #ffffff;
-  box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 0.08), 0 3px 10px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, #181a20 0%, #0d0e12 100%);
+  color: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.sc-jog-slipmat span {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.sc-jog-slipmat small {
+  font-size: 7.5px;
+  letter-spacing: 0.22em;
+  color: #48e5fa;
+}
+
+.sc-jog-shell.is-vinyl-sliding .sc-jog-slipmat {
+  opacity: 1;
+}
+
+.sc-jog-shell.is-vinyl-sliding .sc-jog-3layer-canvas,
+.sc-jog-shell.is-vinyl-sliding .sc-jog-hub {
+  animation: scVinylSlideOn 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes scVinylSlideOn {
+  0% {
+    transform: translateX(42%) scale(0.92);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+}
+
+/* Settings Clean Customizer Launcher Card */
+.sc-cust-launch-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--deck-a);
+  background: var(--bg-raised);
+  cursor: pointer;
+  text-align: left;
+}
+
+.sc-cust-launch-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--deck-a);
+  flex-shrink: 0;
+}
+
+.sc-cust-launch-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sc-cust-launch-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-main);
+}
+
+.sc-cust-launch-sub {
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.sc-cust-launch-arrow {
+  font-size: 20px;
+  color: var(--deck-a);
+  font-weight: 700;
+}
+
+/* Build Passport Card */
+.sc-passport-card {
+  border-radius: 10px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-raised);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-passport-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-passport-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+}
+
+.sc-passport-badge {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-passport-caret {
+  font-size: 10px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.sc-passport-copy-btn {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-main);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-passport-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hair);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.sc-passport-details > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Edjing-Style Live Dual-Rail Customizer Overlay (Opaque / Zero blur) */
+.sc-customizer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease, visibility 0.22s ease;
+  background: rgba(10, 10, 14, 0.36);
+}
+
+[data-skin="pure-white"] .sc-customizer-overlay,
+[data-skin="titanium-silver"] .sc-customizer-overlay {
+  background: rgba(242, 244, 248, 0.42);
+}
+
+.sc-app[data-customizer-open="1"] .sc-customizer-overlay {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.sc-cust-topbar {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top, 8px));
+  left: max(8px, env(safe-area-inset-left, 8px));
+  right: max(8px, env(safe-area-inset-right, 8px));
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.sc-cust-targets,
+.sc-cust-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+.sc-cust-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.sc-cust-pill.is-active {
+  background: var(--deck-a);
+  color: #081018;
+}
+
+.sc-cust-done-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--deck-a);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-cust-rail {
+  position: absolute;
+  top: calc(max(8px, env(safe-area-inset-top, 8px)) + 48px);
+  bottom: max(10px, env(safe-area-inset-bottom, 10px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.sc-cust-rail.is-left {
+  left: max(6px, env(safe-area-inset-left, 6px));
+  width: 74px;
+}
+
+.sc-cust-rail.is-right {
+  right: max(6px, env(safe-area-inset-right, 6px));
+  width: 86px;
+}
+
+.sc-cust-rail-title {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+  text-align: center;
+  padding: 7px 4px 5px;
+  border-bottom: 1px solid var(--border-hair);
+  flex-shrink: 0;
+}
+
+.sc-cust-rail-scroll {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-items: center;
+}
+
+.sc-cust-theme-chip,
+.sc-cust-disc-chip {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 3px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sc-cust-theme-chip.is-active,
+.sc-cust-disc-chip.is-active {
+  border-color: var(--deck-a);
+  background: var(--bg-raised);
+}
+
+.sc-cust-theme-swatch {
+  width: 48px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+}
+
+.sc-cust-theme-swatch i {
+  display: block;
+  width: 12px;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.sc-cust-disc-img {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid var(--border-strong);
+  display: block;
+}
+
+.sc-cust-disc-chip.is-active .sc-cust-disc-img {
+  border-color: var(--deck-a);
+  box-shadow: 0 0 0 2px var(--deck-a);
+}
+
+.sc-cust-photo-circle {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--deck-a);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--deck-a);
+  background: var(--bg-raised);
+}
+
+.sc-cust-rail-lbl {
+  width: 100%;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-cust-theme-chip.is-active .sc-cust-rail-lbl,
+.sc-cust-disc-chip.is-active .sc-cust-rail-lbl {
+  color: var(--text-main);
+}
+
+/* True iPhone Landscape 3-Zone Studio Cockpit (844x390 / 874x402 Safe-Area Clamped) */
+@media (orientation: landscape) and (max-height: 520px) {
+  .sc-topbar {
+    height: 34px;
+    min-height: 34px;
+    padding-left: max(8px, env(safe-area-inset-left, 8px));
+    padding-right: max(8px, env(safe-area-inset-right, 8px));
+  }
+
+  .sc-brand-ver,
+  .sc-desk-bpm-pill {
+    display: none;
+  }
+
+  .sc-workspace {
+    grid-template-columns: minmax(0, 36%) minmax(0, 28%) minmax(0, 36%) !important;
+    gap: 6px !important;
+    padding: 4px max(6px, env(safe-area-inset-right, 6px)) max(4px, env(safe-area-inset-bottom, 4px)) max(6px, env(safe-area-inset-left, 6px)) !important;
+    overflow: hidden;
+  }
+
+  .sc-deck-column {
+    padding: 6px 8px !important;
+    border-radius: 10px !important;
+    gap: 4px;
+  }
+
+  .sc-deck-head {
+    min-height: 28px;
+    gap: 4px;
+  }
+
+  .sc-deck-wave-wrap {
+    height: 34px !important;
+    min-height: 34px !important;
+  }
+
+  .sc-deck-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .sc-jog-shell {
+    max-width: 155px !important;
+    max-height: 155px !important;
+    width: min(100cqw, 100cqh, 155px) !important;
+    height: min(100cqw, 100cqh, 155px) !important;
+  }
+
+  .sc-desk-pad-bar {
+    gap: 3px;
+  }
+
+  .sc-pad-pill {
+    height: 24px !important;
+    min-height: 24px !important;
+    font-size: 8px !important;
+    padding: 0 3px !important;
+  }
+
+  .sc-deck-transport {
+    gap: 4px;
+  }
+
+  .sc-hw-btn {
+    height: 32px !important;
+    min-height: 32px !important;
+    font-size: 9.5px !important;
+  }
+
+  .sc-center-column {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .sc-center-tabs {
+    display: flex !important;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 0 4px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+  }
+
+  .sc-center-tabs .sc-utab {
+    height: 26px !important;
+    font-size: 7.5px !important;
+    letter-spacing: 0.02em !important;
+    padding: 0 3px !important;
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+
+  .sc-global-auto-strip {
+    display: none !important;
+  }
+
+  .sc-surface-mix {
+    padding: 4px 4px 3px !important;
+    gap: 3px !important;
+  }
+
+  .sc-mix-top-row {
+    display: none !important;
+  }
+
+  .sc-mix-eq-grid {
+    grid-template-columns: 1fr 64px 1fr !important;
+    column-gap: 4px !important;
+    row-gap: 1px !important;
+  }
+
+  .sc-knob-unit {
+    gap: 1px !important;
+  }
+
+  .sc-knob {
+    width: 26px !important;
+    height: 26px !important;
+  }
+
+  .sc-knob-indicator {
+    top: 2px !important;
+    height: 6px !important;
+  }
+
+  .sc-knob-lbl {
+    font-size: 7px !important;
+    line-height: 1 !important;
+    padding: 0 2px !important;
+    letter-spacing: 0.04em !important;
+  }
+
+  .sc-eq-center-vu {
+    height: 100% !important;
+    padding: 4px !important;
+    gap: 2px !important;
+  }
+
+  .sc-vu-head {
+    padding: 0 0 2px !important;
+  }
+
+  .sc-vu-title,
+  .sc-comp-led,
+  .sc-clip-led {
+    font-size: 6px !important;
+    letter-spacing: 0.03em !important;
+  }
+
+  .sc-vu-body {
+    grid-template-columns: 7px 1fr 7px !important;
+    gap: 2px !important;
+  }
+
+  .sc-vu-ladder-col {
+    gap: 1.5px !important;
+  }
+
+  .sc-vu-scale {
+    font-size: 6px !important;
+  }
+
+  .sc-vu-scale span:nth-child(even) {
+    display: none;
+  }
+
+  .sc-mix-faders-row {
+    height: 62px !important;
+    min-height: 58px !important;
+    grid-template-columns: 1fr 64px 1fr !important;
+    gap: 4px !important;
+    padding: 4px 2px 2px !important;
+  }
+
+  .sc-ch-fader-unit {
+    gap: 6px !important;
+  }
+
+  .sc-hw-mini-btn {
+    min-height: 36px !important;
+    padding: 4px 3px !important;
+    font-size: 7.5px !important;
+    letter-spacing: 0.03em !important;
+  }
+
+  .sc-desk-xfader-dock {
+    padding: 4px 8px 5px !important;
+    gap: 4px !important;
+  }
+
+  .sc-desk-mixauto-btn {
+    height: 24px !important;
+    font-size: 8.5px !important;
+    letter-spacing: 0.1em !important;
+    border-radius: 7px !important;
+  }
+
+  .sc-xfader {
+    height: 24px !important;
+  }
+
+  .sc-xfader-thumb {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .sc-surface-auto,
+  .sc-surface-stems,
+  .sc-surface-fx {
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 5px 6px !important;
+    gap: 5px !important;
+  }
+
+  .sc-auto-canvas-wrap {
+    min-height: 44px !important;
+    height: 48px !important;
+    flex: 0 0 auto !important;
+  }
+
+  .sc-xfader-row {
+    margin-top: auto;
+    padding-top: 2px;
+  }
 }

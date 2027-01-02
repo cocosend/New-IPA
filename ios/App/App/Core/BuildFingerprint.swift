@@ -6,7 +6,7 @@ import UIKit
 /// Displays exact `ARTSS DJ v<shortVersion> · Build <buildNumber> · #<shortSha>` inside Setup & About.
 public struct BuildFingerprint: Equatable, Sendable {
     public static let localFallback = "dev-local"
-    public static let defaultShortVersion = "4.1.0"
+    public static let defaultShortVersion = "4.2.0"
     public static let defaultBuildNumber = "1"
 
     public let shortVersion: String

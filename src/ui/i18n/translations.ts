@@ -156,6 +156,23 @@ export interface TranslationDict {
   readonly xfadeLinearSub: string;
   readonly xfadeCut: string;
   readonly xfadeCutSub: string;
+  readonly xfadePower: string;
+  readonly xfadePowerSub: string;
+  readonly dropBtn: string;
+  readonly customizerTitle: string;
+  readonly customizerOpenBtn: string;
+  readonly customizerOpenSub: string;
+  readonly customizerDone: string;
+  readonly customizerThemes: string;
+  readonly customizerDiscs: string;
+  readonly rotationLockTitle: string;
+  readonly rotationAuto: string;
+  readonly rotationAutoSub: string;
+  readonly rotationPortrait: string;
+  readonly rotationPortraitSub: string;
+  readonly copyBuildInfo: string;
+  readonly buildCopied: string;
+  readonly autoLoadTwoTracks: string;
   readonly keyLockAuto: string;
   readonly keyLockAutoSub: string;
   readonly keyLockOff: string;
@@ -267,6 +284,15 @@ export interface TranslationDict {
   readonly streamLikedAdded: string;
   readonly streamLikedRemoved: string;
   readonly streamYtNeedClientId: string;
+  readonly defaultTrackTitleA: string;
+  readonly defaultTrackTitleB: string;
+  readonly defaultTrackArtist: string;
+  readonly keyMatchWaiting: string;
+  readonly camelotLoadTwo: string;
+  readonly v3Ready: string;
+  readonly custFilterAll: string;
+  readonly custFilterVinyl: string;
+  readonly custFilterMd: string;
 }
 
 export type TranslationKey = keyof TranslationDict;
@@ -420,6 +446,23 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     xfadeLinearSub: 'Smooth',
     xfadeCut: 'CUT',
     xfadeCutSub: 'Scratch',
+    xfadePower: 'POWER',
+    xfadePowerSub: 'Club Cut',
+    dropBtn: 'DROP',
+    customizerTitle: 'CUSTOMIZER',
+    customizerOpenBtn: 'LIVE CUSTOMIZER',
+    customizerOpenSub: 'Dual-rail themes & 28 vinyl discs',
+    customizerDone: 'DONE',
+    customizerThemes: 'THEMES',
+    customizerDiscs: 'DISCS',
+    rotationLockTitle: 'ORIENTATION',
+    rotationAuto: 'AUTO',
+    rotationAutoSub: 'Landscape OK',
+    rotationPortrait: 'PORTRAIT',
+    rotationPortraitSub: 'Lock Vertical',
+    copyBuildInfo: 'COPY BUILD INFO',
+    buildCopied: 'Build passport copied',
+    autoLoadTwoTracks: 'AUTO · Load 2 tracks for phrase planning',
     keyLockAuto: 'AUTO',
     keyLockAutoSub: 'WSOLA Lock',
     keyLockOff: 'OFF',
@@ -532,6 +575,15 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     streamLikedAdded: 'Added to Liked',
     streamLikedRemoved: 'Removed from Liked',
     streamYtNeedClientId: 'Add Google OAuth Client ID in ACCOUNTS (or paste YouTube access token)',
+    defaultTrackTitleA: 'Load Track A',
+    defaultTrackTitleB: 'Load Track B',
+    defaultTrackArtist: 'Select Local Audio',
+    keyMatchWaiting: 'WAITING',
+    camelotLoadTwo: 'Load two tracks for Camelot analysis',
+    v3Ready: 'V3 · READY',
+    custFilterAll: 'ALL',
+    custFilterVinyl: 'VINYL',
+    custFilterMd: 'MD',
   },
   ru: {
     langLabel: 'Язык',
@@ -552,7 +604,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     tabDecks: 'ДЕКИ',
     tabMix: 'МИКШЕР',
     tabStems: 'СТЕМЫ',
-    tabFx: 'ЭФФЕКТЫ',
+    tabFx: 'FX',
     tabAuto: 'АВТОМИКС',
     deckALabel: 'ДЕКА A',
     deckBLabel: 'ДЕКА B',
@@ -681,6 +733,23 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     xfadeLinearSub: 'Мягкий',
     xfadeCut: 'РЕЗКИЙ',
     xfadeCutSub: 'Скретч',
+    xfadePower: 'МОЩНЫЙ',
+    xfadePowerSub: 'Клубный срез',
+    dropBtn: 'DROP',
+    customizerTitle: 'КАСТОМАЙЗЕР',
+    customizerOpenBtn: 'ЖИВОЙ КАСТОМАЙЗЕР',
+    customizerOpenSub: 'Ленты тем и 28 виниловых дисков',
+    customizerDone: 'ГОТОВО',
+    customizerThemes: 'ТЕМЫ',
+    customizerDiscs: 'ДИСКИ',
+    rotationLockTitle: 'ПОВОРОТ ЭКРАНА',
+    rotationAuto: 'АВТО',
+    rotationAutoSub: 'Горизонт вкл',
+    rotationPortrait: 'ВЕРТИК.',
+    rotationPortraitSub: 'Блок поворота',
+    copyBuildInfo: 'КОПИРОВАТЬ',
+    buildCopied: 'Версия скопирована',
+    autoLoadTwoTracks: 'АВТО · Загрузите 2 трека для подбора фраз',
     keyLockAuto: 'АВТО',
     keyLockAutoSub: 'Удержание тона',
     keyLockOff: 'ВЫКЛ',
@@ -793,6 +862,15 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     streamLikedAdded: 'Добавлено в Лайки',
     streamLikedRemoved: 'Удалено из Лайков',
     streamYtNeedClientId: 'Укажите Google Client ID в АККАУНТЫ (или вставьте YouTube OAuth-токен)',
+    defaultTrackTitleA: 'Загрузить трек A',
+    defaultTrackTitleB: 'Загрузить трек B',
+    defaultTrackArtist: 'Выберите аудиофайл',
+    keyMatchWaiting: 'ОЖИДАНИЕ',
+    camelotLoadTwo: 'Загрузите 2 трека для подбора тональности',
+    v3Ready: 'V3 · ГОТОВО',
+    custFilterAll: 'ВСЕ',
+    custFilterVinyl: 'ВИНИЛ',
+    custFilterMd: 'MD',
   },
 };
 

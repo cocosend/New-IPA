@@ -46,6 +46,13 @@ typedef struct ArtssJogStateV4 {
 double artss_v4_step_jog_state(ArtssJogStateV4 * _Nonnull state, double dtSeconds);
 double artss_v4_step_jog_240hz(double currentAngle, double angularVelocity, double dtSeconds, bool isPlaying, bool isBraking, double brakeDur);
 float artss_v4_master_ceiling(void);
+uint32_t artss_v4_deck_state(uint32_t deckIndex);
+void artss_v4_deck_set_playing(uint32_t deckIndex, bool playing);
+bool artss_v4_deck_set_loop(uint32_t deckIndex, float beats, double currentBeat);
+bool artss_v4_deck_trigger_drop_buildup(uint32_t deckIndex, double currentBeat, float rollBeats);
+double artss_v4_deck_release_drop_atomic(uint32_t deckIndex, double currentBeat);
+float artss_v4_deck_active_loop_beats(uint32_t deckIndex);
+uint32_t artss_v4_deck_unlock_epoch(uint32_t deckIndex);
 
 #ifdef __cplusplus
 }

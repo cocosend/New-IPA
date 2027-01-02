@@ -65,10 +65,51 @@ private:
     std::array<T, N> ring_{};
 };
 
+enum class DeckTransportStateV4 : uint32_t {
+    Stopped = 0,
+    Playing = 1,
+    LoopActive = 2,
+    SlipRollActive = 3,
+    DropBuildup = 4,
+    DropRelease = 5
+};
+
+class DeckTransportFsmV4 {
+public:
+    void reset() noexcept;
+    void setPlaying(bool playing) noexcept;
+    bool setLoop(float beats, double currentBeat) noexcept;
+    bool triggerDropBuildup(double currentBeat, float rollBeats) noexcept;
+    double releaseDropAtomic(double currentBeat) noexcept;
+
+    DeckTransportStateV4 state() const noexcept {
+        return static_cast<DeckTransportStateV4>(state_.load(std::memory_order_acquire));
+    }
+    float activeLoopBeats() const noexcept {
+        return loopBeats_.load(std::memory_order_acquire);
+    }
+    bool isDropActive() const noexcept {
+        return dropActive_.load(std::memory_order_acquire);
+    }
+    uint32_t unlockEpoch() const noexcept {
+        return unlockEpoch_.load(std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<uint32_t> state_{static_cast<uint32_t>(DeckTransportStateV4::Stopped)};
+    std::atomic<float> loopBeats_{0.0f};
+    std::atomic<double> slipAnchorBeat_{0.0};
+    std::atomic<bool> dropActive_{false};
+    std::atomic<uint32_t> unlockEpoch_{0u};
+};
+
 class RealTimeAudioEngineV4 {
 public:
     void init(float sampleRate) noexcept;
     void triggerTransitionRamp(TransitionKind kind) noexcept;
+    DeckTransportFsmV4& deckFsm(uint32_t deckIndex) noexcept {
+        return deckFsms_[deckIndex < 2u ? deckIndex : 0u];
+    }
     float computeAutoGainDb(const float* left, const float* right, uint32_t frameCount, float targetRms = 0.25f) noexcept;
     void mixDecksVectorized(
         const float* deckAL, const float* deckAR, float gainA,
@@ -86,6 +127,7 @@ private:
     uint32_t writeIdx_{0u};
     float limiterEnv_{1.0f};
     float slowLimiterEnv_{1.0f};
+    std::array<DeckTransportFsmV4, 2> deckFsms_{};
 };
 
 void enableHardwareDenormalProtection() noexcept;

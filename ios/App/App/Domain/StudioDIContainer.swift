@@ -1,4 +1,5 @@
 import Accelerate
+import Combine
 import Foundation
 
 /// Dependency Injection Container & UseCases for ARTSS DJ v3.0.0 Clean Architecture.
@@ -133,6 +134,115 @@ public struct StudioLibraryRepository: LibraryRepositoryProtocol {
 }
 
 @MainActor
+public final class DeckMeterSlice: ObservableObject {
+    @Published public var peakA: Float = 0.0
+    @Published public var peakB: Float = 0.0
+    @Published public var phaseErrorNormalized: Double = 0.0
+    public init() {}
+}
+
+@MainActor
+public final class WaveformSlice: ObservableObject {
+    @Published public var playheadSecA: Double = 0.0
+    @Published public var playheadSecB: Double = 0.0
+    public init() {}
+}
+
+@MainActor
+public final class DeckOrchestrator: ObservableObject {
+    @Published public private(set) var stateA: DeckTransportFsmState = .stopped
+    @Published public private(set) var stateB: DeckTransportFsmState = .stopped
+
+    private func deckIndex(_ side: JogDeckSide) -> UInt32 {
+        side == .deckA ? 0 : 1
+    }
+
+    private func refreshState(for side: JogDeckSide) {
+        let raw = artss_v4_deck_state(deckIndex(side))
+        let mapped = DeckTransportFsmState(rawValue: raw) ?? .stopped
+        if side == .deckA {
+            if stateA != mapped { stateA = mapped }
+        } else {
+            if stateB != mapped { stateB = mapped }
+        }
+    }
+
+    public func setPlaying(_ playing: Bool, for side: JogDeckSide) {
+        artss_v4_deck_set_playing(deckIndex(side), playing)
+        refreshState(for: side)
+    }
+
+    @discardableResult
+    public func setLoop(beats: Float, currentBeat: Double, for side: JogDeckSide) -> Bool {
+        let ok = artss_v4_deck_set_loop(deckIndex(side), beats, currentBeat)
+        refreshState(for: side)
+        return ok
+    }
+
+    @discardableResult
+    public func triggerDropBuildup(currentBeat: Double, rollBeats: Float = 0.5, for side: JogDeckSide) -> Bool {
+        let ok = artss_v4_deck_trigger_drop_buildup(deckIndex(side), currentBeat, rollBeats)
+        refreshState(for: side)
+        return ok
+    }
+
+    @discardableResult
+    public func releaseDropAtomic(currentBeat: Double, for side: JogDeckSide) -> Double {
+        let snapped = artss_v4_deck_release_drop_atomic(deckIndex(side), currentBeat)
+        refreshState(for: side)
+        return snapped
+    }
+
+    public func activeLoopBeats(for side: JogDeckSide) -> Float {
+        artss_v4_deck_active_loop_beats(deckIndex(side))
+    }
+}
+
+@MainActor
+public final class MixerFXCoordinator: ObservableObject {
+    @Published public var activeFxMode: ArtssV3FxMode = .echoDubTape
+    @Published public var holdLatched: Bool = false
+    private let mixerEngine: any MixerEngineProtocol
+    private let fxEngine: any FxEngineProtocol
+
+    public init(mixerEngine: any MixerEngineProtocol, fxEngine: any FxEngineProtocol) {
+        self.mixerEngine = mixerEngine
+        self.fxEngine = fxEngine
+    }
+
+    public func setCrossfader(_ position: Float, curve: CrossfaderCurvePreset) {
+        mixerEngine.setCrossfader(position, curve: curve)
+    }
+
+    public func applyFx(mode: ArtssV3FxMode, x: Float, y: Float, bpm: Float, freeze: Bool, active: Bool) {
+        activeFxMode = mode
+        fxEngine.applyFx(mode: mode, x: x, y: y, bpm: bpm, freeze: freeze, active: active)
+    }
+
+    public func releaseAllFx() {
+        holdLatched = false
+        artss_v4_release_all_fx()
+    }
+}
+
+@MainActor
+public final class AutomixCoordinator: ObservableObject {
+    @Published public var isQueued: Bool = false
+    @Published public var activeBars: Int = 16
+    public init() {}
+}
+
+@MainActor
+public final class ThemeSkinStore: ObservableObject {
+    @Published public var activeConsoleThemeId: String = "carbon-dark"
+    public let skinRepository: any SkinRepositoryProtocol
+
+    public init(skinRepository: any SkinRepositoryProtocol) {
+        self.skinRepository = skinRepository
+    }
+}
+
+@MainActor
 public final class StudioDIContainer {
     public static let shared = StudioDIContainer()
 
@@ -141,6 +251,12 @@ public final class StudioDIContainer {
     public let fxEngine: any FxEngineProtocol
     public let skinRepository: any SkinRepositoryProtocol
     public let libraryRepository: any LibraryRepositoryProtocol
+    public let deckOrchestrator: DeckOrchestrator
+    public let mixerFxCoordinator: MixerFXCoordinator
+    public let automixCoordinator: AutomixCoordinator
+    public let themeSkinStore: ThemeSkinStore
+    public let meterSlice: DeckMeterSlice
+    public let waveformSlice: WaveformSlice
 
     public init(
         audioAdapter: StudioAudioDomainAdapter? = nil,
@@ -148,10 +264,17 @@ public final class StudioDIContainer {
         libraryRepository: (any LibraryRepositoryProtocol)? = nil
     ) {
         let resolvedAudio = audioAdapter ?? StudioAudioDomainAdapter()
+        let resolvedSkins = skinRepository ?? StudioSkinRepository()
         self.deckEngine = resolvedAudio
         self.mixerEngine = resolvedAudio
         self.fxEngine = resolvedAudio
-        self.skinRepository = skinRepository ?? StudioSkinRepository()
+        self.skinRepository = resolvedSkins
         self.libraryRepository = libraryRepository ?? StudioLibraryRepository()
+        self.deckOrchestrator = DeckOrchestrator()
+        self.mixerFxCoordinator = MixerFXCoordinator(mixerEngine: resolvedAudio, fxEngine: resolvedAudio)
+        self.automixCoordinator = AutomixCoordinator()
+        self.themeSkinStore = ThemeSkinStore(skinRepository: resolvedSkins)
+        self.meterSlice = DeckMeterSlice()
+        self.waveformSlice = WaveformSlice()
     }
 }

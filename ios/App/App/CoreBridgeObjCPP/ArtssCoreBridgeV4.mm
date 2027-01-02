@@ -111,4 +111,47 @@ float artss_v4_master_ceiling(void) {
     return artss::v4::audio::kMasterCeilingLinearV4;
 }
 
+uint32_t artss_v4_deck_state(uint32_t deckIndex) {
+    return static_cast<uint32_t>(gAudioV4.deckFsm(deckIndex).state());
+}
+
+void artss_v4_deck_set_playing(uint32_t deckIndex, bool playing) {
+    gAudioV4.deckFsm(deckIndex).setPlaying(playing);
+    gAudioV4.triggerTransitionRamp(playing ? artss::v4::audio::TransitionKind::Play : artss::v4::audio::TransitionKind::Pause);
+}
+
+bool artss_v4_deck_set_loop(uint32_t deckIndex, float beats, double currentBeat) {
+    auto& fsm = gAudioV4.deckFsm(deckIndex);
+    if (fsm.isDropActive()) {
+        (void)fsm.releaseDropAtomic(currentBeat);
+        gFxV4.setRollParams(0.0f, false, false, false);
+    }
+    const bool ok = fsm.setLoop(beats, currentBeat);
+    gAudioV4.triggerTransitionRamp(artss::v4::audio::TransitionKind::LoopToggle);
+    return ok;
+}
+
+bool artss_v4_deck_trigger_drop_buildup(uint32_t deckIndex, double currentBeat, float rollBeats) {
+    const bool ok = gAudioV4.deckFsm(deckIndex).triggerDropBuildup(currentBeat, rollBeats);
+    gFxV4.setRollParams(rollBeats, true, true, true);
+    gAudioV4.triggerTransitionRamp(artss::v4::audio::TransitionKind::FxToggle);
+    return ok;
+}
+
+double artss_v4_deck_release_drop_atomic(uint32_t deckIndex, double currentBeat) {
+    const double snappedBeat = gAudioV4.deckFsm(deckIndex).releaseDropAtomic(currentBeat);
+    // Dry return on roll/input while allowing parallel delay/reverb tails to decay cleanly.
+    gFxV4.setRollParams(0.0f, false, false, false);
+    gAudioV4.triggerTransitionRamp(artss::v4::audio::TransitionKind::LoopToggle);
+    return snappedBeat;
+}
+
+float artss_v4_deck_active_loop_beats(uint32_t deckIndex) {
+    return gAudioV4.deckFsm(deckIndex).activeLoopBeats();
+}
+
+uint32_t artss_v4_deck_unlock_epoch(uint32_t deckIndex) {
+    return gAudioV4.deckFsm(deckIndex).unlockEpoch();
+}
+
 }

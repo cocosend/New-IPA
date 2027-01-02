@@ -81,7 +81,7 @@ export const JOG_GALLERY_SKINS: readonly JogGallerySkinSpec[] = [
   { id: 'gallery-01', label: '01 Sunrise', category: 'VINYL', assetUrl: 'skins/gallery/skin-01.jpg', accentRgb: { r: 235, g: 128, b: 64 } },
   { id: 'gallery-02', label: '02 Golden Horizon', category: 'VINYL', assetUrl: 'skins/gallery/skin-02.jpg', accentRgb: { r: 218, g: 166, b: 78 } },
   { id: 'gallery-03', label: '03 Cosmic Cat', category: 'VINYL', assetUrl: 'skins/gallery/skin-03.jpg', accentRgb: { r: 142, g: 124, b: 224 } },
-  { id: 'gallery-04', label: '04 Industrial Perc', category: 'VINYL', assetUrl: 'skins/gallery/skin-04.jpg', accentRgb: { r: 154, g: 164, b: 178 } },
+  { id: 'gallery-04', label: '04 Industrial', category: 'VINYL', assetUrl: 'skins/gallery/skin-04.jpg', accentRgb: { r: 154, g: 164, b: 178 } },
   { id: 'gallery-05', label: '05 Glitch Matrix', category: 'VINYL', assetUrl: 'skins/gallery/skin-05.jpg', accentRgb: { r: 72, g: 214, b: 196 } },
   { id: 'gallery-06', label: '06 Liquid Marble', category: 'VINYL', assetUrl: 'skins/gallery/skin-06.jpg', accentRgb: { r: 168, g: 142, b: 186 } },
   { id: 'gallery-07', label: '07 Nebula Fluid', category: 'VINYL', assetUrl: 'skins/gallery/skin-07.jpg', accentRgb: { r: 104, g: 148, b: 228 } },

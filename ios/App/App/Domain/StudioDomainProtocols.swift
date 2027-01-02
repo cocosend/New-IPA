@@ -30,6 +30,15 @@ public protocol SkinRepositoryProtocol: AnyObject {
     func selectSkin(_ skin: ArtssV3VinylSkinId, for side: JogDeckSide)
 }
 
+public enum DeckTransportFsmState: UInt32, Sendable {
+    case stopped = 0
+    case playing = 1
+    case loopActive = 2
+    case slipRollActive = 3
+    case dropBuildup = 4
+    case dropRelease = 5
+}
+
 public protocol LibraryRepositoryProtocol: Sendable {
     func supportedCrateExtensions() -> [String]
 }

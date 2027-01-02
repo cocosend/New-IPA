@@ -72,12 +72,34 @@ open class MainViewController: CAPBridgeViewController {
     private var lastEventTimeA: TimeInterval = 0.0
     private var lastEventTimeB: TimeInterval = 0.0
 
+    public private(set) var rotationLocked: Bool = false
+
     override open var preferredStatusBarStyle: UIStatusBarStyle {
         isDarkTheme ? .lightContent : .darkContent
     }
 
     override open var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
         [.bottom, .left, .right, .top]
+    }
+
+    override open var shouldAutorotate: Bool {
+        !rotationLocked
+    }
+
+    override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        rotationLocked ? .portrait : [.portrait, .landscapeLeft, .landscapeRight]
+    }
+
+    public func setRotationLock(_ locked: Bool) {
+        rotationLocked = locked
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            if locked, isViewLoaded, let scene = view.window?.windowScene {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            }
+        } else {
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
     }
 
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
@@ -383,14 +405,28 @@ open class MainViewController: CAPBridgeViewController {
     }
 
     public func nativeJogStatusPayload() -> [String: Any] {
-        [
+        let fp = BuildFingerprint.current
+        return [
             "available": true,
             "metal4": MetalBackendPreferences.supportsMetal4(device: MTLCreateSystemDefaultDevice()),
             "theme": isDarkTheme ? "obsidian" : "studio-light",
             "deckAFamily": selectionA.family.rawValue,
             "deckAVariant": selectionA.variantId,
             "deckBFamily": selectionB.family.rawValue,
-            "deckBVariant": selectionB.variantId
+            "deckBVariant": selectionB.variantId,
+            "rotationLocked": rotationLocked,
+            "buildInfo": [
+                "shortVersion": fp.shortVersion,
+                "buildNumber": fp.buildNumber,
+                "fingerprint": fp.fingerprint,
+                "shortCommitSha": fp.shortCommitSha,
+                "metalBackend": fp.metalBackendLabel,
+                "displayFps": fp.displayFpsLabel,
+                "bundleId": fp.bundleId,
+                "exactBadge": fp.formattedExactBadge,
+                "compactPill": fp.formattedCompactPill,
+                "passportSummary": fp.fullPassportSummary
+            ]
         ]
     }
 
@@ -491,6 +527,7 @@ public final class ArtssNativeJogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setSkin", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCustomAsset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setRotationLock", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise)
     ]
 
@@ -573,6 +610,14 @@ public final class ArtssNativeJogPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { [weak self] in
             self?.hostController?.applySurfaceTheme(dark: isDark)
             call.resolve()
+        }
+    }
+
+    @objc public func setRotationLock(_ call: CAPPluginCall) {
+        let locked = call.getBool("locked") ?? false
+        DispatchQueue.main.async { [weak self] in
+            self?.hostController?.setRotationLock(locked)
+            call.resolve(["locked": locked])
         }
     }
 

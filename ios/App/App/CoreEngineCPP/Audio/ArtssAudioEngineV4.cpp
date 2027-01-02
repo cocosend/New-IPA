@@ -25,6 +25,73 @@ void enableHardwareDenormalProtection() noexcept {
 #endif
 }
 
+void DeckTransportFsmV4::reset() noexcept {
+    dropActive_.store(false, std::memory_order_release);
+    loopBeats_.store(0.0f, std::memory_order_release);
+    slipAnchorBeat_.store(0.0, std::memory_order_release);
+    state_.store(static_cast<uint32_t>(DeckTransportStateV4::Stopped), std::memory_order_release);
+    unlockEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+}
+
+void DeckTransportFsmV4::setPlaying(bool playing) noexcept {
+    if (!playing) {
+        dropActive_.store(false, std::memory_order_release);
+        loopBeats_.store(0.0f, std::memory_order_release);
+        state_.store(static_cast<uint32_t>(DeckTransportStateV4::Stopped), std::memory_order_release);
+        unlockEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        return;
+    }
+    const auto cur = state();
+    if (cur == DeckTransportStateV4::Stopped || cur == DeckTransportStateV4::DropRelease) {
+        state_.store(static_cast<uint32_t>(DeckTransportStateV4::Playing), std::memory_order_release);
+    }
+}
+
+bool DeckTransportFsmV4::setLoop(float beats, double currentBeat) noexcept {
+    const float safeBeats = std::isfinite(beats) ? clampf(beats, 0.0f, 32.0f) : 0.0f;
+    // Always clear any residual DROP latch atomically before updating loop state.
+    dropActive_.store(false, std::memory_order_release);
+    if (std::isfinite(currentBeat)) {
+        slipAnchorBeat_.store(currentBeat, std::memory_order_release);
+    }
+    if (safeBeats <= 0.0f) {
+        loopBeats_.store(0.0f, std::memory_order_release);
+        const auto cur = state();
+        if (cur != DeckTransportStateV4::Stopped) {
+            state_.store(static_cast<uint32_t>(DeckTransportStateV4::Playing), std::memory_order_release);
+        }
+        unlockEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        return true;
+    }
+    loopBeats_.store(safeBeats, std::memory_order_release);
+    state_.store(static_cast<uint32_t>(DeckTransportStateV4::LoopActive), std::memory_order_release);
+    unlockEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+    return true;
+}
+
+bool DeckTransportFsmV4::triggerDropBuildup(double currentBeat, float rollBeats) noexcept {
+    const float safeRoll = std::isfinite(rollBeats) ? clampf(rollBeats, 0.03125f, 4.0f) : 0.5f;
+    slipAnchorBeat_.store(std::isfinite(currentBeat) ? currentBeat : 0.0, std::memory_order_release);
+    loopBeats_.store(safeRoll, std::memory_order_release);
+    dropActive_.store(true, std::memory_order_release);
+    state_.store(static_cast<uint32_t>(DeckTransportStateV4::DropBuildup), std::memory_order_release);
+    return true;
+}
+
+double DeckTransportFsmV4::releaseDropAtomic(double currentBeat) noexcept {
+    // Atomic single-quantum transition: DropBuildup -> DropRelease -> Playing.
+    state_.store(static_cast<uint32_t>(DeckTransportStateV4::DropRelease), std::memory_order_release);
+    const double anchor = slipAnchorBeat_.load(std::memory_order_acquire);
+    const double target = std::isfinite(currentBeat) && currentBeat >= anchor ? currentBeat : anchor;
+    const double snappedBeat = std::round(target * 4.0) / 4.0;
+    loopBeats_.store(0.0f, std::memory_order_release);
+    dropActive_.store(false, std::memory_order_release);
+    slipAnchorBeat_.store(snappedBeat, std::memory_order_release);
+    state_.store(static_cast<uint32_t>(DeckTransportStateV4::Playing), std::memory_order_release);
+    unlockEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+    return snappedBeat;
+}
+
 void RealTimeAudioEngineV4::init(float sampleRate) noexcept {
     sampleRate_ = sampleRate > 8000.0f ? sampleRate : 48000.0f;
     rampRemaining_ = 0u;
@@ -35,6 +102,8 @@ void RealTimeAudioEngineV4::init(float sampleRate) noexcept {
     writeIdx_ = 0u;
     limiterEnv_ = 1.0f;
     slowLimiterEnv_ = 1.0f;
+    deckFsms_[0].reset();
+    deckFsms_[1].reset();
 }
 
 void RealTimeAudioEngineV4::triggerTransitionRamp(TransitionKind kind) noexcept {

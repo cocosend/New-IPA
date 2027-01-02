@@ -471,4 +471,87 @@ final class AudioLockFreeStressTests: XCTestCase {
         artss_v4_release_all_fx()
         artss_v4_set_stems(1.0, 1.0, 1.0, false)
     }
+
+    func testV42DeckTransportFsmDropToImmediateLoopSwitchZeroDeadlock() {
+        artss_v4_init_engine(48000.0)
+        let ceil = artss_v4_master_ceiling()
+        let frameCount = 256
+        let deckAL = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let deckAR = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let deckBL = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let deckBR = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let outL = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let outR = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        defer {
+            deckAL.deallocate()
+            deckAR.deallocate()
+            deckBL.deallocate()
+            deckBR.deallocate()
+            outL.deallocate()
+            outR.deallocate()
+        }
+
+        for i in 0..<frameCount {
+            let t = Float(i) / 48000.0
+            deckAL[i] = 0.55 * sin(2.0 * Float.pi * 110.0 * t)
+            deckAR[i] = 0.55 * sin(2.0 * Float.pi * 110.0 * t + 0.35)
+            deckBL[i] = 0.50 * sin(2.0 * Float.pi * 220.0 * t)
+            deckBR[i] = 0.50 * sin(2.0 * Float.pi * 220.0 * t + 0.55)
+        }
+
+        let loopSizes: [Float] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 0.0]
+        var sumSq: Double = 0.0
+
+        for deck: UInt32 in 0...1 {
+            artss_v4_deck_set_playing(deck, true)
+            XCTAssertEqual(artss_v4_deck_state(deck), 1, "Deck \(deck) must enter Playing (1)")
+
+            for cycle in 0..<200 {
+                let beat = Double(cycle) * 0.25 + 1.0
+                let prevEpoch = artss_v4_deck_unlock_epoch(deck)
+                let enteredDrop = artss_v4_deck_trigger_drop_buildup(deck, beat, 0.5)
+                XCTAssertTrue(enteredDrop, "DROP buildup must succeed on cycle \(cycle)")
+                XCTAssertEqual(artss_v4_deck_state(deck), 4, "Deck \(deck) must enter DropBuildup (4)")
+
+                let snapped = artss_v4_deck_release_drop_atomic(deck, beat + 0.125)
+                XCTAssertTrue(snapped.isFinite, "Snapped beat must be finite")
+                XCTAssertEqual(artss_v4_deck_active_loop_beats(deck), 0.0, accuracy: 0.0001, "DROP release must atomically clear loop latch")
+                XCTAssertEqual(artss_v4_deck_state(deck), 1, "DROP release must return deck atomically to Playing (1)")
+                XCTAssertGreaterThan(artss_v4_deck_unlock_epoch(deck), prevEpoch, "Unlock epoch must advance on atomic DROP release")
+
+                // Immediately switch through loops with zero lag/stuck latch
+                let targetBeats = loopSizes[cycle % loopSizes.count]
+                let loopOk = artss_v4_deck_set_loop(deck, targetBeats, snapped)
+                XCTAssertTrue(loopOk, "Immediate loop switch to \(targetBeats) after DROP must succeed")
+                XCTAssertEqual(artss_v4_deck_active_loop_beats(deck), targetBeats, accuracy: 0.0001)
+                let expectedState: UInt32 = targetBeats > 0.0 ? 2 : 1
+                XCTAssertEqual(artss_v4_deck_state(deck), expectedState)
+
+                artss_v4_render_master_mix(
+                    deckAL, deckAR, 0.85,
+                    deckBL, deckBR, 0.85,
+                    outL, outR,
+                    UInt32(frameCount),
+                    0.85,
+                    0.0
+                )
+
+                for i in 0..<frameCount {
+                    let l = outL[i]
+                    let r = outR[i]
+                    XCTAssertTrue(l.isFinite && r.isFinite)
+                    XCTAssertLessThanOrEqual(abs(l), ceil + 0.0005)
+                    XCTAssertLessThanOrEqual(abs(r), ceil + 0.0005)
+                    sumSq += Double(l * l + r * r)
+                }
+            }
+
+            artss_v4_deck_set_loop(deck, 0.0, 0.0)
+            artss_v4_deck_set_playing(deck, false)
+            XCTAssertEqual(artss_v4_deck_state(deck), 0)
+        }
+
+        let rms = sqrt(sumSq / Double(2 * 200 * frameCount * 2))
+        XCTAssertGreaterThan(rms, 0.01, "FSM DROP->Loop mix output must be non-silent (RMS > 0.01)")
+    }
 }

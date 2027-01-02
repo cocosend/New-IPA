@@ -31,6 +31,7 @@ import {
 import { performanceGuard, type PerformanceTier } from '../core/PerformanceGuard';
 import { TelemetrySlot, type ReadonlyTelemetryView } from '../core/telemetry';
 import { AudioCore, type AudioCoreDiagnostics } from './AudioCore';
+import { DeckTransportFSM } from './DeckTransportFSM';
 import type { NativeRecorderSinkFactory, RecorderDiagnostics } from './LiveSetRecorder';
 import type { RecorderBitDepth } from './dsp/wavRecorderFormat';
 import type { LookaheadWindow, SchedulerClockSource } from './LookaheadScheduler';
@@ -247,6 +248,10 @@ export class DjReleaseEngine {
   private readonly analysisClient: AnalysisWorkerClient;
   private readonly director: AutoMixDirector;
   private readonly store: EngineStateStore;
+  private readonly transportFsm: Record<DeckId, DeckTransportFSM> = {
+    A: new DeckTransportFSM(),
+    B: new DeckTransportFSM(),
+  };
 
   private readonly trackAnalyzedListeners = new Set<TrackAnalyzedListener>();
   private skinDiagnosticsProvider: (() => EngineSkinDiagnostics) | null = null;
@@ -1260,8 +1265,15 @@ export class DjReleaseEngine {
     const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
     deck.currentTime = livePos;
 
+    // Atomic unlock: if DROP buildup is active, cleanly release DROP & restore dry EQ/filter before switching loops
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId, true);
+    }
+
     if (deck.loopBeats === beats || beats <= 0) {
       deck.loopBeats = 0;
+      this.transportFsm[deckId].setPlaying(deck.isPlaying);
+      this.transportFsm[deckId].setLoop(0, livePos, false);
       if (deck.slipMode && deck.isPlaying) {
         deck.currentTime = clamp(deck.slipAnchorTime, 0, Math.max(0, deck.duration - 0.05));
         deck.loopStartSec = 0;
@@ -1271,18 +1283,19 @@ export class DjReleaseEngine {
         return true;
       }
     } else {
-      if (deck.loopBeats === 0) {
+      const baseBpm = Math.max(60, deck.originalBpm || deck.bpm || 124);
+      const nextLen = Math.max(0.06, (60 / baseBpm) * Math.max(0.25, beats));
+      if (
+        deck.loopBeats === 0 ||
+        livePos < this.loopOriginSec[deckId] ||
+        livePos >= this.loopOriginSec[deckId] + nextLen - 0.012
+      ) {
         this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, livePos, beats);
-        if (deck.slipMode) deck.slipAnchorTime = livePos;
-      } else {
-        // Switching loop fraction while active: if current playhead is past the new loopEnd, re-anchor origin cleanly
-        const baseBpm = Math.max(60, deck.originalBpm || deck.bpm || 124);
-        const nextLen = Math.max(0.06, (60 / baseBpm) * Math.max(0.25, beats));
-        if (livePos < this.loopOriginSec[deckId] || livePos >= this.loopOriginSec[deckId] + nextLen - 0.012) {
-          this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, livePos, beats);
-        }
+        if (deck.slipMode && deck.loopBeats === 0) deck.slipAnchorTime = livePos;
       }
       deck.loopBeats = beats;
+      this.transportFsm[deckId].setPlaying(deck.isPlaying);
+      this.transportFsm[deckId].setLoop(beats, this.loopOriginSec[deckId], deck.slipMode);
     }
     this.syncLoopBoundsToCore(deckId);
     this.notify();
@@ -1292,6 +1305,10 @@ export class DjReleaseEngine {
   public halveLoop(deckId: DeckId): boolean {
     const deck = this._state.decks[deckId];
     if (!deck.hasTrack) return false;
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId, true);
+      return this.toggleLoop(deckId, 2);
+    }
     if (deck.loopBeats === 0) {
       return this.toggleLoop(deckId, 4);
     }
@@ -1299,6 +1316,7 @@ export class DjReleaseEngine {
     const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
     deck.currentTime = livePos;
     deck.loopBeats = Math.max(0.25, deck.loopBeats / 2);
+    this.transportFsm[deckId].setLoop(deck.loopBeats, livePos, deck.slipMode);
     this.syncLoopBoundsToCore(deckId);
     this.notify();
     return true;
@@ -1307,6 +1325,10 @@ export class DjReleaseEngine {
   public doubleLoop(deckId: DeckId): boolean {
     const deck = this._state.decks[deckId];
     if (!deck.hasTrack) return false;
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId, true);
+      return this.toggleLoop(deckId, 4);
+    }
     if (deck.loopBeats === 0) {
       return this.toggleLoop(deckId, 4);
     }
@@ -1314,6 +1336,7 @@ export class DjReleaseEngine {
     const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
     deck.currentTime = livePos;
     deck.loopBeats = Math.min(32, deck.loopBeats * 2);
+    this.transportFsm[deckId].setLoop(deck.loopBeats, livePos, deck.slipMode);
     this.syncLoopBoundsToCore(deckId);
     this.notify();
     return true;
@@ -1626,6 +1649,10 @@ export class DjReleaseEngine {
       return 'filter_sweep';
     }
 
+    if (macro === 'drop_buildup') {
+      return this.triggerDropBuildup(deckId) ? 'drop_buildup' : null;
+    }
+
     if (!deck.isPlaying) {
       void this.playDeck(deckId);
       return null;
@@ -1635,8 +1662,110 @@ export class DjReleaseEngine {
     return 'vinyl_brake';
   }
 
+  public triggerDropBuildup(deckId: DeckId): boolean {
+    const deck = this._state.decks[deckId];
+    if (!deck.hasTrack) return false;
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId);
+      return false;
+    }
+    if (deck.transitionMacro && deck.transitionMacro !== 'vinyl_brake') {
+      this.clearTransitionMacro(deckId, true);
+    }
+    const ch = this.core.getDeckChannel(deckId);
+    const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
+    deck.currentTime = livePos;
+    deck.slipAnchorTime = livePos;
+
+    this.macroSavedSnapshot[deckId] = {
+      volume: deck.volume,
+      eqLow: deck.eqLow,
+      filter: deck.filter,
+    };
+
+    const rollBeats = 0.5;
+    this.loopOriginSec[deckId] = this.quantizeLoopOrigin(deckId, livePos, rollBeats);
+    deck.loopBeats = rollBeats;
+    deck.transitionMacro = 'drop_buildup';
+    this.transportFsm[deckId].setPlaying(deck.isPlaying);
+    this.transportFsm[deckId].triggerDropBuildup(livePos, rollBeats);
+    this.syncLoopBoundsToCore(deckId);
+
+    this.core.getFxRack()?.setTempoSyncedDelay(deck.bpm || 124, '3/16');
+    ch?.setDelaySend(0.58);
+    ch?.setReverbSend(0.38);
+    this.setDeckEQ(deckId, 'low', -14, true);
+    this.setDeckFilter(deckId, 0.76, true);
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Atomic DROP release: clears all loop/roll/drop latch flags in one synchronous step,
+   * snaps slip timeline, lets delay/reverb tails ring out cleanly, and unlocks Loop immediately.
+   */
+  public releaseDropAtomic(deckId: DeckId, silent = false): boolean {
+    const deck = this._state.decks[deckId];
+    const ch = this.core.getDeckChannel(deckId);
+    const livePos = deck.isPlaying && ch ? ch.getPlayheadTime() : deck.currentTime;
+    const snap = this.macroSavedSnapshot[deckId];
+    this.macroSavedSnapshot[deckId] = null;
+
+    const snappedSec = this.transportFsm[deckId].releaseDropAtomic(
+      livePos,
+      deck.originalBpm || deck.bpm || 124,
+      deck.duration
+    );
+
+    deck.transitionMacro = null;
+    deck.loopBeats = 0;
+    deck.loopStartSec = 0;
+    deck.loopEndSec = 0;
+    this.loopOriginSec[deckId] = 0;
+    ch?.updateLoopBounds(false, 0, deck.duration);
+
+    if (deck.isPlaying && deck.slipMode && Math.abs(snappedSec - livePos) > 0.04) {
+      deck.currentTime = snappedSec;
+      this.respawnDeckSource(deckId);
+    } else if (deck.isPlaying && ch) {
+      deck.currentTime = ch.getPlayheadTime();
+    }
+
+    // Close wet input sends so echo/reverb tails ring naturally without abrupt truncation
+    ch?.setDelaySend(0);
+    ch?.setReverbSend(0);
+
+    if (snap) {
+      this.setDeckEQ(deckId, 'low', snap.eqLow, true);
+      this.setDeckFilter(deckId, snap.filter, true);
+      this.setDeckVolume(deckId, snap.volume);
+    } else {
+      this.setDeckEQ(deckId, 'low', 0, true);
+      this.setDeckFilter(deckId, 0.5, true);
+    }
+    this.transportFsm[deckId].setPlaying(deck.isPlaying);
+    if (!silent) {
+      this.notify();
+    }
+    return true;
+  }
+
+  public toggleDrop(deckId: DeckId): boolean {
+    const deck = this._state.decks[deckId];
+    if (!deck.hasTrack) return false;
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId);
+      return false;
+    }
+    return this.triggerDropBuildup(deckId);
+  }
+
   public clearTransitionMacro(deckId: DeckId, silent = false): void {
     const deck = this._state.decks[deckId];
+    if (deck.transitionMacro === 'drop_buildup' || this.transportFsm[deckId].dropActive) {
+      this.releaseDropAtomic(deckId, silent);
+      return;
+    }
     const snap = this.macroSavedSnapshot[deckId];
     this.macroSavedSnapshot[deckId] = null;
     deck.transitionMacro = null;
@@ -1655,6 +1784,11 @@ export class DjReleaseEngine {
     this.macroSavedSnapshot[deckId] = null;
     const d = this._state.decks[deckId];
     d.transitionMacro = null;
+    d.loopBeats = 0;
+    d.loopStartSec = 0;
+    d.loopEndSec = 0;
+    this.transportFsm[deckId].reset();
+    this.transportFsm[deckId].setPlaying(d.isPlaying);
     d.killLow = false;
     d.killMid = false;
     d.killHigh = false;
@@ -1662,6 +1796,7 @@ export class DjReleaseEngine {
     this.setDeckEQ(deckId, 'mid', 0, true);
     this.setDeckEQ(deckId, 'high', 0, true);
     this.setDeckFilter(deckId, 0.5, true);
+    this.core.getDeckChannel(deckId)?.updateLoopBounds(false, 0, d.duration);
     this.core.getDeckChannel(deckId)?.setDelaySend(0);
     this.core.getDeckChannel(deckId)?.setReverbSend(0);
     this.core.getDeckChannel(deckId)?.setWsolaAutoWetOverride(null);

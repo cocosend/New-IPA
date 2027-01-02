@@ -522,4 +522,61 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
             XCTAssertEqual(findViews(ofType: UIVisualEffectView.self, in: host.view).count, 0)
         }
     }
+
+    func testV42LandscapeOrientationCleanArchitectureAndBuildPassport() {
+        // 1. iPhone & iPad Info.plist orientation invariants
+        let orientations = Bundle.main.infoDictionary?["UISupportedInterfaceOrientations"] as? [String] ?? []
+        XCTAssertTrue(orientations.contains("UIInterfaceOrientationPortrait"), "Portrait must be supported")
+        XCTAssertTrue(orientations.contains("UIInterfaceOrientationLandscapeLeft"), "iPhone LandscapeLeft must be supported")
+        XCTAssertTrue(orientations.contains("UIInterfaceOrientationLandscapeRight"), "iPhone LandscapeRight must be supported")
+
+        // 2. MainViewController autorotation + lock toggle
+        let mvc = MainViewController()
+        XCTAssertTrue(mvc.shouldAutorotate)
+        XCTAssertTrue(mvc.supportedInterfaceOrientations.contains(.portrait))
+        XCTAssertTrue(mvc.supportedInterfaceOrientations.contains(.landscapeLeft))
+        XCTAssertTrue(mvc.supportedInterfaceOrientations.contains(.landscapeRight))
+        mvc.setRotationLock(true)
+        XCTAssertFalse(mvc.shouldAutorotate)
+        XCTAssertEqual(mvc.supportedInterfaceOrientations, .portrait)
+        mvc.setRotationLock(false)
+        XCTAssertTrue(mvc.shouldAutorotate)
+
+        // 3. Clean Architecture v4.2.0 DI Container coordinators & telemetry slices
+        let di = StudioDIContainer.shared
+        XCTAssertEqual(di.deckOrchestrator.stateA, .stopped)
+        XCTAssertEqual(di.deckOrchestrator.stateB, .stopped)
+        XCTAssertFalse(di.mixerFxCoordinator.holdLatched)
+        XCTAssertGreaterThan(di.automixCoordinator.activeBars, 0)
+        XCTAssertFalse(di.themeSkinStore.activeConsoleThemeId.isEmpty)
+        XCTAssertEqual(di.meterSlice.peakA, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(di.waveformSlice.playheadSecA, 0.0, accuracy: 0.0001)
+
+        // 4. Exact v4.2.0 Build Passport formatting
+        let fp = BuildFingerprint(infoDictionary: [
+            "CFBundleShortVersionString": "4.2.0",
+            "CFBundleVersion": "20270102120000",
+            "AppBuildFingerprint": "20270102120000-abcdef1-12345678",
+            "CFBundleIdentifier": "com.artss.djcreator",
+        ])
+        XCTAssertEqual(fp.shortVersion, "4.2.0")
+        XCTAssertEqual(fp.shortCommitSha, "abcdef1")
+        XCTAssertTrue(fp.formattedExactBadge.contains("ARTSS DJ v4.2.0 · Build 20270102120000 · #abcdef1"))
+        XCTAssertEqual(fp.formattedCompactPill, "v4.2.0 · #abcdef1")
+
+        // 5. Custom ARTSS DJ / iDJARTSS brand logo asset & zero UIVisualEffectView on 390x844, 844x390, 375x667
+        XCTAssertNotNil(UIImage(named: "ArtssBrandLogo"), "ArtssBrandLogo asset must be bundled in App target")
+        for sz in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390), CGSize(width: 375, height: 667)] {
+            let host = PureWhiteShellHostingController()
+            let win = UIWindow(frame: CGRect(origin: .zero, size: sz))
+            AppShellAppearance.enforcePureWhiteWindow(win)
+            win.rootViewController = host
+            win.makeKeyAndVisible()
+            host.view.frame = win.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(host.view.bounds.size, sz)
+            XCTAssertEqual(findViews(ofType: UIVisualEffectView.self, in: host.view).count, 0)
+        }
+    }
 }

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -106,11 +107,23 @@ function readPackageVersion(): string {
   }
 }
 
+function readGitShortSha(): string {
+  try {
+    const out = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString('utf8')
+      .trim();
+    return out.length > 0 ? out : 'local';
+  } catch {
+    return 'local';
+  }
+}
+
 const isCapacitorIosOrPwaDisabled =
   process.env.CAPACITOR_IOS_BUILD === '1' || process.env.DISABLE_PWA === '1';
 
 const buildMetaPayload = {
   version: readPackageVersion(),
+  shortSha: readGitShortSha(),
   builtAt: new Date().toISOString(),
   releaseTag: process.env.RELEASE_TAG || 'dev',
   iosNativeBuild: isCapacitorIosOrPwaDisabled,
@@ -131,6 +144,9 @@ export default defineConfig({
             registerType: 'prompt',
             injectRegister: false,
             includeAssets: [
+              'favicon.ico',
+              'og-preview.png',
+              'assets/artss-logo.png',
               'icon.svg',
               'apple-touch-icon.png',
               'pwa-192x192.png',
@@ -139,8 +155,8 @@ export default defineConfig({
             ],
             manifest: {
               id: '/',
-              name: 'ARTSS DJ Creator',
-              short_name: 'ARTSS DJ',
+              name: 'ARTSS DJ',
+              short_name: 'iDJARTSS',
               description:
                 'Zero-latency touch-first dual-deck DJ workstation with harmonic AutoMix, 3-band EQ isolator, and 16-pad sampler.',
               theme_color: '#0A0A0C',

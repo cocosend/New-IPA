@@ -60,7 +60,24 @@ interface ArtssNativeJogPluginLike {
     readonly assetPath: string;
   }): Promise<void>;
   setTheme(options: { readonly theme: ShellThemeId }): Promise<void>;
-  getStatus(): Promise<{ readonly available?: boolean; readonly metal4?: boolean }>;
+  setRotationLock?(options: { readonly locked: boolean }): Promise<{ readonly locked?: boolean }>;
+  getStatus(): Promise<{
+    readonly available?: boolean;
+    readonly metal4?: boolean;
+    readonly rotationLocked?: boolean;
+    readonly buildInfo?: {
+      readonly shortVersion?: string;
+      readonly buildNumber?: string;
+      readonly fingerprint?: string;
+      readonly shortCommitSha?: string;
+      readonly metalBackend?: string;
+      readonly displayFps?: string;
+      readonly bundleId?: string;
+      readonly exactBadge?: string;
+      readonly compactPill?: string;
+      readonly passportSummary?: string;
+    };
+  }>;
 }
 
 export const NATIVE_METAL_SKIN_OPTIONS: ReadonlyArray<{
@@ -228,5 +245,40 @@ export class NativeJogBridge {
   public setTheme(theme: ShellThemeId): void {
     if (!this.plugin) return;
     void this.plugin.setTheme({ theme });
+  }
+
+  public async setRotationLock(locked: boolean): Promise<boolean> {
+    if (!this.plugin || typeof this.plugin.setRotationLock !== 'function') return locked;
+    try {
+      const res = await this.plugin.setRotationLock({ locked });
+      return Boolean(res?.locked ?? locked);
+    } catch {
+      return locked;
+    }
+  }
+
+  public async getStatus(): Promise<{
+    readonly available?: boolean;
+    readonly metal4?: boolean;
+    readonly rotationLocked?: boolean;
+    readonly buildInfo?: {
+      readonly shortVersion?: string;
+      readonly buildNumber?: string;
+      readonly fingerprint?: string;
+      readonly shortCommitSha?: string;
+      readonly metalBackend?: string;
+      readonly displayFps?: string;
+      readonly bundleId?: string;
+      readonly exactBadge?: string;
+      readonly compactPill?: string;
+      readonly passportSummary?: string;
+    };
+  } | null> {
+    if (!this.plugin || typeof this.plugin.getStatus !== 'function') return null;
+    try {
+      return await this.plugin.getStatus();
+    } catch {
+      return null;
+    }
   }
 }
