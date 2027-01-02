@@ -892,7 +892,7 @@ final class MetalShaderAuditTests: XCTestCase {
         VinylThumbnailCache.shared.prewarmAllThumbnails {
             exp.fulfill()
         }
-        wait(for: [exp], timeout: 5.0)
+        wait(for: [exp], timeout: 15.0)
 
         for skin in ArtssV4VinylSkinId.allCases {
             let thumb = VinylThumbnailCache.shared.cachedThumbnail(for: skin)

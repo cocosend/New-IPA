@@ -57,12 +57,12 @@ public enum ConsoleThemePreset: String, CaseIterable, Identifiable, Sendable {
 public final class VinylThumbnailCache: @unchecked Sendable {
     public static let shared = VinylThumbnailCache()
 
-    private let cache = NSCache<NSString, UIImage>()
-    private let renderQueue = DispatchQueue(label: "com.artss.vinyl.thumbnails", qos: .utility)
+    private let lock = NSLock()
+    private var memoryCache: [String: UIImage] = [:]
+    private let renderQueue = DispatchQueue(label: "com.artss.vinyl.thumbnails", qos: .userInitiated, attributes: .concurrent)
     private let diskDirectory: URL?
 
     public init() {
-        cache.countLimit = 32
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             let dir = caches.appendingPathComponent("VinylThumbsV41", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -75,8 +75,9 @@ public final class VinylThumbnailCache: @unchecked Sendable {
     public func prewarmAllThumbnails(completion: (@Sendable () -> Void)? = nil) {
         renderQueue.async { [weak self] in
             guard let self = self else { return }
-            for skin in ArtssV4VinylSkinId.allCases {
-                _ = self.renderOrLoadThumbnailSync(for: skin)
+            let skins = ArtssV4VinylSkinId.allCases
+            DispatchQueue.concurrentPerform(iterations: skins.count) { index in
+                _ = self.renderOrLoadThumbnailSync(for: skins[index])
             }
             if let completion {
                 DispatchQueue.main.async {
@@ -87,16 +88,14 @@ public final class VinylThumbnailCache: @unchecked Sendable {
     }
 
     public func cachedThumbnail(for skin: ArtssV4VinylSkinId) -> UIImage? {
-        let key = skin.rawValue as NSString
-        if let mem = cache.object(forKey: key) {
-            return mem
-        }
-        return nil
+        lock.lock()
+        let mem = memoryCache[skin.rawValue]
+        lock.unlock()
+        return mem
     }
 
     public func loadThumbnailAsync(for skin: ArtssV4VinylSkinId, completion: @escaping @Sendable (UIImage) -> Void) {
-        let key = skin.rawValue as NSString
-        if let mem = cache.object(forKey: key) {
+        if let mem = cachedThumbnail(for: skin) {
             completion(mem)
             return
         }
@@ -110,14 +109,15 @@ public final class VinylThumbnailCache: @unchecked Sendable {
     }
 
     public func renderOrLoadThumbnailSync(for skin: ArtssV4VinylSkinId) -> UIImage {
-        let key = skin.rawValue as NSString
-        if let mem = cache.object(forKey: key) {
+        if let mem = cachedThumbnail(for: skin) {
             return mem
         }
         if let dir = diskDirectory {
             let fileURL = dir.appendingPathComponent("\(skin.rawValue).png")
             if let data = try? Data(contentsOf: fileURL), let diskImg = UIImage(data: data) {
-                cache.setObject(diskImg, forKey: key)
+                lock.lock()
+                memoryCache[skin.rawValue] = diskImg
+                lock.unlock()
                 return diskImg
             }
         }
@@ -136,12 +136,11 @@ public final class VinylThumbnailCache: @unchecked Sendable {
             let outerRadius: CGFloat = 114
             let (discColor, rimColor, labelColor) = Self.colors(for: skin)
 
-            // Subtle drop shadow under platter rim
-            cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: 4), blur: 10, color: UIColor.black.withAlphaComponent(0.16).cgColor)
+            // Fast soft ambient shadow ring under platter rim (avoids slow CPU Gaussian blur)
+            UIColor.black.withAlphaComponent(0.08).setFill()
+            cg.fillEllipse(in: CGRect(x: center.x - outerRadius - 3, y: center.y - outerRadius + 1, width: (outerRadius + 3) * 2, height: (outerRadius + 3) * 2))
             discColor.setFill()
             cg.fillEllipse(in: CGRect(x: center.x - outerRadius, y: center.y - outerRadius, width: outerRadius * 2, height: outerRadius * 2))
-            cg.restoreGState()
 
             // Glowing accent rim
             rimColor.setStroke()
@@ -175,7 +174,9 @@ public final class VinylThumbnailCache: @unchecked Sendable {
             cg.fillEllipse(in: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
         }
 
-        cache.setObject(image, forKey: key)
+        lock.lock()
+        memoryCache[skin.rawValue] = image
+        lock.unlock()
         if let dir = diskDirectory, let png = image.pngData() {
             let fileURL = dir.appendingPathComponent("\(skin.rawValue).png")
             try? png.write(to: fileURL, options: .atomic)
