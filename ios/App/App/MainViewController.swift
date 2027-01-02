@@ -98,6 +98,8 @@ open class MainViewController: CAPBridgeViewController {
 
     override open func viewDidLoad() {
         super.viewDidLoad()
+        _ = artss_v4_engine_signature()
+        artss_v4_init_engine(48000.0)
         applySurfaceTheme(dark: isDarkTheme)
         installNavigationProxyIfNeeded()
         installNativeMetalJogOverlays()

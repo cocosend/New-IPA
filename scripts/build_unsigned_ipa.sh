@@ -349,11 +349,11 @@ for shader_fn in \
     exit 1
   fi
 done
-if ! strings "${AUDITED_BIN}" | grep -qF "ARTSS_CPP20_CORE_ENGINE_V4"; then
+if ! strings "${AUDITED_BIN}" | grep -F -- "ARTSS_CPP20_CORE_ENGINE_V4" >/dev/null; then
   echo "AUDIT FAIL [3/6]: arm64 Mach-O binary missing compiled C++20 CoreEngineCPP signature!" >&2
   exit 1
 fi
-if ! otool -L "${AUDITED_BIN}" | grep -qF "Accelerate"; then
+if ! otool -L "${AUDITED_BIN}" | grep -F -- "Accelerate" >/dev/null; then
   echo "AUDIT FAIL [3/6]: arm64 Mach-O binary missing Accelerate.framework vDSP linkage!" >&2
   exit 1
 fi
