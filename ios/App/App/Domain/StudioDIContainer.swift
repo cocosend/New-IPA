@@ -9,16 +9,18 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
 
     public init(audioEngine: LockFreeScratchAudioEngine? = nil) {
         self.audioEngine = audioEngine ?? .shared
-        artss_cpp_init_dsp(48000.0)
+        artss_v4_init_engine(48000.0)
     }
 
     public func togglePlay(for side: JogDeckSide) {
         if !audioEngine.isRunning {
             audioEngine.start()
         }
+        artss_v4_trigger_transition(0)
     }
 
     public func triggerCue(for side: JogDeckSide) {
+        artss_v4_trigger_transition(2)
         audioEngine.requestSeek(samplePosition: 0.0, for: side)
     }
 
@@ -28,7 +30,7 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
     }
 
     public func computePhaseAlignment(beatPosA: Double, beatPosB: Double) -> PhaseAlignmentState {
-        let err = artss_cpp_compute_phase_error(beatPosA, beatPosB)
+        let err = artss_v4_phase_error(beatPosA, beatPosB)
         return PhaseAlignmentState(phaseErrorNormalized: err)
     }
 
@@ -56,7 +58,7 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
     }
 
     public func applyFx(mode: ArtssV3FxMode, x: Float, y: Float, bpm: Float, freeze: Bool, active: Bool) {
-        artss_cpp_set_fx(mode.rawValue, x, y, bpm, freeze, active)
+        artss_v4_set_fx(mode.rawValue, x, y, bpm, freeze, false, active)
     }
 
     public func processMasterLimiterBlock(
@@ -65,7 +67,7 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
         frameCount: UInt32,
         autoGainDb: Float
     ) {
-        artss_cpp_process_master_block(left, right, frameCount, autoGainDb)
+        artss_v4_process_master(left, right, frameCount, autoGainDb)
     }
 }
 
