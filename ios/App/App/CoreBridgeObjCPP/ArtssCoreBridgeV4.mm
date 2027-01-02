@@ -35,6 +35,30 @@ void artss_v4_process_master(float *left, float *right, uint32_t frameCount, flo
     gAudioV4.processMasterChain(left, right, frameCount, autoGainDb);
 }
 
+void artss_v4_render_master_mix(
+    const float *deckAL,
+    const float *deckAR,
+    float gainA,
+    const float *deckBL,
+    const float *deckBR,
+    float gainB,
+    float *outL,
+    float *outR,
+    uint32_t frameCount,
+    float masterVolume,
+    float autoGainDb
+) {
+    if (!outL || !outR || frameCount == 0u) return;
+    const float clampedMaster = masterVolume < 0.0f ? 0.0f : (masterVolume > 1.5f ? 1.5f : masterVolume);
+    gAudioV4.mixDecksVectorized(
+        deckAL, deckAR, gainA * clampedMaster,
+        deckBL, deckBR, gainB * clampedMaster,
+        outL, outR, frameCount
+    );
+    gFxV4.process(outL, outR, frameCount);
+    gAudioV4.processMasterChain(outL, outR, frameCount, autoGainDb);
+}
+
 float artss_v4_compute_autogain_db(const float *left, const float *right, uint32_t frameCount) {
     return gAudioV4.computeAutoGainDb(left, right, frameCount);
 }

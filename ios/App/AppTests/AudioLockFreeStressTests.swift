@@ -377,4 +377,65 @@ final class AudioLockFreeStressTests: XCTestCase {
         XCTAssertEqual(artss_v4_phase_error(16.25, 16.25), 0.0, accuracy: 1e-6)
         XCTAssertEqual(artss_v4_quantize_beat(3.88, 0.25), 4.0, accuracy: 1e-6)
     }
+
+    // MARK: - 5. P0-BLOCK 01 GATE 01: Production C++20 Master Graph Audible Playback & Sandbox Import
+
+    func testP0Block01ProductionMasterGraphProducesAudibleNonSilentOutputUnderLimiter() {
+        let suiteName = "com.artss.tests.audio.p0gate01.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let engine = LockFreeScratchAudioEngine(userDefaults: defaults, autoStart: false)
+        engine.setMasterVolume(0.85)
+        engine.setDeckFader(0.85, for: .deckA)
+        engine.setDeckFader(0.85, for: .deckB)
+        engine.setCrossfaderPosition(0.5)
+        engine.setEQGains(low: 1.0, mid: 1.0, high: 1.0, for: .deckA)
+        engine.setEQGains(low: 1.0, mid: 1.0, high: 1.0, for: .deckB)
+        engine.setToneFilter(0.0, for: .deckA)
+        engine.setToneFilter(0.0, for: .deckB)
+        engine.setStemGains(drums: 1.0, harmonic: 1.0, vocals: 1.0, for: .deckA)
+        engine.setStemGains(drums: 1.0, harmonic: 1.0, vocals: 1.0, for: .deckB)
+
+        // Trigger Play on Deck A (128 BPM Tech House demo) and Deck B (130 BPM Peak Techno demo)
+        let playCmd = ArtssAudioInputCommand(
+            targetRate: 1.0,
+            targetPlatterAngle: 0.0,
+            gain: 0.85,
+            isPlaying: 1,
+            isScratching: 0,
+            isTouching: 0
+        )
+        engine.publishDirectCommand(playCmd, for: .deckA)
+        engine.publishDirectCommand(playCmd, for: .deckB)
+
+        let frameCount = 4096
+        let outL = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        let outR = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
+        defer {
+            outL.deallocate()
+            outR.deallocate()
+        }
+
+        engine.renderOfflineMasterMix(
+            frameCount: frameCount,
+            hostTimeAnchor: 12_000_000,
+            outLeft: outL,
+            outRight: outR
+        )
+
+        let ceiling = artss_v4_master_ceiling()
+        var sumSq: Double = 0.0
+        for i in 0..<frameCount {
+            let l = outL[i]
+            let r = outR[i]
+            XCTAssertTrue(l.isFinite && r.isFinite, "NaN/Inf in production C++20 master mix at frame \(i)")
+            XCTAssertLessThanOrEqual(abs(l), ceiling + 0.0005, "Left channel exceeded -0.3 dBFS brickwall ceiling")
+            XCTAssertLessThanOrEqual(abs(r), ceiling + 0.0005, "Right channel exceeded -0.3 dBFS brickwall ceiling")
+            sumSq += Double(l * l + r * r)
+        }
+
+        let rms = sqrt(sumSq / Double(frameCount * 2))
+        XCTAssertGreaterThan(rms, 0.01, "GATE 01 FAILED: Production C++20 master graph output RMS must exceed 0.01 (non-silent)")
+    }
 }

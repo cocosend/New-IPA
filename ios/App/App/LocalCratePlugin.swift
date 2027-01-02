@@ -12,6 +12,7 @@ public final class LocalCratePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
     public let jsName = "ArtssLocalCrate"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "pickCrateFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "importAudioFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restoreCrateFolder", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "listCrateTracks", returnType: CAPPluginReturnPromise),
     ]
@@ -24,12 +25,14 @@ public final class LocalCratePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
         "flac": "audio/flac",
         "mp3": "audio/mpeg",
         "m4a": "audio/mp4",
+        "aac": "audio/aac",
     ]
 
     private let ioQueue = DispatchQueue(label: "artss.localCrate.scan", qos: .userInitiated)
     private var activeFolderURL: URL?
     private var isAccessingSecurityScope = false
     private var pendingPickCall: CAPPluginCall?
+    private var pendingImportMode: Bool = false
 
     deinit {
         releaseActiveSecurityScope()
@@ -173,10 +176,38 @@ public final class LocalCratePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
                 self.pendingPickCall = nil
             }
             self.pendingPickCall = call
+            self.pendingImportMode = false
 
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
             picker.delegate = self
             picker.allowsMultipleSelection = false
+            presenter.present(picker, animated: true, completion: nil)
+        }
+    }
+
+    @objc public func importAudioFiles(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                call.reject("Plugin deallocated")
+                return
+            }
+            guard let presenter = self.bridge?.viewController else {
+                call.reject("No active view controller")
+                return
+            }
+            if let prev = self.pendingPickCall {
+                prev.resolve(["cancelled": true, "folderName": "Tracks", "tracks": []])
+                self.pendingPickCall = nil
+            }
+            self.pendingPickCall = call
+            self.pendingImportMode = true
+
+            var types: [UTType] = [.audio, .wav, .mp3, .mpeg4Audio, .aiff]
+            if let flac = UTType(filenameExtension: "flac") { types.append(flac) }
+            if let aac = UTType(filenameExtension: "aac") { types.append(aac) }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+            picker.delegate = self
+            picker.allowsMultipleSelection = true
             presenter.present(picker, animated: true, completion: nil)
         }
     }
@@ -225,7 +256,52 @@ public final class LocalCratePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
 
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let call = pendingPickCall else { return }
+        let isImport = pendingImportMode
         pendingPickCall = nil
+        pendingImportMode = false
+
+        if isImport {
+            ioQueue.async { [weak self] in
+                guard let self = self else {
+                    call.resolve(["cancelled": true, "folderName": "Tracks", "tracks": []])
+                    return
+                }
+                var importedPayload: [[String: Any]] = []
+                for sourceURL in urls {
+                    let didAccess = sourceURL.startAccessingSecurityScopedResource()
+                    defer {
+                        if didAccess {
+                            sourceURL.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    guard let sandboxURL = try? LockFreeScratchAudioEngine.copyIntoSandboxTracksIfNeeded(sourceURL: sourceURL) else {
+                        continue
+                    }
+                    let ext = sandboxURL.pathExtension.lowercased()
+                    let mimeType = Self.supportedExtensions[ext] ?? "audio/wav"
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: sandboxURL.path)
+                    let sizeBytes = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+                    let mtimeMs = Int64((((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970) ?? 0) * 1000.0)
+                    let trackId = self.makeStableTrackId(for: sandboxURL, sizeBytes: sizeBytes, mtimeMs: mtimeMs)
+                    importedPayload.append([
+                        "id": trackId,
+                        "name": sandboxURL.lastPathComponent,
+                        "path": sandboxURL.path,
+                        "sizeBytes": NSNumber(value: sizeBytes),
+                        "mimeType": mimeType,
+                        "mtimeMs": NSNumber(value: mtimeMs),
+                    ])
+                }
+                call.resolve([
+                    "cancelled": false,
+                    "linked": true,
+                    "folderName": "Tracks",
+                    "tracks": importedPayload,
+                ])
+            }
+            return
+        }
+
         guard let pickedURL = urls.first else {
             call.resolve(["cancelled": true, "folderName": "", "tracks": []])
             return
@@ -250,6 +326,7 @@ public final class LocalCratePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         guard let call = pendingPickCall else { return }
         pendingPickCall = nil
+        pendingImportMode = false
         call.resolve(["cancelled": true, "folderName": "", "tracks": []])
     }
 }

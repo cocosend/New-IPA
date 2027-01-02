@@ -51,10 +51,13 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
             || NSClassFromString("XCTestCase") != nil
     }
 
-    public static let preferredIOBufferDurationSeconds: TimeInterval = 0.0029
+    public static let preferredSampleRate: Double = 48000.0
+    public static let preferredIOBufferDurationSeconds: TimeInterval = 0.005
+    public static let ultraLowLatencyIOBufferDurationSeconds: TimeInterval = 0.0029
     public static let maxBluetoothA2DPOffsetMs: Double = 350.0
     public static let bluetoothA2DPPresetMs: Double = 220.0
     private static let a2dpOffsetDefaultsKey = "artss.audio.bluetoothA2DPOffsetMs"
+    private static let maxScratchFrames: Int = 4096
 
     private struct OwnedPcmBuffer {
         let left: UnsafeMutablePointer<Float>
@@ -70,7 +73,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
     @Published public private(set) var isRunning: Bool = false
     @Published public private(set) var activeSampleRate: Double = 48000.0
-    @Published public private(set) var activeIOBufferDuration: Double = 0.0029
+    @Published public private(set) var activeIOBufferDuration: Double = 0.005
     @Published public private(set) var activeOutputLatency: Double = 0.006
     @Published public var bluetoothA2DPOffsetMs: Double {
         didSet {
@@ -89,11 +92,16 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     private let fileLoadQueue = DispatchQueue(label: "com.artss.audio.fileLoader", qos: .utility)
 
     private lazy var audioEngine = AVAudioEngine()
-    private var deckASourceNode: AVAudioSourceNode?
-    private var deckBSourceNode: AVAudioSourceNode?
+    private var masterSourceNode: AVAudioSourceNode?
 
     private let deckAPtr: OpaquePointer
     private let deckBPtr: OpaquePointer
+
+    // Pre-allocated zero-allocation scratch buffers used exclusively on the real-time render thread.
+    private let scratchAL: UnsafeMutablePointer<Float>
+    private let scratchAR: UnsafeMutablePointer<Float>
+    private let scratchBL: UnsafeMutablePointer<Float>
+    private let scratchBR: UnsafeMutablePointer<Float>
 
     // Retained PCM allocations owned by the control layer (never touched by audio thread after retirement).
     private var deckABuffers: [OwnedPcmBuffer] = []
@@ -103,8 +111,15 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     private var isTornDown: Bool = false
     private var hasEverStarted: Bool = false
     private var _routeChangeReconfigurationCount: Int = 0
+
+    // Safe audible launch defaults: Master=0.85, Faders=0.85, Crossfader=0.5 (center), Stemz=1.0
+    private var masterVolume: Float = 0.85
+    private var deckAFader: Float = 0.85
+    private var deckBFader: Float = 0.85
     private var crossfaderGainA: Float = 1.0
     private var crossfaderGainB: Float = 1.0
+    private var stemGainA: Float = 1.0
+    private var stemGainB: Float = 1.0
 
     /// Deterministic count of completed `routeChangeNotification` reconfigurations (read safely via controlQueue).
     public var routeChangeReconfigurationCount: Int {
@@ -121,13 +136,28 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         let savedOffset = userDefaults.double(forKey: Self.a2dpOffsetDefaultsKey)
         self.bluetoothA2DPOffsetMs = min(max(savedOffset.isFinite ? savedOffset : 0.0, 0.0), Self.maxBluetoothA2DPOffsetMs)
 
-        let initialRate: Double = 48000.0
+        let initialRate: Double = Self.preferredSampleRate
         guard let ptrA = artss_deck_create(initialRate),
               let ptrB = artss_deck_create(initialRate) else {
             fatalError("Failed to allocate lock-free audio deck bridge")
         }
         self.deckAPtr = ptrA
         self.deckBPtr = ptrB
+
+        self.scratchAL = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxScratchFrames)
+        self.scratchAR = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxScratchFrames)
+        self.scratchBL = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxScratchFrames)
+        self.scratchBR = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxScratchFrames)
+        self.scratchAL.initialize(repeating: 0.0, count: Self.maxScratchFrames)
+        self.scratchAR.initialize(repeating: 0.0, count: Self.maxScratchFrames)
+        self.scratchBL.initialize(repeating: 0.0, count: Self.maxScratchFrames)
+        self.scratchBR.initialize(repeating: 0.0, count: Self.maxScratchFrames)
+
+        artss_v4_init_engine(Float(initialRate))
+        artss_deck_set_eq_gains(ptrA, 1.0, 1.0, 1.0)
+        artss_deck_set_eq_gains(ptrB, 1.0, 1.0, 1.0)
+        artss_deck_set_tone_filter(ptrA, 0.0)
+        artss_deck_set_tone_filter(ptrB, 0.0)
 
         installProceduralDemoLoop(for: .deckA, sampleRate: initialRate, harmonicShift: 0.0)
         installProceduralDemoLoop(for: .deckB, sampleRate: initialRate, harmonicShift: 1.0)
@@ -150,6 +180,10 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         }
         artss_deck_destroy(deckAPtr)
         artss_deck_destroy(deckBPtr)
+        scratchAL.deallocate()
+        scratchAR.deallocate()
+        scratchBL.deallocate()
+        scratchBR.deallocate()
         for buf in deckABuffers { buf.deallocate() }
         for buf in deckBBuffers { buf.deallocate() }
     }
@@ -216,7 +250,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         gain: Float = 1.0
     ) {
         let xfGain = (deck == .deckA) ? crossfaderGainA : crossfaderGainB
-        let effectiveGain = min(max(gain * xfGain, 0.0), 1.5)
+        let fader = (deck == .deckA) ? deckAFader : deckBFader
+        let stem = (deck == .deckA) ? stemGainA : stemGainB
+        let effectiveGain = min(max(gain * xfGain * fader * stem, 0.0), 1.5)
         let cmd = ArtssAudioInputCommand(
             targetRate: snapshot.effectivePlaybackRate,
             targetPlatterAngle: snapshot.platterAngle,
@@ -231,6 +267,31 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     /// Publishes an explicit rate/angle command directly (used by offline stress tests & cue jumps).
     public func publishDirectCommand(_ command: ArtssAudioInputCommand, for deck: JogDeckSide) {
         artss_deck_publish_command(deckPointer(for: deck), command)
+    }
+
+    public func setMasterVolume(_ volume: Float) {
+        masterVolume = min(max(volume.isFinite ? volume : 0.85, 0.0), 1.5)
+    }
+
+    public func setDeckFader(_ fader: Float, for deck: JogDeckSide) {
+        let clamped = min(max(fader.isFinite ? fader : 0.85, 0.0), 1.5)
+        if deck == .deckA {
+            deckAFader = clamped
+        } else {
+            deckBFader = clamped
+        }
+    }
+
+    public func setStemGains(drums: Float, harmonic: Float, vocals: Float, for deck: JogDeckSide) {
+        let d = min(max(drums.isFinite ? drums : 1.0, 0.0), 1.5)
+        let h = min(max(harmonic.isFinite ? harmonic : 1.0, 0.0), 1.5)
+        let v = min(max(vocals.isFinite ? vocals : 1.0, 0.0), 1.5)
+        let combined = min(max((d + h + v) / 3.0, 0.0), 1.5)
+        if deck == .deckA {
+            stemGainA = combined
+        } else {
+            stemGainB = combined
+        }
     }
 
     /// Atomically requests a playhead seek with automatic 64-sample cosine de-click crossfade.
@@ -348,8 +409,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
     // MARK: - Background Track Loading (Atomic Swap, Zero Audio-Thread Stalls)
 
-    /// Loads a real audio file (`WAV`, `AIFF`, `FLAC`, `M4A`, `MP3`) off the main/audio threads
-    /// and atomically publishes its stereo Float32 buffers to the target deck.
+    /// Loads a real audio file (`WAV`, `MP3`, `M4A`, `AAC`, `FLAC`, `AIFF`) off the main/audio threads,
+    /// copies security-scoped external URLs into `Documents/Tracks/`, decodes to stereo Float32 PCM,
+    /// and atomically publishes the buffer to the target deck.
     public func loadAudioFile(
         url: URL,
         for deck: JogDeckSide,
@@ -357,20 +419,26 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     ) {
         fileLoadQueue.async { [weak self] in
             guard let self = self else { return }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
             do {
-                let file = try AVAudioFile(forReading: url)
+                let readableURL = try Self.copyIntoSandboxTracksIfNeeded(sourceURL: url)
+                let file = try AVAudioFile(forReading: readableURL)
                 let frameLength = Int(file.length)
                 guard frameLength >= 4 else {
                     throw NSError(domain: "ARTSS.Audio", code: -1, userInfo: [NSLocalizedDescriptionKey: "Audio file too short"])
                 }
-                let sampleRate = file.processingFormat.sampleRate > 0 ? file.processingFormat.sampleRate : 48000.0
-                guard let format = AVAudioFormat(
-                    commonFormat: .pcmFormatFloat32,
-                    sampleRate: sampleRate,
-                    channels: 2,
-                    interleaved: false
-                ), let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameLength)) else {
-                    throw NSError(domain: "ARTSS.Audio", code: -2, userInfo: [NSLocalizedDescriptionKey: "Unable to allocate stereo PCM buffer"])
+                let processingFormat = file.processingFormat
+                let sampleRate = processingFormat.sampleRate > 0 ? processingFormat.sampleRate : Self.preferredSampleRate
+                guard let pcm = AVAudioPCMBuffer(
+                    pcmFormat: processingFormat,
+                    frameCapacity: AVAudioFrameCount(frameLength)
+                ) else {
+                    throw NSError(domain: "ARTSS.Audio", code: -2, userInfo: [NSLocalizedDescriptionKey: "Unable to allocate PCM buffer"])
                 }
                 try file.read(into: pcm)
                 let actualFrames = Int(pcm.frameLength)
@@ -381,7 +449,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
                 let leftPtr = UnsafeMutablePointer<Float>.allocate(capacity: actualFrames)
                 let rightPtr = UnsafeMutablePointer<Float>.allocate(capacity: actualFrames)
                 leftPtr.initialize(from: channelData[0], count: actualFrames)
-                if pcm.format.channelCount >= 2 {
+                if processingFormat.channelCount >= 2 {
                     rightPtr.initialize(from: channelData[1], count: actualFrames)
                 } else {
                     rightPtr.initialize(from: channelData[0], count: actualFrames)
@@ -413,7 +481,28 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         }
     }
 
-    // MARK: - Synchronous Offline Render Hook (Stage 6 Stress Tests)
+    /// Copies a security-scoped external URL into `Documents/Tracks/` so permission errors never block playback.
+    public static func copyIntoSandboxTracksIfNeeded(sourceURL: URL) throws -> URL {
+        let fm = FileManager.default
+        guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return sourceURL
+        }
+        let tracksDir = docsURL.appendingPathComponent("Tracks", isDirectory: true)
+        if !fm.fileExists(atPath: tracksDir.path) {
+            try fm.createDirectory(at: tracksDir, withIntermediateDirectories: true)
+        }
+        if sourceURL.standardizedFileURL.path.hasPrefix(tracksDir.standardizedFileURL.path) {
+            return sourceURL
+        }
+        let destURL = tracksDir.appendingPathComponent(sourceURL.lastPathComponent)
+        if fm.fileExists(atPath: destURL.path) {
+            try fm.removeItem(at: destURL)
+        }
+        try fm.copyItem(at: sourceURL, to: destURL)
+        return destURL
+    }
+
+    // MARK: - Synchronous Offline Render Hook (Stage 6 & P0-Block 01 Stress Tests)
 
     /// Deterministic synchronous render entry point invoking the exact same C11 real-time DSP kernel.
     public func renderOfflineTestFrames(
@@ -433,6 +522,32 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         )
     }
 
+    /// Deterministic synchronous master render entry point invoking Deck A + Deck B -> C++20 `CoreEngineCPP` mixer & brickwall limiter.
+    public func renderOfflineMasterMix(
+        frameCount: Int,
+        hostTimeAnchor: UInt64 = 0,
+        outLeft: UnsafeMutablePointer<Float>,
+        outRight: UnsafeMutablePointer<Float>
+    ) {
+        guard frameCount > 0 else { return }
+        var offset = 0
+        while offset < frameCount {
+            let chunk = min(frameCount - offset, Self.maxScratchFrames)
+            artss_deck_render_frames(deckAPtr, UInt32(chunk), hostTimeAnchor, scratchAL, scratchAR)
+            artss_deck_render_frames(deckBPtr, UInt32(chunk), hostTimeAnchor, scratchBL, scratchBR)
+            artss_v4_render_master_mix(
+                scratchAL, scratchAR, 1.0,
+                scratchBL, scratchBR, 1.0,
+                outLeft.advanced(by: offset),
+                outRight.advanced(by: offset),
+                UInt32(chunk),
+                masterVolume,
+                0.0
+            )
+            offset += chunk
+        }
+    }
+
     // MARK: - Private Session & Graph Construction
 
     private func deckPointer(for deck: JogDeckSide) -> OpaquePointer {
@@ -443,7 +558,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         guard !isTornDown, !isInterrupted else { return }
 
         if Self.isRunningUnderXCTest {
-            let headlessSampleRate: Double = 48000.0
+            let headlessSampleRate: Double = Self.preferredSampleRate
             let headlessIODuration: Double = Self.preferredIOBufferDurationSeconds
             let headlessLatency: Double = 0.006
             let headlessTiming = ArtssAudioSessionTiming(
@@ -454,6 +569,7 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
             )
             artss_deck_set_session_timing(deckAPtr, headlessTiming)
             artss_deck_set_session_timing(deckBPtr, headlessTiming)
+            artss_v4_init_engine(Float(headlessSampleRate))
 
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -467,15 +583,16 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
 
         let session = AVAudioSession.sharedInstance()
         do {
-            // Dedicated club playback route (NO .mixWithOthers); Bluetooth A2DP compatible.
+            // Dedicated club playback route (plays even with hardware mute switch ON); Bluetooth A2DP compatible.
             try session.setCategory(.playback, mode: .default, options: [.allowBluetoothA2DP])
+            try session.setPreferredSampleRate(Self.preferredSampleRate)
             try session.setPreferredIOBufferDuration(Self.preferredIOBufferDurationSeconds)
             try session.setActive(true)
         } catch {
             // Continue gracefully in simulator/headless environments where hardware session may fail.
         }
 
-        let hwSampleRate = session.sampleRate > 8000.0 ? session.sampleRate : 48000.0
+        let hwSampleRate = session.sampleRate > 8000.0 ? session.sampleRate : Self.preferredSampleRate
         let ioDuration = session.ioBufferDuration > 0.0 ? session.ioBufferDuration : Self.preferredIOBufferDurationSeconds
         let outLatency = max(session.outputLatency, 0.0)
 
@@ -487,11 +604,13 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         )
         artss_deck_set_session_timing(deckAPtr, timing)
         artss_deck_set_session_timing(deckBPtr, timing)
+        artss_v4_init_engine(Float(hwSampleRate))
 
         rebuildAudioGraphInternal(sampleRate: hwSampleRate)
 
         var started = false
         do {
+            audioEngine.mainMixerNode.outputVolume = 1.0
             audioEngine.prepare()
             try audioEngine.start()
             started = true
@@ -520,13 +639,9 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
     }
 
     private func rebuildAudioGraphInternal(sampleRate: Double) {
-        if let oldA = deckASourceNode {
-            audioEngine.detach(oldA)
-            deckASourceNode = nil
-        }
-        if let oldB = deckBSourceNode {
-            audioEngine.detach(oldB)
-            deckBSourceNode = nil
+        if let oldMaster = masterSourceNode {
+            audioEngine.detach(oldMaster)
+            masterSourceNode = nil
         }
 
         guard let format = AVAudioFormat(
@@ -538,25 +653,24 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
             return
         }
 
-        let nodeA = makeLockFreeSourceNode(format: format, deckPtr: deckAPtr)
-        let nodeB = makeLockFreeSourceNode(format: format, deckPtr: deckBPtr)
-
-        audioEngine.attach(nodeA)
-        audioEngine.attach(nodeB)
-        audioEngine.connect(nodeA, to: audioEngine.mainMixerNode, format: format)
-        audioEngine.connect(nodeB, to: audioEngine.mainMixerNode, format: format)
-
-        deckASourceNode = nodeA
-        deckBSourceNode = nodeB
+        let nodeMaster = makeLockFreeSourceNode(format: format)
+        audioEngine.attach(nodeMaster)
+        audioEngine.connect(nodeMaster, to: audioEngine.mainMixerNode, format: format)
+        masterSourceNode = nodeMaster
     }
 
-    /// Creates an `AVAudioSourceNode` whose real-time render block captures ONLY a raw C pointer.
+    /// Creates a master `AVAudioSourceNode` whose real-time render block captures ONLY raw C pointers.
     /// Zero Swift object captures, zero ARC operations, zero locks, zero heap allocations.
-    private func makeLockFreeSourceNode(
-        format: AVAudioFormat,
-        deckPtr: OpaquePointer
-    ) -> AVAudioSourceNode {
-        let rawDeck = deckPtr
+    private func makeLockFreeSourceNode(format: AVAudioFormat) -> AVAudioSourceNode {
+        let rawDeckA = deckAPtr
+        let rawDeckB = deckBPtr
+        let tmpAL = scratchAL
+        let tmpAR = scratchAR
+        let tmpBL = scratchBL
+        let tmpBR = scratchBR
+        let maxChunk = Self.maxScratchFrames
+        let masterGain = masterVolume
+
         return AVAudioSourceNode(format: format) { _, timestamp, frameCount, audioBufferList -> OSStatus in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard abl.count >= 2,
@@ -564,7 +678,24 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
                   let rightData = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
                 return noErr
             }
-            artss_deck_render_frames(rawDeck, frameCount, timestamp.pointee.mHostTime, leftData, rightData)
+            let total = Int(frameCount)
+            var offset = 0
+            let hostTime = timestamp.pointee.mHostTime
+            while offset < total {
+                let chunk = min(total - offset, maxChunk)
+                artss_deck_render_frames(rawDeckA, UInt32(chunk), hostTime, tmpAL, tmpAR)
+                artss_deck_render_frames(rawDeckB, UInt32(chunk), hostTime, tmpBL, tmpBR)
+                artss_v4_render_master_mix(
+                    tmpAL, tmpAR, 1.0,
+                    tmpBL, tmpBR, 1.0,
+                    leftData.advanced(by: offset),
+                    rightData.advanced(by: offset),
+                    UInt32(chunk),
+                    masterGain,
+                    0.0
+                )
+                offset += chunk
+            }
             return noErr
         }
     }
@@ -607,13 +738,15 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         }
     }
 
-    /// Generates a clean 4-bar 128 BPM stereo studio scratch loop (-1.5 dBFS peak, 0 NaN)
-    /// directly into pre-allocated PCM buffers so live scratch & backspin sound crisp out-of-the-box.
+    /// Generates two crisp, musical, beat-gridded 4-bar built-in demo tracks (-1.5 dBFS peak, 0 NaN):
+    /// - Deck A: 128 BPM Tech House (Drums + Rolling Sub/Chords + Vocal/Synth Hook)
+    /// - Deck B: 130 BPM Peak Techno (Drums + Rumble/Acid Bass + Resonant Synth Lead)
     private func installProceduralDemoLoop(for deck: JogDeckSide, sampleRate: Double, harmonicShift: Double) {
-        let bpm = 128.0
+        let isTechno = (deck == .deckB) || (harmonicShift > 0.5)
+        let bpm = isTechno ? 130.0 : 128.0
         let beatsPerBar = 4.0
         let bars = 4.0
-        let durationSeconds = (bars * beatsPerBar * 60.0) / bpm // 7.500 s exact
+        let durationSeconds = (bars * beatsPerBar * 60.0) / bpm
         let frameCount = max(Int(round(durationSeconds * sampleRate)), 4096)
 
         let left = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
@@ -622,47 +755,71 @@ public final class LockFreeScratchAudioEngine: ObservableObject, @unchecked Send
         let beatSec = 60.0 / bpm
         let stepSec = beatSec / 4.0 // 16th-note grid
         let targetPeak: Double = pow(10.0, -1.5 / 20.0) // -1.5 dBFS ≈ 0.8414
-        let bassRootHz = harmonicShift > 0.5 ? 65.406 : 55.0 // C2 for Deck B, A1 for Deck A
-        let stabRootHz = harmonicShift > 0.5 ? 261.626 : 220.0
+        let bassRootHz = isTechno ? 43.654 : 55.0 // F1 Peak Techno vs A1 Tech House
+        let stabRootHz = isTechno ? 174.614 : 220.0 // F3 vs A3
 
         var maxAbs: Double = 1e-6
-        var rngState: UInt32 = harmonicShift > 0.5 ? 0x6D2B79F5 : 0xA511E9B3
+        var rngState: UInt32 = isTechno ? 0x6D2B79F5 : 0xA511E9B3
+        var prevNoise: Double = 0.0
 
         for i in 0..<frameCount {
             let t = Double(i) / sampleRate
             let beatPos = t / beatSec
-            let beatFrac = beatPos - floor(beatPos)
+            let beatIdx = Int(floor(beatPos))
+            let beatFrac = beatPos - Double(beatIdx)
             let beatTime = beatFrac * beatSec
 
             let stepIndex = Int(floor(t / stepSec))
             let stepTime = t - Double(stepIndex) * stepSec
 
-            // 1. Club four-on-the-floor kick (fast pitch sweep 148 Hz -> 48 Hz)
-            let kickEnv = exp(-beatTime * 11.5)
-            let kickPhase = 2.0 * Double.pi * (48.0 * beatTime + (100.0 / 32.0) * (1.0 - exp(-32.0 * beatTime)))
-            let kick = sin(kickPhase) * kickEnv * 0.72
+            // --- Layer 1: Drums (Kick + Clap/Snare + Crisp Hi-Hats) ---
+            let kickStartHz = isTechno ? 165.0 : 148.0
+            let kickEndHz = isTechno ? 44.0 : 48.0
+            let kickDecay = isTechno ? 9.5 : 11.5
+            let kickEnv = exp(-beatTime * kickDecay)
+            let kickPhase = 2.0 * Double.pi * (kickEndHz * beatTime + ((kickStartHz - kickEndHz) / 32.0) * (1.0 - exp(-32.0 * beatTime)))
+            let kick = sin(kickPhase) * kickEnv * 0.68
 
-            // 2. Crisp off-beat hi-hat / scratch transient for clear scratch articulation
             rngState = rngState &* 1664525 &+ 1013904223
             let white = (Double(rngState & 0xFFFF) / 32767.5) - 1.0
+            let hpNoise = white - prevNoise * 0.65
+            prevNoise = white
+
+            let isBackbeatClap = (beatIdx % 2 == 1) && (beatTime < 0.14)
+            let clapEnv = isBackbeatClap ? exp(-beatTime * 28.0) : 0.0
+            let clap = (hpNoise * 0.7 + sin(2.0 * Double.pi * 195.0 * beatTime) * 0.3) * clapEnv * 0.34
+
             let isOffbeatHat = (stepIndex % 4 == 2)
-            let hatEnv = isOffbeatHat ? exp(-stepTime * 42.0) : exp(-stepTime * 85.0) * 0.25
-            let hat = white * hatEnv * 0.28
+            let hatEnv = isOffbeatHat ? exp(-stepTime * (isTechno ? 34.0 : 42.0)) : exp(-stepTime * 85.0) * 0.28
+            let hat = hpNoise * hatEnv * 0.26
 
-            // 3. Punchy groove sub-bass + harmonic upper overtone
-            let bassNoteMul: Double = (stepIndex % 16 == 12 || stepIndex % 16 == 14) ? 1.1892 : 1.0
+            // --- Layer 2: Bass & Chords ---
+            let bassNoteMul: Double
+            if isTechno {
+                bassNoteMul = (stepIndex % 16 == 14) ? 1.1892 : ((stepIndex % 8 == 5) ? 1.05946 : 1.0)
+            } else {
+                bassNoteMul = (stepIndex % 16 == 12 || stepIndex % 16 == 14) ? 1.1892 : ((stepIndex % 16 == 10) ? 1.3348 : 1.0)
+            }
             let bassFreq = bassRootHz * bassNoteMul
-            let bassEnv = exp(-stepTime * 7.0) * ((stepIndex % 2 == 1) ? 0.55 : 0.28)
-            let bass = (sin(2.0 * Double.pi * bassFreq * t) + 0.35 * sin(4.0 * Double.pi * bassFreq * t)) * bassEnv
+            let bassEnv = exp(-stepTime * (isTechno ? 6.0 : 7.2)) * ((stepIndex % 2 == 1) ? 0.56 : 0.30)
+            let bass = (sin(2.0 * Double.pi * bassFreq * t) + 0.38 * sin(4.0 * Double.pi * bassFreq * t)) * bassEnv
 
-            // 4. Stereo harmonic scratch chord stab on syncopated 16ths
-            let isStab = (stepIndex % 8 == 0) || (stepIndex % 8 == 3) || (stepIndex % 8 == 6)
-            let stabEnv = isStab ? exp(-stepTime * 16.0) : 0.0
-            let chordL = (sin(2.0 * Double.pi * stabRootHz * t) + 0.6 * sin(2.0 * Double.pi * stabRootHz * 1.5 * t)) * stabEnv * 0.26
-            let chordR = (sin(2.0 * Double.pi * stabRootHz * 1.25 * t) + 0.6 * sin(2.0 * Double.pi * stabRootHz * 2.0 * t)) * stabEnv * 0.26
+            let isStab = isTechno ? (stepIndex % 8 == 2 || stepIndex % 8 == 6) : (stepIndex % 8 == 0 || stepIndex % 8 == 3 || stepIndex % 8 == 6)
+            let stabEnv = isStab ? exp(-stepTime * 14.0) : 0.0
+            let chordL = (sin(2.0 * Double.pi * stabRootHz * t) + 0.55 * sin(2.0 * Double.pi * stabRootHz * 1.498 * t)) * stabEnv * 0.22
+            let chordR = (sin(2.0 * Double.pi * stabRootHz * 1.189 * t) + 0.55 * sin(2.0 * Double.pi * stabRootHz * 2.0 * t)) * stabEnv * 0.22
 
-            let sampleL = kick + bass + hat * 0.9 + chordL
-            let sampleR = kick + bass + hat * 1.05 + chordR
+            // --- Layer 3: Vocal / Synth Lead Hook ---
+            let leadStep = stepIndex % 16
+            let leadActive = isTechno ? (leadStep == 3 || leadStep == 7 || leadStep == 11 || leadStep == 15) : (leadStep == 4 || leadStep == 6 || leadStep == 12)
+            let leadMul = (leadStep >= 11) ? 1.498 : (leadStep >= 6 ? 1.189 : 1.0)
+            let leadHz = stabRootHz * 2.0 * leadMul
+            let leadEnv = leadActive ? exp(-stepTime * 11.0) : 0.0
+            let leadSignal = (sin(2.0 * Double.pi * leadHz * t) + 0.45 * sin(2.0 * Double.pi * leadHz * 2.0 * t)) * leadEnv * 0.20
+
+            let drums = kick + clap + hat
+            let sampleL = drums + bass + chordL + leadSignal * 0.92
+            let sampleR = drums + bass + chordR + leadSignal * 1.08
 
             let safeL = sampleL.isFinite ? sampleL : 0.0
             let safeR = sampleR.isFinite ? sampleR : 0.0

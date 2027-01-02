@@ -6,18 +6,47 @@ import Foundation
 @MainActor
 public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProtocol, FxEngineProtocol {
     private let audioEngine: LockFreeScratchAudioEngine
+    private var isPlayingA: Bool = false
+    private var isPlayingB: Bool = false
 
     public init(audioEngine: LockFreeScratchAudioEngine? = nil) {
         self.audioEngine = audioEngine ?? .shared
         _ = artss_v4_engine_signature()
         artss_v4_init_engine(48000.0)
+        self.audioEngine.setMasterVolume(0.85)
+        self.audioEngine.setDeckFader(0.85, for: .deckA)
+        self.audioEngine.setDeckFader(0.85, for: .deckB)
+        self.audioEngine.setCrossfaderPosition(0.5)
+        self.audioEngine.setEQGains(low: 1.0, mid: 1.0, high: 1.0, for: .deckA)
+        self.audioEngine.setEQGains(low: 1.0, mid: 1.0, high: 1.0, for: .deckB)
+        self.audioEngine.setToneFilter(0.0, for: .deckA)
+        self.audioEngine.setToneFilter(0.0, for: .deckB)
+        self.audioEngine.setStemGains(drums: 1.0, harmonic: 1.0, vocals: 1.0, for: .deckA)
+        self.audioEngine.setStemGains(drums: 1.0, harmonic: 1.0, vocals: 1.0, for: .deckB)
     }
 
     public func togglePlay(for side: JogDeckSide) {
         if !audioEngine.isRunning {
             audioEngine.start()
         }
-        artss_v4_trigger_transition(0)
+        let playing: Bool
+        if side == .deckA {
+            isPlayingA.toggle()
+            playing = isPlayingA
+        } else {
+            isPlayingB.toggle()
+            playing = isPlayingB
+        }
+        artss_v4_trigger_transition(playing ? 0 : 1)
+        let cmd = ArtssAudioInputCommand(
+            targetRate: playing ? 1.0 : 0.0,
+            targetPlatterAngle: 0.0,
+            gain: 0.85,
+            isPlaying: playing ? 1 : 0,
+            isScratching: 0,
+            isTouching: 0
+        )
+        audioEngine.publishDirectCommand(cmd, for: side)
     }
 
     public func triggerCue(for side: JogDeckSide) {

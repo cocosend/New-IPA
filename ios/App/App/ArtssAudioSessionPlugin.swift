@@ -75,11 +75,29 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         observers = [interruptToken, routeToken, resetToken]
     }
 
-    private func parkAmbientInternal() {
+    private func configurePlaybackSessionInternal(activate: Bool) throws {
         let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.allowBluetoothA2DP])
+        try session.setPreferredSampleRate(48000.0)
+        try session.setPreferredIOBufferDuration(0.005)
+        if activate {
+            try session.setActive(true)
+        }
+    }
+
+    private func parkAmbientInternal() {
+        if LockFreeScratchAudioEngine.isRunningUnderXCTest {
+            currentState = "ambient_parked"
+            isActive = false
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        if session.category == .playback && isActive {
+            return
+        }
         do {
-            // Strictly NO setActive(true) while parked in .ambient
-            try session.setCategory(.ambient, mode: .default, options: [])
+            // Prepare .playback route with 48 kHz / 0.005 s without forcing activation until playback starts
+            try configurePlaybackSessionInternal(activate: false)
             currentState = "ambient_parked"
             isActive = false
         } catch {
@@ -122,8 +140,7 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             do {
-                try session.setCategory(.playback, mode: .default, options: [])
-                try session.setActive(true)
+                try self.configurePlaybackSessionInternal(activate: true)
                 self.currentState = "playback_active"
                 self.isActive = true
                 call.resolve([
@@ -223,8 +240,15 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             case .ended:
                 let rawOpts = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
-                let shouldResume = opts.contains(.shouldResume)
-                self.currentState = shouldResume ? "playback_warm" : "ambient_parked"
+                let shouldResume = opts.contains(.shouldResume) || self.currentState == "interrupted"
+                if shouldResume && !LockFreeScratchAudioEngine.isRunningUnderXCTest {
+                    try? self.configurePlaybackSessionInternal(activate: true)
+                    self.isActive = true
+                    self.currentState = "playback_active"
+                    LockFreeScratchAudioEngine.shared.reconfigureAndRestartEngine()
+                } else {
+                    self.currentState = shouldResume ? "playback_warm" : "ambient_parked"
+                }
                 self.notifyListeners("interruption", data: [
                     "type": "ended",
                     "shouldResume": shouldResume,
@@ -244,13 +268,22 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        if reason == .oldDeviceUnavailable {
-            sessionQueue.async { [weak self] in
-                guard let self = self else { return }
-                self.generationToken &+= 1
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.generationToken &+= 1
+            if !LockFreeScratchAudioEngine.isRunningUnderXCTest && (self.isActive || self.currentState == "playback_active" || self.currentState == "playback_warm") {
+                try? self.configurePlaybackSessionInternal(activate: true)
+                LockFreeScratchAudioEngine.shared.reconfigureAndRestartEngine()
+            }
+            if reason == .oldDeviceUnavailable {
                 self.notifyListeners("routeChange", data: [
                     "reason": "oldDeviceUnavailable",
-                    "shouldPause": true,
+                    "shouldPause": false,
+                ])
+            } else if reason == .newDeviceAvailable || reason == .override || reason == .categoryChange {
+                self.notifyListeners("routeChange", data: [
+                    "reason": "routeChanged",
+                    "shouldPause": false,
                 ])
             }
         }
@@ -262,6 +295,10 @@ public final class ArtssAudioSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             self.generationToken &+= 1
             self.isActive = false
             self.currentState = "ambient_parked"
+            if !LockFreeScratchAudioEngine.isRunningUnderXCTest {
+                try? self.configurePlaybackSessionInternal(activate: true)
+                LockFreeScratchAudioEngine.shared.reconfigureAndRestartEngine()
+            }
             self.notifyListeners("mediaServicesReset", data: [:])
         }
     }
