@@ -57,6 +57,19 @@ public enum ArtssV4VinylSkinId: String, CaseIterable, Identifiable, Sendable, Co
         case .customCoverArt: return "Custom Cover Vinyl"
         }
     }
+
+    public var materialBadge: String {
+        switch self {
+        case .holographicMiniDisc, .acidLimeMiniDisc:
+            return "MiniDisc"
+        case .brushedTitanium, .forgedObsidianCarbon:
+            return "Carbon"
+        case .customCoverArt:
+            return "Custom Cover"
+        default:
+            return "PBR Vinyl"
+        }
+    }
 }
 
 public struct VinylSkinPipelineV4: Sendable, Equatable {

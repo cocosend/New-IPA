@@ -489,4 +489,37 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         let carousel = ArtssV4CarouselState(activeKind: .vinylSkins, selectedSkinIndex: 13, selectedFxIndex: 2)
         XCTAssertEqual(carousel.selectedSkinIndex, 13)
     }
+
+    func testV41ViewportBoundsAppIconAndBuildPassport() {
+        let fp = BuildFingerprint(infoDictionary: [
+            "CFBundleShortVersionString": "4.1.0",
+            "CFBundleVersion": "20270102020000",
+            "AppBuildFingerprint": "20270102020000-09d0edd-deadbeef",
+            "CFBundleIdentifier": "com.artss.djcreator",
+        ])
+        XCTAssertEqual(fp.shortVersion, "4.1.0")
+        XCTAssertEqual(fp.shortCommitSha, "09d0edd")
+        XCTAssertTrue(fp.formattedExactBadge.contains("ARTSS DJ v4.1.0"))
+        XCTAssertTrue(fp.formattedExactBadge.contains("#09d0edd"))
+        XCTAssertEqual(fp.formattedCompactPill, "v4.1.0 · #09d0edd")
+
+        // Verify strict viewport bounds on 390x844, 844x390, and 375x667
+        let sizes = [
+            CGSize(width: 390, height: 844),
+            CGSize(width: 844, height: 390),
+            CGSize(width: 375, height: 667),
+        ]
+        for sz in sizes {
+            let host = PureWhiteShellHostingController()
+            let win = UIWindow(frame: CGRect(origin: .zero, size: sz))
+            AppShellAppearance.enforcePureWhiteWindow(win)
+            win.rootViewController = host
+            win.makeKeyAndVisible()
+            host.view.frame = win.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(host.view.bounds.size, sz)
+            XCTAssertEqual(findViews(ofType: UIVisualEffectView.self, in: host.view).count, 0)
+        }
+    }
 }

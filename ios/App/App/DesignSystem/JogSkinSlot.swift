@@ -172,6 +172,19 @@ public struct JogSkinSelectorView: View {
 
                 targetScopeSelector
                 activeDeckSummaryRow
+                VinylPerspectiveCarouselView { v4Skin, scope in
+                    jogSkinStore.targetScope = scope
+                    switch v4Skin {
+                    case .classicObsidianVinyl, .pureWhiteStudio, .forgedObsidianCarbon:
+                        jogSkinStore.selectFamily(.miniDiscObsidian)
+                    case .brushedTitanium, .liquidCrimsonChrome, .brushedEmerald:
+                        jogSkinStore.selectFamily(.silverCarbon)
+                    case .matteGold24k, .vaporwaveSunset:
+                        jogSkinStore.selectFamily(.silkFlow)
+                    default:
+                        jogSkinStore.selectFamily(.miniDiscCollector)
+                    }
+                }
                 deckCoversSection
 
                 VStack(spacing: 10) {

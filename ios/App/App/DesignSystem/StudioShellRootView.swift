@@ -423,20 +423,29 @@ public struct StudioShellRootView: View {
     public init() {}
 
     public var body: some View {
-        ZStack {
-            AppShellDesignTokens.canvasPrimary
-                .ignoresSafeArea()
-
-            if shellThemeStore.activeVariant.showsTechnicalGrid {
-                TechnicalSpacingGridOverlay()
+        GeometryReader { proxy in
+            let isLandscapeOrRegular = horizontalSizeClass == .regular || proxy.size.width > proxy.size.height
+            ZStack {
+                AppShellDesignTokens.canvasPrimary
                     .ignoresSafeArea()
-            }
 
-            if horizontalSizeClass == .regular {
-                iPadProStudioConsoleLayout
-            } else {
-                iPhoneCompactStudioLayout
+                if shellThemeStore.activeVariant.showsTechnicalGrid {
+                    TechnicalSpacingGridOverlay()
+                        .ignoresSafeArea()
+                }
+
+                Group {
+                    if isLandscapeOrRegular {
+                        iPadProStudioConsoleLayout
+                    } else {
+                        iPhoneCompactStudioLayout
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                .clipped()
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
         .pureWhiteShellSurface()
         .sheet(item: $presentedSettingsSection) { section in
@@ -491,10 +500,25 @@ public struct StudioShellRootView: View {
 
     private func studioTopHeaderBar(compact: Bool) -> some View {
         HStack(spacing: compact ? 6 : 10) {
-            Text("ARTSS")
-                .font(.system(size: compact ? 13 : 15, weight: .heavy, design: .monospaced))
-                .tracking(1.2)
-                .foregroundColor(AppShellDesignTokens.inkPrimary)
+            HStack(spacing: 5) {
+                Circle()
+                    .strokeBorder(AppShellDesignTokens.inkPrimary, lineWidth: 1.5)
+                    .background(Circle().fill(Color(red: 0.07, green: 0.08, blue: 0.10)))
+                    .overlay(Circle().fill(Color(red: 0.0, green: 0.90, blue: 1.0)).frame(width: 5, height: 5))
+                    .frame(width: compact ? 16 : 18, height: compact ? 16 : 18)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("ARTSS DJ")
+                        .font(.system(size: compact ? 11 : 13, weight: .heavy, design: .monospaced))
+                        .tracking(1.0)
+                        .foregroundColor(AppShellDesignTokens.inkPrimary)
+                        .minimumScaleFactor(0.75)
+                    Text("iDJARTSS")
+                        .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                        .tracking(1.6)
+                        .foregroundColor(AppShellDesignTokens.inkSecondary)
+                }
+            }
 
             Button {
                 physicsCoordinator.toggleLiveRecording()
@@ -1660,6 +1684,10 @@ public final class PureWhiteShellHostingController: UIHostingController<StudioSh
 
     public override var preferredStatusBarStyle: UIStatusBarStyle {
         .darkContent
+    }
+
+    public override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.bottom, .left, .right]
     }
 
     public override func viewDidLoad() {

@@ -21,6 +21,8 @@ public struct AppShellPersonalizationView: View {
     @ObservedObject private var hapticsController: JogHapticsController
     @ObservedObject private var metalPreferences: MetalBackendPreferences
     @State private var activeSection: PersonalizationSection
+    @State private var isPassportExpanded: Bool = false
+    @State private var copiedPassport: Bool = false
     private let buildFingerprint: BuildFingerprint
     private let onDismiss: () -> Void
 
@@ -80,10 +82,18 @@ public struct AppShellPersonalizationView: View {
     }
 
     private var headerBar: some View {
-        HStack {
-            Text("НАСТРОЙКИ СТУДИИ")
-                .font(AppShellTypography.screenTitle)
-                .foregroundColor(AppShellDesignTokens.inkPrimary)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("ARTSS DJ · iDJARTSS")
+                    .font(AppShellTypography.screenTitle)
+                    .foregroundColor(AppShellDesignTokens.inkPrimary)
+                    .minimumScaleFactor(0.75)
+
+                Text(buildFingerprint.formattedCompactPill)
+                    .font(AppShellTypography.technicalCaption)
+                    .monospacedDigit()
+                    .foregroundColor(AppShellDesignTokens.inkSecondary)
+            }
 
             Spacer()
 
@@ -284,22 +294,81 @@ public struct AppShellPersonalizationView: View {
     }
 
     private var buildFingerprintFooter: some View {
-        HStack(spacing: 8) {
-            Text(buildFingerprint.formattedBuildIdLine)
-                .font(AppShellTypography.buildFingerprint)
-                .monospacedDigit()
-                .foregroundColor(AppShellDesignTokens.inkPrimary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isPassportExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(buildFingerprint.formattedExactBadge)
+                            .font(AppShellTypography.buildFingerprint)
+                            .monospacedDigit()
+                            .foregroundColor(AppShellDesignTokens.inkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
 
-            Spacer(minLength: 8)
+                        Image(systemName: isPassportExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(AppShellDesignTokens.inkSecondary)
+                    }
+                }
+                .buttonStyle(.plain)
 
-            Text(buildFingerprint.formattedVersionLine)
-                .font(AppShellTypography.technicalCaption)
-                .monospacedDigit()
-                .foregroundColor(AppShellDesignTokens.inkSecondary)
+                Spacer(minLength: 8)
+
+                Button {
+                    UIPasteboard.general.string = buildFingerprint.fullPassportSummary
+                    copiedPassport = true
+                    JogHapticsController.shared.triggerPadImpact(style: .cue)
+                } label: {
+                    Text(copiedPassport ? "COPIED" : "Copy Build Info")
+                        .font(AppShellTypography.technicalCaption)
+                        .foregroundColor(AppShellDesignTokens.surfacePillActiveInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(AppShellDesignTokens.surfacePillActive))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isPassportExpanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    passportRow("AppBuildFingerprint", buildFingerprint.fingerprint)
+                    passportRow("Metal Backend", "\(buildFingerprint.metalBackendLabel) · \(buildFingerprint.displayFpsLabel)")
+                    passportRow("Audio Engine", "C++20 · 48kHz · 0.005s IO")
+                    passportRow("Bundle ID", buildFingerprint.bundleId)
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(AppShellDesignTokens.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(AppShellDesignTokens.hairlineStroke, lineWidth: AppShellDesignTokens.hairlineWidth)
+                )
+            }
         }
         .padding(.horizontal, AppShellDesignTokens.horizontalPadding)
         .padding(.vertical, 12)
         .background(AppShellDesignTokens.canvasPrimary)
+    }
+
+    private func passportRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(AppShellTypography.technicalCaption)
+                .foregroundColor(AppShellDesignTokens.inkSecondary)
+            Spacer()
+            Text(value)
+                .font(AppShellTypography.technicalCaption)
+                .monospacedDigit()
+                .foregroundColor(AppShellDesignTokens.inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
     }
 
     private var hairlineDivider: some View {

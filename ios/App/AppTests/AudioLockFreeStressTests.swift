@@ -438,4 +438,37 @@ final class AudioLockFreeStressTests: XCTestCase {
         let rms = sqrt(sumSq / Double(frameCount * 2))
         XCTAssertGreaterThan(rms, 0.01, "GATE 01 FAILED: Production C++20 master graph output RMS must exceed 0.01 (non-silent)")
     }
+
+    func testV41All16FxBeatRollHoldAndStemzPlus() {
+        artss_v4_init_engine(48000.0)
+        let ceil = artss_v4_master_ceiling()
+        let n = 512
+        let bufL = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        let bufR = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        defer {
+            bufL.deallocate()
+            bufR.deallocate()
+        }
+
+        // Exercise all 16+ FX modes + Beat Roll 1/32..4 + Hands-Free Hold + Stemz & Stemz+
+        let rollDivs: [Float] = [0.03125, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0]
+        for fxId: UInt32 in 1...17 {
+            let roll = rollDivs[Int(fxId) % rollDivs.count]
+            artss_v4_set_fx(fxId, 0.55, 0.75, 128.0, fxId == 1, true, true)
+            artss_v4_set_roll(roll, true, true, true)
+            artss_v4_set_stems(1.0, 0.85, 0.90, fxId % 2 == 0)
+            for s in 0..<n {
+                bufL[s] = 1.4 * sin(Float(s) * 0.11)
+                bufR[s] = 1.4 * cos(Float(s) * 0.11)
+            }
+            artss_v4_process_master(bufL, bufR, UInt32(n), 0.0)
+            for s in 0..<n {
+                XCTAssertTrue(bufL[s].isFinite && bufR[s].isFinite)
+                XCTAssertLessThanOrEqual(abs(bufL[s]), ceil + 0.0005)
+                XCTAssertLessThanOrEqual(abs(bufR[s]), ceil + 0.0005)
+            }
+        }
+        artss_v4_release_all_fx()
+        artss_v4_set_stems(1.0, 1.0, 1.0, false)
+    }
 }

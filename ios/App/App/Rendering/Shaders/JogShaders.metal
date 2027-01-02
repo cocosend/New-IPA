@@ -1343,13 +1343,20 @@ fragment half4 jogV4StudioVinylFragment(
     baseCol = mix(baseCol, accentCol * 0.85h, labelMask * 0.85h);
     baseCol = mix(baseCol, half3(0.04h, 0.04h, 0.05h), spindleMask);
 
-    // Beat-phase rim glow + rotating cue index needle
+    // Beat-phase rim glow + strobe LED dots + rotating cue index needle
+    float strobeDot = pow(max(0.0f, cos(phi * 24.0f)), 16.0f) * smoothstep(0.895f, 0.905f, r) * (1.0f - smoothstep(0.922f, 0.932f, r));
     half rimGlow = aaRing(r, 0.915f, 0.012f) * half(0.35f + 0.65f * u.audioEnergy);
     float needleBand = smoothstep(0.35f, 0.37f, rotP.y) * (1.0f - smoothstep(0.90f, 0.92f, rotP.y));
     half needleMask = half((1.0f - smoothstep(0.010f, 0.018f, abs(rotP.x))) * needleBand);
     half waveCov = evaluateCircularWaveform(phi, r, 0.62f, 0.016f + 0.014f * u.audioEnergy, waveformRing);
 
-    half3 emissive = accentCol * (rimGlow * 0.75h + needleMask * 1.15h + waveCov * 0.35h);
+    // Subtle S-shaped studio tonearm silhouette & brushed chrome highlight in top-right quadrant
+    float armX = p.x - (0.68f - 0.14f * sin((p.y + 0.2f) * 3.1f));
+    float armBand = smoothstep(-0.35f, -0.30f, p.y) * (1.0f - smoothstep(0.75f, 0.80f, p.y));
+    half armMask = half((1.0f - smoothstep(0.014f, 0.022f, abs(armX))) * armBand);
+    baseCol = mix(baseCol, half3(0.78h, 0.82h, 0.88h), armMask * 0.75h);
+
+    half3 emissive = accentCol * (rimGlow * 0.78h + needleMask * 1.15h + waveCov * 0.35h + half(strobeDot) * 0.85h);
     half3 lit = applyEDREmissive(baseCol, emissive, headroom);
     half3 finalCol = mix(baked.rgb, lit, discMask);
     return half4(mix(pureWhite, finalCol, aaCoverage(r - 0.985f)), 1.0h);

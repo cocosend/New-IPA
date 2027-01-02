@@ -77,7 +77,7 @@ open class MainViewController: CAPBridgeViewController {
     }
 
     override open var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        [.bottom, .top]
+        [.bottom, .left, .right, .top]
     }
 
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
@@ -96,7 +96,6 @@ open class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LocalCratePlugin())
         bridge?.registerPluginInstance(ArtssNativeStoragePlugin())
         bridge?.registerPluginInstance(ArtssNativeJogPlugin(controller: self))
-        bridge?.registerPluginInstance(ArtssStreamingProxyPlugin())
         installNavigationProxyIfNeeded()
     }
 
@@ -582,93 +581,5 @@ public final class ArtssNativeJogPlugin: CAPPlugin, CAPBridgedPlugin {
             let payload = self?.hostController?.nativeJogStatusPayload() ?? ["available": false]
             call.resolve(payload)
         }
-    }
-}
-
-/// Ephemeral, bounded HTTPS proxy plugin so WKWebView can fetch Apple Music, Spotify,
-/// SoundCloud, YouTube Music oEmbed metadata and audio previews without CORS errors.
-@objc(ArtssStreamingProxyPlugin)
-public final class ArtssStreamingProxyPlugin: CAPPlugin, CAPBridgedPlugin {
-    public let identifier = "ArtssStreamingProxyPlugin"
-    public let jsName = "ArtssStreamingProxy"
-    public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "fetchJson", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "fetchAudioBase64", returnType: CAPPluginReturnPromise)
-    ]
-
-    private static let defaultMaxAudioBytes = 32 * 1024 * 1024
-    private static let ephemeralSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 14.0
-        cfg.timeoutIntervalForResource = 20.0
-        cfg.urlCache = nil
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
-    }()
-
-    private func buildRequest(from call: CAPPluginCall) -> URLRequest? {
-        guard let rawUrl = call.getString("url")?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let url = URL(string: rawUrl),
-              url.scheme?.lowercased() == "https" else {
-            return nil
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 14.0)
-        request.httpMethod = "GET"
-        request.setValue("ARTSS-DJ-iOS/2.0", forHTTPHeaderField: "User-Agent")
-        if let headers = call.getObject("headers") as? [String: String] {
-            for (k, v) in headers {
-                request.setValue(v, forHTTPHeaderField: k)
-            }
-        }
-        return request
-    }
-
-    @objc public func fetchJson(_ call: CAPPluginCall) {
-        guard let request = buildRequest(from: call) else {
-            call.reject("Invalid HTTPS URL")
-            return
-        }
-        Self.ephemeralSession.dataTask(with: request) { data, response, error in
-            if let error = error {
-                call.reject(error.localizedDescription)
-                return
-            }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            call.resolve([
-                "status": status,
-                "body": body
-            ])
-        }.resume()
-    }
-
-    @objc public func fetchAudioBase64(_ call: CAPPluginCall) {
-        guard let request = buildRequest(from: call) else {
-            call.reject("Invalid HTTPS URL")
-            return
-        }
-        let maxBytes = max(1024 * 1024, min(call.getInt("maxBytes") ?? Self.defaultMaxAudioBytes, Self.defaultMaxAudioBytes))
-        Self.ephemeralSession.dataTask(with: request) { data, response, error in
-            if let error = error {
-                call.reject(error.localizedDescription)
-                return
-            }
-            let http = response as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
-            guard let bytes = data, !bytes.isEmpty else {
-                call.reject("Empty audio stream response")
-                return
-            }
-            if bytes.count > maxBytes {
-                call.reject("Audio stream exceeds mobile memory limit")
-                return
-            }
-            let mimeType = http?.mimeType ?? "audio/mp4"
-            call.resolve([
-                "status": status,
-                "mimeType": mimeType,
-                "dataBase64": bytes.base64EncodedString()
-            ])
-        }.resume()
     }
 }

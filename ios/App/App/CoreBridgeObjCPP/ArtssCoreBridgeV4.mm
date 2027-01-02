@@ -29,6 +29,18 @@ void artss_v4_set_fx(uint32_t fxMode, float x, float y, float bpm, bool freeze, 
     gFxV4.setParams(static_cast<artss::v4::fx::FxModeV4>(fxMode), x, y, bpm, freeze, hold, active);
 }
 
+void artss_v4_set_roll(float rollBeats, bool slipMode, bool hold, bool active) {
+    gFxV4.setRollParams(rollBeats, slipMode, hold, active);
+}
+
+void artss_v4_set_stems(float drums, float harmonic, float vocals, bool stemzPlus) {
+    gFxV4.setStemParams(drums, harmonic, vocals, stemzPlus);
+}
+
+void artss_v4_release_all_fx(void) {
+    gFxV4.releaseAll();
+}
+
 void artss_v4_process_master(float *left, float *right, uint32_t frameCount, float autoGainDb) {
     if (!left || !right || frameCount == 0u) return;
     gFxV4.process(left, right, frameCount);

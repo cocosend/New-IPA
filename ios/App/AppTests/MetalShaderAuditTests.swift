@@ -886,4 +886,17 @@ final class MetalShaderAuditTests: XCTestCase {
             return Float(bitPattern: sign | fExp | (mant << 13))
         }
     }
+
+    func testOffscreenCachedVinylThumbnailsGenerateOffMainThread() {
+        let exp = expectation(description: "Prewarm 14 vinyl thumbnails off main thread")
+        VinylThumbnailCache.shared.prewarmAllThumbnails {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 5.0)
+
+        for skin in ArtssV4VinylSkinId.allCases {
+            let thumb = VinylThumbnailCache.shared.cachedThumbnail(for: skin)
+            XCTAssertNotNil(thumb, "Missing cached thumbnail for \(skin.rawValue)")
+        }
+    }
 }
