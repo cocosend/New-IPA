@@ -82,7 +82,13 @@ public struct AppShellPersonalizationView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Image("ArtssBrandLogo")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
             VStack(alignment: .leading, spacing: 2) {
                 Text("ARTSS DJ · iDJARTSS")
                     .font(AppShellTypography.screenTitle)
