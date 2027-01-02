@@ -17,6 +17,10 @@ void artss_v4_init_engine(float sampleRate) {
     gFxV4.init(sampleRate);
 }
 
+const char *artss_v4_engine_signature(void) {
+    return "ARTSS_CPP20_CORE_ENGINE_V4";
+}
+
 void artss_v4_trigger_transition(uint32_t transitionKind) {
     gAudioV4.triggerTransitionRamp(static_cast<artss::v4::audio::TransitionKind>(transitionKind));
 }

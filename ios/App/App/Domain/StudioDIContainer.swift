@@ -9,6 +9,7 @@ public final class StudioAudioDomainAdapter: DeckEngineProtocol, MixerEngineProt
 
     public init(audioEngine: LockFreeScratchAudioEngine? = nil) {
         self.audioEngine = audioEngine ?? .shared
+        _ = artss_v4_engine_signature()
         artss_v4_init_engine(48000.0)
     }
 

@@ -725,8 +725,6 @@
 					"$(inherited)",
 					"-framework",
 					Accelerate,
-					"-Wl,-exported_symbol,_artss_v4_init_engine",
-					"-Wl,-exported_symbol,_artss_v4_process_master",
 				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -756,8 +754,6 @@
 					"$(inherited)",
 					"-framework",
 					Accelerate,
-					"-Wl,-exported_symbol,_artss_v4_init_engine",
-					"-Wl,-exported_symbol,_artss_v4_process_master",
 				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

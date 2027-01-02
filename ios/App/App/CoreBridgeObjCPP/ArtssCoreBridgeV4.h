@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 void artss_v4_init_engine(float sampleRate);
+const char * _Nonnull artss_v4_engine_signature(void);
 void artss_v4_trigger_transition(uint32_t transitionKind);
 void artss_v4_set_fx(uint32_t fxMode, float x, float y, float bpm, bool freeze, bool hold, bool active);
 void artss_v4_process_master(float * _Nonnull left, float * _Nonnull right, uint32_t frameCount, float autoGainDb);
