@@ -200,7 +200,7 @@ public final class DeckOrchestrator: ObservableObject {
 
 @MainActor
 public final class MixerFXCoordinator: ObservableObject {
-    @Published public var activeFxMode: ArtssV3FxMode = .echoDubTape
+    @Published public var activeFxMode: ArtssV3FxMode = .echoTapeDelay
     @Published public var holdLatched: Bool = false
     private let mixerEngine: any MixerEngineProtocol
     private let fxEngine: any FxEngineProtocol
