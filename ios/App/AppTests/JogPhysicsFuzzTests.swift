@@ -394,4 +394,17 @@ final class JogPhysicsFuzzTests: XCTestCase {
         XCTAssertTrue(snap.effectivePlaybackRate.isFinite, "effectivePlaybackRate non-finite (\(context))")
         XCTAssertTrue(snap.pitchDelta.isFinite, "pitchDelta non-finite (\(context))")
     }
+
+    func testV4Cpp20Jog240HzAndBrakeMacroFuzz500Cycles() {
+        var angle60 = 0.0
+        var angle120 = 0.0
+        for i in 0..<500 {
+            let braking = i > 350
+            angle60 = artss_v4_step_jog_240hz(angle60, 3.490658503988659, 1.0 / 60.0, !braking, braking, 1.2)
+            angle120 = artss_v4_step_jog_240hz(angle120, 3.490658503988659, 1.0 / 120.0, !braking, braking, 1.2)
+            angle120 = artss_v4_step_jog_240hz(angle120, 3.490658503988659, 1.0 / 120.0, !braking, braking, 1.2)
+            XCTAssertTrue(angle60.isFinite && angle120.isFinite)
+        }
+        XCTAssertEqual(angle60, angle120, accuracy: 0.05)
+    }
 }

@@ -677,6 +677,31 @@ export class JogWheelRenderer {
           grooveStroke = 'rgba(10,10,14,0.10)';
           midStroke = 'rgba(10,10,14,0.18)';
           collarStroke = 'rgba(10,10,14,0.32)';
+        } else if (v3 === 'crimson_chrome') {
+          baseFill = '#2c070f';
+          grooveStroke = 'rgba(255,64,96,0.24)';
+          midStroke = 'rgba(255,110,130,0.36)';
+          collarStroke = 'rgba(255,64,96,0.74)';
+        } else if (v3 === 'electric_cobalt') {
+          baseFill = '#07183a';
+          grooveStroke = 'rgba(72,158,255,0.24)';
+          midStroke = 'rgba(116,184,255,0.35)';
+          collarStroke = 'rgba(72,158,255,0.72)';
+        } else if (v3 === 'acid_lime') {
+          baseFill = '#112206';
+          grooveStroke = 'rgba(164,255,46,0.24)';
+          midStroke = 'rgba(196,255,86,0.34)';
+          collarStroke = 'rgba(164,255,46,0.72)';
+        } else if (v3 === 'vaporwave_sunset') {
+          baseFill = '#240b2c';
+          grooveStroke = 'rgba(255,82,190,0.24)';
+          midStroke = 'rgba(46,236,248,0.34)';
+          collarStroke = 'rgba(46,236,248,0.72)';
+        } else if (v3 === 'brushed_emerald') {
+          baseFill = '#072417';
+          grooveStroke = 'rgba(48,224,136,0.22)';
+          midStroke = 'rgba(92,246,168,0.32)';
+          collarStroke = 'rgba(48,224,136,0.70)';
         }
 
         ctx.fillStyle = baseFill;

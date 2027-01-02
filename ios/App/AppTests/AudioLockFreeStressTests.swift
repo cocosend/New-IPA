@@ -335,4 +335,46 @@ final class AudioLockFreeStressTests: XCTestCase {
         let wrappedErr = artss_cpp_compute_phase_error(1.95, 2.05)
         XCTAssertEqual(wrappedErr, -0.10, accuracy: 1e-6)
     }
+
+    // MARK: - 4. v4.0.0 C++20 AudioEngineV4, vDSP Auto-Gain, 5ms Transition Ramp & 8 FX Stress
+
+    func testV4Cpp20RealTimeEngineAutoGainLimiterAndAll8FxModes() {
+        artss_v4_init_engine(48000.0)
+        let ceil = artss_v4_master_ceiling()
+        XCTAssertEqual(ceil, 0.96605084, accuracy: 0.0001)
+
+        let n = 256
+        let bufL = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        let bufR = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        defer {
+            bufL.deallocate()
+            bufR.deallocate()
+        }
+
+        for i in 0..<n {
+            bufL[i] = 0.5 * sin(Float(i) * 0.12)
+            bufR[i] = 0.5 * cos(Float(i) * 0.12)
+        }
+        let autoGain = artss_v4_compute_autogain_db(bufL, bufR, UInt32(n))
+        XCTAssertTrue(autoGain.isFinite)
+
+        for iter in 0..<500 {
+            let fxMode = UInt32((iter % 8) + 1)
+            artss_v4_trigger_transition(UInt32(iter % 8))
+            artss_v4_set_fx(fxMode, Float(iter % 10) * 0.1, 0.75, 128.0, iter % 2 == 0, iter % 3 == 0, true)
+            for s in 0..<n {
+                bufL[s] = 2.6 * sin(Float(s + iter) * 0.14)
+                bufR[s] = 2.6 * cos(Float(s + iter) * 0.14)
+            }
+            artss_v4_process_master(bufL, bufR, UInt32(n), autoGain)
+            for s in 0..<n {
+                XCTAssertTrue(bufL[s].isFinite && bufR[s].isFinite)
+                XCTAssertLessThanOrEqual(abs(bufL[s]), ceil + 0.0005)
+                XCTAssertLessThanOrEqual(abs(bufR[s]), ceil + 0.0005)
+            }
+        }
+
+        XCTAssertEqual(artss_v4_phase_error(16.25, 16.25), 0.0, accuracy: 1e-6)
+        XCTAssertEqual(artss_v4_quantize_beat(3.88, 0.25), 4.0, accuracy: 1e-6)
+    }
 }

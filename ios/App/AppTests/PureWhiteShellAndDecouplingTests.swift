@@ -472,4 +472,21 @@ final class PureWhiteShellAndDecouplingTests: XCTestCase {
         vm.updatePhase(beatPosA: 8.02, beatPosB: 8.00)
         XCTAssertTrue(vm.phaseState.isPhaseLocked)
     }
+
+    func testV4All14VinylSkinsControlsAndCarousels() {
+        XCTAssertEqual(ArtssV4VinylSkinId.allCases.count, 14)
+        XCTAssertEqual(VinylSkinPipelineV4.allV4Skins.count, 14)
+        XCTAssertEqual(ArtssV4CarouselKind.allCases.count, 3)
+
+        var rocker = PrecisionPitchRockerModel(normalizedPitch: 0.5, rangePercent: .wide16, masterTempoEnabled: true)
+        XCTAssertEqual(rocker.effectivePercent, 8.0, accuracy: 0.001)
+        rocker.rangePercent = .ultra50
+        XCTAssertEqual(rocker.effectivePercent, 25.0, accuracy: 0.001)
+
+        let xf = ProCrossfaderModel(position: 0.2, curve: .sharpScratch, hamsterReverse: true)
+        XCTAssertEqual(xf.effectivePosition, 0.8, accuracy: 0.001)
+
+        let carousel = ArtssV4CarouselState(activeKind: .vinylSkins, selectedSkinIndex: 13, selectedFxIndex: 2)
+        XCTAssertEqual(carousel.selectedSkinIndex, 13)
+    }
 }

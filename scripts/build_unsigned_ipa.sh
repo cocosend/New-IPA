@@ -328,6 +328,10 @@ if [ ! -s "${AUDITED_METALLIB}" ]; then
   exit 1
 fi
 METALLIB_BYTES="$(stat -f%z "${AUDITED_METALLIB}")"
+if [ "${METALLIB_BYTES}" -le 129404 ]; then
+  echo "AUDIT FAIL [3/6]: v4.0.0 default.metallib (${METALLIB_BYTES} B) must strictly exceed 129404 B v3.0.0 baseline!" >&2
+  exit 1
+fi
 for shader_fn in \
   "jogFullscreenVertex" \
   "jogSilverCarbonFragment" \
@@ -337,13 +341,15 @@ for shader_fn in \
   "jogSilverCarbonBakeFragment" \
   "jogSilkFlowBakeFragment" \
   "jogMiniDiscCollectorBakeFragment" \
-  "jogMiniDiscObsidianBakeFragment"; do
+  "jogMiniDiscObsidianBakeFragment" \
+  "jogV4StudioVinylFragment" \
+  "jogV4StudioVinylBakeFragment"; do
   if ! strings "${AUDITED_METALLIB}" | grep -F -- "${shader_fn}" >/dev/null; then
     echo "AUDIT FAIL [3/6]: default.metallib missing compiled shader function: ${shader_fn}" >&2
     exit 1
   fi
 done
-echo "  [PASS 3/6] Info.plist & default.metallib verified (${METALLIB_BYTES} bytes, Light, ProMotion=true, 0 UIDesignRequiresCompatibility)"
+echo "  [PASS 3/6] Info.plist & default.metallib verified (${METALLIB_BYTES} bytes > 129404 B, Light, ProMotion=true, 0 UIDesignRequiresCompatibility)"
 
 # Audit 4: Strictly zero _CodeSignature or embedded.mobileprovision anywhere in the IPA
 if unzip -l "${IPA_PATH}" | grep -E "(_CodeSignature|embedded\.mobileprovision)"; then

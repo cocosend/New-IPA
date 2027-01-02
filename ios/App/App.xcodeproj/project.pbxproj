@@ -61,6 +61,14 @@
 		A3000000000000000000000F /* StudioUseCases.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000010 /* StudioUseCases.swift */; };
 		A30000000000000000000011 /* VinylSkinPipelineV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000012 /* VinylSkinPipelineV3.swift */; };
 		A30000000000000000000013 /* ArtssV3PresentationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000014 /* ArtssV3PresentationModels.swift */; };
+		A40000000000000000000003 /* Audio/ArtssAudioEngineV4.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000004 /* Audio/ArtssAudioEngineV4.cpp */; };
+		A40000000000000000000007 /* Phase/ArtssPhaseEngineV4.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000008 /* Phase/ArtssPhaseEngineV4.cpp */; };
+		A4000000000000000000000B /* Physics/ArtssPhysicsEngineV4.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000000C /* Physics/ArtssPhysicsEngineV4.cpp */; };
+		A4000000000000000000000F /* FX/ArtssFxRackV4.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000010 /* FX/ArtssFxRackV4.cpp */; };
+		A40000000000000000000013 /* ArtssCoreBridgeV4.mm in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000014 /* ArtssCoreBridgeV4.mm */; };
+		A40000000000000000000015 /* VinylSkinPipelineV4.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000016 /* VinylSkinPipelineV4.swift */; };
+		A40000000000000000000017 /* Controls/ArtssV4Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000018 /* Controls/ArtssV4Controls.swift */; };
+		A40000000000000000000019 /* Carousels/ArtssV4Carousels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000001A /* Carousels/ArtssV4Carousels.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -135,6 +143,19 @@
 		A30000000000000000000010 /* StudioUseCases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioUseCases.swift; sourceTree = "<group>"; };
 		A30000000000000000000012 /* VinylSkinPipelineV3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VinylSkinPipelineV3.swift; sourceTree = "<group>"; };
 		A30000000000000000000014 /* ArtssV3PresentationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtssV3PresentationModels.swift; sourceTree = "<group>"; };
+		A40000000000000000000002 /* Audio/ArtssAudioEngineV4.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Audio/ArtssAudioEngineV4.hpp"; sourceTree = "<group>"; };
+		A40000000000000000000004 /* Audio/ArtssAudioEngineV4.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "Audio/ArtssAudioEngineV4.cpp"; sourceTree = "<group>"; };
+		A40000000000000000000006 /* Phase/ArtssPhaseEngineV4.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Phase/ArtssPhaseEngineV4.hpp"; sourceTree = "<group>"; };
+		A40000000000000000000008 /* Phase/ArtssPhaseEngineV4.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "Phase/ArtssPhaseEngineV4.cpp"; sourceTree = "<group>"; };
+		A4000000000000000000000A /* Physics/ArtssPhysicsEngineV4.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Physics/ArtssPhysicsEngineV4.hpp"; sourceTree = "<group>"; };
+		A4000000000000000000000C /* Physics/ArtssPhysicsEngineV4.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "Physics/ArtssPhysicsEngineV4.cpp"; sourceTree = "<group>"; };
+		A4000000000000000000000E /* FX/ArtssFxRackV4.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FX/ArtssFxRackV4.hpp"; sourceTree = "<group>"; };
+		A40000000000000000000010 /* FX/ArtssFxRackV4.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "FX/ArtssFxRackV4.cpp"; sourceTree = "<group>"; };
+		A40000000000000000000012 /* ArtssCoreBridgeV4.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "ArtssCoreBridgeV4.h"; sourceTree = "<group>"; };
+		A40000000000000000000014 /* ArtssCoreBridgeV4.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "ArtssCoreBridgeV4.mm"; sourceTree = "<group>"; };
+		A40000000000000000000016 /* VinylSkinPipelineV4.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VinylSkinPipelineV4.swift"; sourceTree = "<group>"; };
+		A40000000000000000000018 /* Controls/ArtssV4Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Controls/ArtssV4Controls.swift"; sourceTree = "<group>"; };
+		A4000000000000000000001A /* Carousels/ArtssV4Carousels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Carousels/ArtssV4Carousels.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -197,6 +218,7 @@
 				A23000000000000000000100 /* Audio */,
 				A23000000000000000000200 /* Haptics */,
 				A30000000000000000000100 /* CoreEngineCPP */,
+				A40000000000000000000100 /* CoreBridgeObjCPP */,
 				A30000000000000000000200 /* Domain */,
 				A30000000000000000000300 /* RenderMetal */,
 				A30000000000000000000400 /* Presentation */,
@@ -320,6 +342,14 @@
 				A30000000000000000000004 /* ArtssCppDspCore.cpp */,
 				A30000000000000000000006 /* ArtssCppPhysicsCore.hpp */,
 				A30000000000000000000008 /* ArtssCppPhysicsCore.cpp */,
+				A40000000000000000000002 /* Audio/ArtssAudioEngineV4.hpp */,
+				A40000000000000000000004 /* Audio/ArtssAudioEngineV4.cpp */,
+				A40000000000000000000006 /* Phase/ArtssPhaseEngineV4.hpp */,
+				A40000000000000000000008 /* Phase/ArtssPhaseEngineV4.cpp */,
+				A4000000000000000000000A /* Physics/ArtssPhysicsEngineV4.hpp */,
+				A4000000000000000000000C /* Physics/ArtssPhysicsEngineV4.cpp */,
+				A4000000000000000000000E /* FX/ArtssFxRackV4.hpp */,
+				A40000000000000000000010 /* FX/ArtssFxRackV4.cpp */,
 			);
 			path = CoreEngineCPP;
 			sourceTree = "<group>";
@@ -339,6 +369,7 @@
 			isa = PBXGroup;
 			children = (
 				A30000000000000000000012 /* VinylSkinPipelineV3.swift */,
+				A40000000000000000000016 /* VinylSkinPipelineV4.swift */,
 			);
 			path = RenderMetal;
 			sourceTree = "<group>";
@@ -347,8 +378,19 @@
 			isa = PBXGroup;
 			children = (
 				A30000000000000000000014 /* ArtssV3PresentationModels.swift */,
+				A40000000000000000000018 /* Controls/ArtssV4Controls.swift */,
+				A4000000000000000000001A /* Carousels/ArtssV4Carousels.swift */,
 			);
 			path = Presentation;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000100 /* CoreBridgeObjCPP */ = {
+			isa = PBXGroup;
+			children = (
+				A40000000000000000000012 /* ArtssCoreBridgeV4.h */,
+				A40000000000000000000014 /* ArtssCoreBridgeV4.mm */,
+			);
+			path = CoreBridgeObjCPP;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -497,6 +539,14 @@
 				A3000000000000000000000F /* StudioUseCases.swift in Sources */,
 				A30000000000000000000011 /* VinylSkinPipelineV3.swift in Sources */,
 				A30000000000000000000013 /* ArtssV3PresentationModels.swift in Sources */,
+				A40000000000000000000003 /* Audio/ArtssAudioEngineV4.cpp in Sources */,
+				A40000000000000000000007 /* Phase/ArtssPhaseEngineV4.cpp in Sources */,
+				A4000000000000000000000B /* Physics/ArtssPhysicsEngineV4.cpp in Sources */,
+				A4000000000000000000000F /* FX/ArtssFxRackV4.cpp in Sources */,
+				A40000000000000000000013 /* ArtssCoreBridgeV4.mm in Sources */,
+				A40000000000000000000015 /* VinylSkinPipelineV4.swift in Sources */,
+				A40000000000000000000017 /* Controls/ArtssV4Controls.swift in Sources */,
+				A40000000000000000000019 /* Carousels/ArtssV4Carousels.swift in Sources */,
 				A23000000000000000000005 /* LockFreeScratchAudioEngine.swift in Sources */,
 				A23000000000000000000007 /* JogHapticsController.swift in Sources */,
 				A25000000000000000000001 /* DeckCoverTextureStore.swift in Sources */,
@@ -665,7 +715,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -690,7 +740,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(APP_METAL4_SWIFT_CONDITION)";
@@ -715,7 +765,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -740,7 +790,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.artss.djcreator.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "../CoreBridgeObjCPP/ArtssCoreBridgeV4.h"
 
 #ifdef __cplusplus
 extern "C" {

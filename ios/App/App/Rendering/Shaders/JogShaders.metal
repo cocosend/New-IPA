@@ -1211,3 +1211,145 @@ fragment half4 jogMiniDiscObsidianFragment(
     half3 lit = applyEDREmissive(baseCol, emissiveCol, headroom);
     return half4(mix(pureWhite, lit, shellMask), 1.0h);
 }
+
+// ==============================================================================
+// ARTSS DJ v4.0.0 — 14-Skin PBR Studio Vinyl, MiniDisc & Custom Cover Shaders
+// ==============================================================================
+
+static inline half3 v4VinylPalettePrimary(uint variantId) {
+    switch (variantId) {
+        case 0u:  return half3(0.032h, 0.034h, 0.040h); // 01 Classic Obsidian Vinyl
+        case 1u:  return half3(0.950h, 0.955h, 0.965h); // 02 Pure White Studio Platter
+        case 2u:  return half3(0.045h, 0.620h, 0.880h); // 03 Transparent Neon Ice Vinyl
+        case 3u:  return half3(0.940h, 0.945h, 0.960h); // 04 Cyber Paint Splatter Vinyl
+        case 4u:  return half3(0.540h, 0.570h, 0.620h); // 05 Brushed Titanium Silver Carbon
+        case 5u:  return half3(0.075h, 0.082h, 0.095h); // 06 Forged Obsidian Carbon
+        case 6u:  return half3(0.320h, 0.240h, 0.780h); // 07 Holographic Prismatic MiniDisc
+        case 7u:  return half3(0.760h, 0.580h, 0.180h); // 08 Matte 24K Gold Collector Vinyl
+        case 8u:  return half3(0.780h, 0.080h, 0.190h); // 09 Liquid Crimson Chrome Vinyl
+        case 9u:  return half3(0.060h, 0.260h, 0.860h); // 10 Electric Cobalt Translucent
+        case 10u: return half3(0.460h, 0.880h, 0.120h); // 11 Acid Lime Cyber MiniDisc
+        case 11u: return half3(0.880h, 0.160h, 0.620h); // 12 Retro Vaporwave Sunset Vinyl
+        case 12u: return half3(0.050h, 0.440h, 0.260h); // 13 Brushed Emerald Studio Platter
+        default:  return half3(0.050h, 0.052h, 0.058h); // 14 Custom Cover Art Full-Bleed Vinyl
+    }
+}
+
+static inline half3 v4VinylPaletteAccent(uint variantId) {
+    switch (variantId) {
+        case 0u:  return half3(0.920h, 0.940h, 0.980h);
+        case 1u:  return half3(0.060h, 0.065h, 0.080h);
+        case 2u:  return half3(0.280h, 0.920h, 1.000h);
+        case 3u:  return half3(0.980h, 0.180h, 0.520h);
+        case 4u:  return half3(0.080h, 0.580h, 1.000h);
+        case 5u:  return half3(1.000h, 0.400h, 0.140h);
+        case 6u:  return half3(0.250h, 0.940h, 0.860h);
+        case 7u:  return half3(1.000h, 0.840h, 0.360h);
+        case 8u:  return half3(1.000h, 0.260h, 0.340h);
+        case 9u:  return half3(0.320h, 0.660h, 1.000h);
+        case 10u: return half3(0.680h, 1.000h, 0.240h);
+        case 11u: return half3(0.180h, 0.920h, 0.960h);
+        case 12u: return half3(0.220h, 0.920h, 0.560h);
+        default:  return half3(0.950h, 0.960h, 0.980h);
+    }
+}
+
+fragment half4 jogV4StudioVinylBakeFragment(
+    JogFullscreenOut in [[stage_in]],
+    constant JogFrameUniforms& u [[buffer(0)]]
+) {
+    float2 p = centeredJogCoords(in.uv, u.viewportSize);
+    float r = length(p);
+    half3 ext = jogExteriorColor(u);
+    half outerMask = aaCoverage(r - 0.985f);
+    half innerBezel = aaCoverage(r - 0.945f);
+    half ringTick = aaRing(r, 0.965f, 0.008f);
+    half3 bezelCol = mix(half3(0.08h, 0.085h, 0.095h), half3(0.45h, 0.48h, 0.54h), ringTick);
+    half3 outCol = mix(ext, bezelCol, outerMask * (1.0h - innerBezel));
+    return half4(outCol, 1.0h);
+}
+
+fragment half4 jogV4StudioVinylFragment(
+    JogFullscreenOut in [[stage_in]],
+    constant JogFrameUniforms& u [[buffer(0)]],
+    constant float* waveformRing [[buffer(1)]],
+    texture2d<half> staticBakedTex [[texture(0)]],
+    texture2d<half> customCoverTex [[texture(1)]],
+    sampler linearSampler [[sampler(0)]]
+) {
+    float2 p = centeredJogCoords(in.uv, u.viewportSize);
+    float r = length(p);
+    half3 pureWhite = jogExteriorColor(u);
+    half4 baked = staticBakedTex.sample(linearSampler, in.texUv);
+    half headroom = half(clamp(u.edrHeadroom, 1.0f, 2.2f));
+
+    half discMask = aaCoverage(r - 0.942f);
+    if (discMask < 0.001h) {
+        return half4(mix(pureWhite, baked.rgb, aaCoverage(r - 0.985f)), 1.0h);
+    }
+
+    float2 rotP = rotate2D(p, -u.platterAngle);
+    float phi = atan2(rotP.y, rotP.x);
+    uint skinId = u.skinVariantId % 14u;
+
+    half3 baseCol = v4VinylPalettePrimary(skinId);
+    half3 accentCol = v4VinylPaletteAccent(skinId);
+
+    // Custom Cover Art Full-Bleed Vinyl (skinId == 13 or kJogFlagHasCustomCover)
+    if ((u.flags & kJogFlagHasCustomCover) != 0u || skinId == 13u) {
+        float2 coverUv = rotP * 0.54f + 0.5f;
+        half4 cov = customCoverTex.sample(linearSampler, clamp(coverUv, 0.01f, 0.99f));
+        if (cov.a > 0.05h) {
+            baseCol = mix(baseCol, cov.rgb, 0.88h);
+        }
+    }
+
+    // Procedural skin surface modulation
+    if (skinId == 3u) {
+        // Cyber Paint Splatter over Pure White
+        float sp1 = valueNoise2D(rotP * 14.0f);
+        float sp2 = valueNoise2D(rotP * 22.0f + 5.2f);
+        half splat = half(smoothstep(0.64f, 0.72f, sp1));
+        half splat2 = half(smoothstep(0.68f, 0.76f, sp2));
+        baseCol = mix(baseCol, accentCol, splat * 0.92h);
+        baseCol = mix(baseCol, half3(0.18h, 0.86h, 0.98h), splat2 * 0.88h);
+    } else if (skinId == 5u) {
+        // Forged Obsidian Carbon flakes
+        float flake = valueNoise2D(rotP * 32.0f);
+        baseCol += half3(half(0.09f * smoothstep(0.55f, 0.85f, flake)));
+    } else if (skinId == 11u) {
+        // Retro Vaporwave Sunset split pressing
+        half split = half(smoothstep(-0.04f, 0.04f, rotP.y));
+        baseCol = mix(half3(0.88h, 0.14h, 0.58h), half3(0.10h, 0.78h, 0.94h), split);
+    }
+
+    // Anisotropic PBR microgrooves + studio bow specular
+    float grooveWave = 0.5f + 0.5f * sin(r * 380.0f);
+    float bow = pow(abs(sin((phi - u.platterAngle * 0.15f) * 2.0f)), 3.2f);
+    half grooveShade = half(0.86f + 0.14f * grooveWave + 0.24f * bow * smoothstep(0.30f, 0.90f, r));
+    baseCol *= grooveShade;
+
+    // Holographic prismatic diffraction (skinId == 6)
+    if (skinId == 6u) {
+        float prism = 0.5f + 0.5f * sin(phi * 3.0f + r * 24.0f);
+        half3 rainbow = half3(half(0.5f + 0.5f * sin(prism * 6.28f)), half(0.5f + 0.5f * sin(prism * 6.28f + 2.09f)), half(0.5f + 0.5f * sin(prism * 6.28f + 4.18f)));
+        baseCol = mix(baseCol, rainbow, 0.42h);
+    }
+
+    // Center label & spindle hub
+    half labelMask = aaCoverage(r - 0.34f);
+    half spindleMask = aaCoverage(r - 0.065f);
+    baseCol = mix(baseCol, accentCol * 0.85h, labelMask * 0.85h);
+    baseCol = mix(baseCol, half3(0.04h, 0.04h, 0.05h), spindleMask);
+
+    // Beat-phase rim glow + rotating cue index needle
+    half rimGlow = aaRing(r, 0.915f, 0.012f) * half(0.35f + 0.65f * u.audioEnergy);
+    float needleBand = smoothstep(0.35f, 0.37f, rotP.y) * (1.0f - smoothstep(0.90f, 0.92f, rotP.y));
+    half needleMask = half((1.0f - smoothstep(0.010f, 0.018f, abs(rotP.x))) * needleBand);
+    half waveCov = evaluateCircularWaveform(phi, r, 0.62f, 0.016f + 0.014f * u.audioEnergy, waveformRing);
+
+    half3 emissive = accentCol * (rimGlow * 0.75h + needleMask * 1.15h + waveCov * 0.35h);
+    half3 lit = applyEDREmissive(baseCol, emissive, headroom);
+    half3 finalCol = mix(baked.rgb, lit, discMask);
+    return half4(mix(pureWhite, finalCol, aaCoverage(r - 0.985f)), 1.0h);
+}

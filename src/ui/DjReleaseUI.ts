@@ -172,13 +172,19 @@ const FX_ITEMS: { id: Exclude<ActiveFxName, null>; label: string }[] = [
 
 const V3_VINYL_SKINS: readonly { id: string; label: string; swatch: string; accent: string }[] = [
   { id: 'obsidian_vinyl', label: 'Obsidian Vinyl', swatch: '#090b0f', accent: '#ffffff' },
+  { id: 'pure_white_studio', label: 'Pure White', swatch: '#f4f5f7', accent: '#0a0a0e' },
   { id: 'neon_ice', label: 'Neon Ice', swatch: '#071b29', accent: '#48e5fa' },
   { id: 'cyber_splatter', label: 'Cyber Splatter', swatch: '#13091a', accent: '#ff388e' },
   { id: 'brushed_titanium', label: 'Brushed Titanium', swatch: '#2a2e35', accent: '#78bcff' },
   { id: 'forged_carbon', label: 'Forged Carbon', swatch: '#121316', accent: '#ff7030' },
   { id: 'holo_minidisc', label: 'Holo MiniDisc', swatch: '#17152b', accent: '#b094ff' },
-  { id: 'matte_gold', label: 'Matte Gold', swatch: '#241b09', accent: '#ffd25c' },
-  { id: 'pure_white_studio', label: 'Pure White', swatch: '#f4f5f7', accent: '#0a0a0e' },
+  { id: 'matte_gold', label: 'Matte 24K Gold', swatch: '#241b09', accent: '#ffd25c' },
+  { id: 'crimson_chrome', label: 'Crimson Chrome', swatch: '#2c070f', accent: '#ff4060' },
+  { id: 'electric_cobalt', label: 'Electric Cobalt', swatch: '#07183a', accent: '#489eff' },
+  { id: 'acid_lime', label: 'Acid Lime MD', swatch: '#112206', accent: '#a4ff2e' },
+  { id: 'vaporwave_sunset', label: 'Vaporwave Sunset', swatch: '#240b2c', accent: '#2eecf8' },
+  { id: 'brushed_emerald', label: 'Brushed Emerald', swatch: '#072417', accent: '#30e088' },
+  { id: 'custom_cover_art', label: 'Custom Cover', swatch: '#141418', accent: '#ffffff' },
 ];
 
 const MIXAUTO_MODES: { id: AutoMixMode; shortLabel: string; sub: string; label: string; tag: string; desc: string }[] = [
