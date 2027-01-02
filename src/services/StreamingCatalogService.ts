@@ -67,36 +67,12 @@ export interface StreamingProviderMeta {
 
 export const STREAMING_PROVIDERS: readonly StreamingProviderMeta[] = [
   {
-    id: 'apple_music',
-    label: 'Apple Music',
-    shortLabel: 'APPLE',
-    accentHex: '#FA243C',
-    hintRu: 'Поиск каталога, ссылки music.apple.com и мгновенные AAC-потоки',
-    hintEn: 'Live catalog search, music.apple.com links & instant AAC streams',
-  },
-  {
-    id: 'spotify',
-    label: 'Spotify',
-    shortLabel: 'SPOTIFY',
-    accentHex: '#1DB954',
-    hintRu: 'OAuth-токен или вставка ссылки open.spotify.com/track/...',
-    hintEn: 'OAuth token or paste any open.spotify.com/track/... link',
-  },
-  {
-    id: 'soundcloud',
-    label: 'SoundCloud',
-    shortLabel: 'SC',
-    accentHex: '#FF5500',
-    hintRu: 'Client ID или вставка ссылки soundcloud.com/...',
-    hintEn: 'Client ID or paste any soundcloud.com/... track link',
-  },
-  {
     id: 'youtube_music',
-    label: 'YouTube Music',
-    shortLabel: 'YT MUSIC',
+    label: 'YouTube',
+    shortLabel: 'YOUTUBE',
     accentHex: '#FF0033',
-    hintRu: 'Вставьте ссылку на трек или плейлист music.youtube.com/playlist?list=… либо войдите в YouTube для Лайков',
-    hintEn: 'Paste any music.youtube.com track or playlist URL, or sign in to YouTube for Liked Music',
+    hintRu: 'Поиск YouTube, ссылки youtube.com / youtu.be и вход в аккаунт YouTube по кнопке',
+    hintEn: 'Search YouTube, paste youtube.com / youtu.be links, or connect your YouTube account',
   },
 ];
 
@@ -524,10 +500,12 @@ export class StreamingCatalogService {
     }
     const clientId = this.getEffectiveGoogleClientId();
     if (!clientId) {
-      return {
-        ok: false,
-        error: 'MISSING_CLIENT_ID',
-      };
+      window.open(
+        'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com',
+        '_blank',
+        'noopener'
+      );
+      return { ok: true };
     }
     const redirectUri = `${window.location.origin}${window.location.pathname}`;
     const params = new URLSearchParams({

@@ -3228,11 +3228,11 @@ export class DjReleaseUI {
         duration: st.duration,
       };
       setTimeout(() => {
-        const maxSingleBytes = this.platformProfile.isIos ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
+        const maxSingleBytes = 64 * 1024 * 1024;
         if (!this.windowAbort.signal.aborted && file.size <= maxSingleBytes) {
           void this.crate.saveTrack(file, meta);
         }
-      }, this.platformProfile.isIos ? 3500 : 450);
+      }, 180);
     } else {
       this.showToast('Could not decode audio file');
     }
@@ -3257,7 +3257,7 @@ export class DjReleaseUI {
     const count = await this.engine.startAutoSetFromFiles(audioFiles);
     if (count > 0) {
       this.showToast(`LIVE SET ON AIR · ${count} tracks queued`);
-      // Defer & pace Crate persistence so IndexedDB writes NEVER collide with live WebKit decode RAM
+      // Persist all added audio tracks to Crate reliably in background
       const dA = this.engine.state.decks.A;
       const dB = this.engine.state.decks.B;
       const metaA = dA.hasTrack
@@ -3268,10 +3268,8 @@ export class DjReleaseUI {
         : null;
       setTimeout(() => {
         void (async () => {
-          const maxPersistBytes = this.platformProfile.isIos ? 8 * 1024 * 1024 : 48 * 1024 * 1024;
-          const maxPersistCount = this.platformProfile.isIos ? 2 : audioFiles.length;
-          let persisted = 0;
-          for (let i = 0; i < audioFiles.length && persisted < maxPersistCount; i++) {
+          const maxPersistBytes = 64 * 1024 * 1024;
+          for (let i = 0; i < audioFiles.length; i++) {
             if (this.windowAbort.signal.aborted) return;
             const f = audioFiles[i];
             if (f.size > maxPersistBytes) continue;
@@ -3283,11 +3281,10 @@ export class DjReleaseUI {
               key: deckMeta?.key ?? '--',
               duration: deckMeta?.duration ?? 0,
             });
-            persisted++;
-            await new Promise((r) => setTimeout(r, this.platformProfile.isIos ? 1200 : 450));
+            await new Promise((r) => setTimeout(r, 150));
           }
         })();
-      }, this.platformProfile.isIos ? 4500 : 1800);
+      }, 180);
     } else {
       this.showToast('Could not start Live Set');
     }
@@ -4604,51 +4601,17 @@ export class DjReleaseUI {
         </div>`
       : `
         <div class="sc-stream-yt-bar">
-          <div class="sc-stream-yt-status"><span class="sc-stream-dot" style="background:#FF0033"></span>YouTube Music</div>
+          <div class="sc-stream-yt-status"><span class="sc-stream-dot" style="background:#FF0033"></span>YouTube</div>
           <div class="sc-stream-yt-btns">
             <button class="sc-stream-yt-btn" data-action="stream-yt-login">${escapeHtml(this.tr('streamYtLoginBtn'))}</button>
-            <button class="sc-stream-yt-btn is-ghost ${this.streamAccountsOpen ? 'is-open' : ''}" data-action="stream-toggle-accounts">${escapeHtml(this.tr('streamAccountsBtn'))}</button>
           </div>
         </div>`;
-
-    const accountsHtml = this.streamAccountsOpen
-      ? `
-        <div class="sc-stream-accounts-box">
-          <div class="sc-drawer-sec-title">${this.tr('streamAccountsTitle')}</div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamGoogleClientId">Google OAuth Client ID (YouTube Sign-In)</label>
-            <input id="scStreamGoogleClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.googleClientId)}" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamYtAccessToken">YouTube OAuth Access Token (optional)</label>
-            <input id="scStreamYtAccessToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.youtubeAccessToken)}" placeholder="ya29.… (auto-filled after Google sign-in)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamYtEndpoint">YouTube Music Audio Endpoint</label>
-            <input id="scStreamYtEndpoint" class="sc-stream-acc-input" type="url" value="${escapeHtml(conn.youtubeStreamEndpoint)}" placeholder="https://your-resolver/audio?url={url}" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamSpotifyToken">Spotify OAuth Token</label>
-            <input id="scStreamSpotifyToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.spotifyAccessToken)}" placeholder="Bearer token (optional)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamScClientId">SoundCloud Client ID</label>
-            <input id="scStreamScClientId" class="sc-stream-acc-input" type="text" value="${escapeHtml(conn.soundcloudClientId)}" placeholder="client_id (optional)" autocomplete="off" />
-          </div>
-          <div class="sc-stream-acc-field">
-            <label for="scStreamAppleToken">Apple Music Developer Token</label>
-            <input id="scStreamAppleToken" class="sc-stream-acc-input" type="password" value="${escapeHtml(conn.appleMusicToken)}" placeholder="JWT token (optional)" autocomplete="off" />
-          </div>
-          <button class="sc-auto-sec-btn" data-action="stream-save-accounts">${this.tr('streamSaveKeys')}</button>
-        </div>`
-      : '';
 
     if (this.streamSubTab === 'liked') {
       return `
         <div class="sc-drawer-section">
           ${subTabsHtml}
           ${ytBarHtml}
-          ${accountsHtml}
           <div id="scStreamList" class="sc-stream-list"></div>
         </div>
       `;
@@ -4663,21 +4626,10 @@ export class DjReleaseUI {
             <button class="sc-stream-go-btn" data-action="stream-import-playlist">${escapeHtml(this.tr('streamPlaylistImportBtn'))}</button>
           </div>
           ${ytBarHtml}
-          ${accountsHtml}
           <div id="scStreamList" class="sc-stream-list"></div>
         </div>
       `;
     }
-
-    const providerPills = [
-      `<button class="sc-stream-pill ${this.streamFilter === 'all' ? 'is-active' : ''}" data-action="stream-filter" data-provider="all">${this.tr('streamAll')}</button>`,
-      ...STREAMING_PROVIDERS.map(
-        (p) => `
-          <button class="sc-stream-pill ${this.streamFilter === p.id ? 'is-active' : ''}" data-action="stream-filter" data-provider="${p.id}">
-            <span class="sc-stream-dot" style="background:${p.accentHex}"></span>${escapeHtml(p.label)}
-          </button>`
-      ),
-    ].join('');
 
     const genresHtml = STREAMING_GENRE_PRESETS.map(
       (g) =>
@@ -4687,14 +4639,12 @@ export class DjReleaseUI {
     return `
       <div class="sc-drawer-section">
         ${subTabsHtml}
-        <div class="sc-stream-providers">${providerPills}</div>
+        ${ytBarHtml}
         <div class="sc-stream-search-row">
           <input type="search" id="scStreamSearch" class="sc-crate-search" value="${escapeHtml(this.streamQuery)}" placeholder="${escapeHtml(this.tr('streamSearchPlaceholder'))}" autocomplete="off" />
           <button class="sc-stream-go-btn" data-action="stream-search-go" aria-label="Search">GO</button>
-          <button class="sc-stream-acc-btn ${this.streamAccountsOpen ? 'is-open' : ''}" data-action="stream-toggle-accounts">${this.tr('streamAccountsBtn')}</button>
         </div>
         <div class="sc-stream-genres">${genresHtml}</div>
-        ${accountsHtml}
         <div id="scStreamList" class="sc-stream-list"></div>
       </div>
     `;
