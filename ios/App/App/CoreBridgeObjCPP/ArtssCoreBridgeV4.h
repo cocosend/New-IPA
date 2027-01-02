@@ -15,6 +15,18 @@ void artss_v4_process_master(float * _Nonnull left, float * _Nonnull right, uint
 float artss_v4_compute_autogain_db(const float * _Nonnull left, const float * _Nonnull right, uint32_t frameCount);
 double artss_v4_phase_error(double beatPosA, double beatPosB);
 double artss_v4_quantize_beat(double beatPos, double quantizeBeats);
+typedef struct ArtssJogStateV4 {
+    double angleRad;
+    double angularVelocity;
+    double pitchDelta;
+    double accumulator;
+    double brakeDurationSec;
+    bool isPlaying;
+    bool isScratching;
+    bool isBraking;
+} ArtssJogStateV4;
+
+double artss_v4_step_jog_state(ArtssJogStateV4 * _Nonnull state, double dtSeconds);
 double artss_v4_step_jog_240hz(double currentAngle, double angularVelocity, double dtSeconds, bool isPlaying, bool isBraking, double brakeDur);
 float artss_v4_master_ceiling(void);
 

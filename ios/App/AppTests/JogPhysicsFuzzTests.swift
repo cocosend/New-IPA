@@ -396,15 +396,31 @@ final class JogPhysicsFuzzTests: XCTestCase {
     }
 
     func testV4Cpp20Jog240HzAndBrakeMacroFuzz500Cycles() {
+        var st60 = ArtssJogStateV4(
+            angleRad: 0.0,
+            angularVelocity: 3.490658503988659,
+            pitchDelta: 0.0,
+            accumulator: 0.0,
+            brakeDurationSec: 1.2,
+            isPlaying: true,
+            isScratching: false,
+            isBraking: false
+        )
+        var st120 = st60
         var angle60 = 0.0
         var angle120 = 0.0
         for i in 0..<500 {
-            let braking = i > 350
-            angle60 = artss_v4_step_jog_240hz(angle60, 3.490658503988659, 1.0 / 60.0, !braking, braking, 1.2)
-            angle120 = artss_v4_step_jog_240hz(angle120, 3.490658503988659, 1.0 / 120.0, !braking, braking, 1.2)
-            angle120 = artss_v4_step_jog_240hz(angle120, 3.490658503988659, 1.0 / 120.0, !braking, braking, 1.2)
+            if i == 350 {
+                st60.isPlaying = false
+                st60.isBraking = true
+                st120.isPlaying = false
+                st120.isBraking = true
+            }
+            angle60 = artss_v4_step_jog_state(&st60, 1.0 / 60.0)
+            angle120 = artss_v4_step_jog_state(&st120, 1.0 / 120.0)
+            angle120 = artss_v4_step_jog_state(&st120, 1.0 / 120.0)
             XCTAssertTrue(angle60.isFinite && angle120.isFinite)
         }
-        XCTAssertEqual(angle60, angle120, accuracy: 0.05)
+        XCTAssertEqual(angle60, angle120, accuracy: 0.005)
     }
 }

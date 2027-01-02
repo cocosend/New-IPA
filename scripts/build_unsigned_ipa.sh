@@ -349,7 +349,11 @@ for shader_fn in \
     exit 1
   fi
 done
-echo "  [PASS 3/6] Info.plist & default.metallib verified (${METALLIB_BYTES} bytes > 129404 B, Light, ProMotion=true, 0 UIDesignRequiresCompatibility)"
+if ! nm -g "${AUDITED_BINARY}" 2>/dev/null | grep -qE "artss_v4_init_engine|artss_v4_process_master"; then
+  echo "AUDIT FAIL [3/6]: arm64 Mach-O binary missing compiled C++20 CoreEngineCPP symbols!" >&2
+  exit 1
+fi
+echo "  [PASS 3/6] Info.plist, C++20 Mach-O symbols & default.metallib verified (${METALLIB_BYTES} bytes > 129404 B, Light, ProMotion=true, 0 UIDesignRequiresCompatibility)"
 
 # Audit 4: Strictly zero _CodeSignature or embedded.mobileprovision anywhere in the IPA
 if unzip -l "${IPA_PATH}" | grep -E "(_CodeSignature|embedded\.mobileprovision)"; then

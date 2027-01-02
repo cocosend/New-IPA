@@ -43,15 +43,28 @@ double artss_v4_quantize_beat(double beatPos, double quantizeBeats) {
     return gPhaseV4.quantizeToGrid(beatPos, quantizeBeats);
 }
 
+double artss_v4_step_jog_state(ArtssJogStateV4 *state, double dtSeconds) {
+    if (!state) return 0.0;
+    artss::v4::physics::JogStateV4 cppState;
+    cppState.angleRad = state->angleRad;
+    cppState.angularVelocity = state->angularVelocity;
+    cppState.pitchDelta = state->pitchDelta;
+    cppState.accumulator = state->accumulator;
+    cppState.brakeDurationSec = state->brakeDurationSec;
+    cppState.isPlaying = state->isPlaying;
+    cppState.isScratching = state->isScratching;
+    cppState.isBraking = state->isBraking;
+    artss::v4::physics::stepJog240HzV4(cppState, dtSeconds);
+    state->angleRad = cppState.angleRad;
+    state->angularVelocity = cppState.angularVelocity;
+    state->accumulator = cppState.accumulator;
+    state->isBraking = cppState.isBraking;
+    return artss::v4::physics::interpolateSubframeAngleV4(cppState);
+}
+
 double artss_v4_step_jog_240hz(double currentAngle, double angularVelocity, double dtSeconds, bool isPlaying, bool isBraking, double brakeDur) {
-    artss::v4::physics::JogStateV4 st;
-    st.angleRad = currentAngle;
-    st.angularVelocity = angularVelocity;
-    st.isPlaying = isPlaying;
-    st.isBraking = isBraking;
-    st.brakeDurationSec = brakeDur;
-    artss::v4::physics::stepJog240HzV4(st, dtSeconds);
-    return artss::v4::physics::interpolateSubframeAngleV4(st);
+    ArtssJogStateV4 st{currentAngle, angularVelocity, 0.0, 0.0, brakeDur, isPlaying, false, isBraking};
+    return artss_v4_step_jog_state(&st, dtSeconds);
 }
 
 float artss_v4_master_ceiling(void) {
