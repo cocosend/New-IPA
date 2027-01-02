@@ -349,7 +349,7 @@ for shader_fn in \
     exit 1
   fi
 done
-if ! nm -g "${AUDITED_BINARY}" 2>/dev/null | grep -qE "artss_v4_init_engine|artss_v4_process_master"; then
+if ! nm -g "${AUDITED_BIN}" 2>/dev/null | grep -qE "artss_v4_init_engine|artss_v4_process_master"; then
   echo "AUDIT FAIL [3/6]: arm64 Mach-O binary missing compiled C++20 CoreEngineCPP symbols!" >&2
   exit 1
 fi
